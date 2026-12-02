@@ -69,6 +69,9 @@ LEVELS = {
     "failed_breakout": ("prior_high", "or_high", "prior_low", "or_low"),
     "catalyst_positioning": (None,),
 }
+#: setups whose level the engine computes: the name each may carry (and is then dropped)
+OWN_LEVELS = {"orb": {"up": "or_high", "down": "or_low"}, "vwap_gap": {"up": "vwap", "down": "vwap"},
+              "catalyst_positioning": {}}
 UP_LEVELS = {"prior_low", "or_low"}           # a failed breakdown under these is an up trigger
 DOWN_LEVELS = {"prior_high", "or_high"}
 TRENDS = ("trend_up", "trend_down", "range")
@@ -279,6 +282,26 @@ class Verdict:
     trigger: Optional[Trigger] = None
 
 
+def relisted(item: dict, armed: Iterable[Trigger]) -> Optional[Trigger]:
+    """A re-plan that lists an ARMED trigger again (same symbol, direction and
+    setup) is keeping it, not proposing a new one: the engine leaves it as it
+    is and records that, and it counts against no limit (golden 2026-12-02)."""
+    symbol = str(item.get("symbol", "")).upper().strip()
+    direction = direction_of(str(item.get("instrument")))
+    return next((t for t in armed if t.symbol == symbol and t.direction == direction
+                 and t.setup == item.get("setup")), None)
+
+
+def replaces(item: dict, armed: Iterable[Trigger]) -> Optional[Trigger]:
+    """At a re-plan, a new trigger with a different setup on the symbol and
+    direction of an armed one replaces it (the old one is cancelled only if
+    the new one passes validation)."""
+    symbol = str(item.get("symbol", "")).upper().strip()
+    direction = direction_of(str(item.get("instrument")))
+    return next((t for t in armed if t.symbol == symbol and t.direction == direction
+                 and t.setup != item.get("setup")), None)
+
+
 def validate(item: dict, *, tid: str, now: datetime, regime_trend: Optional[str], universe: set[str], cfg: Any,
              ai: Any, outside_used: int, armed: Iterable[Trigger], plan: str,
              reference: Optional[Decimal] = None) -> Verdict:
@@ -300,6 +323,13 @@ def validate(item: dict, *, tid: str, now: datetime, regime_trend: Optional[str]
     if setup not in PLAYBOOK:
         return no(f"setup {setup!r} is not in the playbook")
     level = item.get("level") or None
+    own = OWN_LEVELS.get(setup)
+    if own is not None and level is not None:
+        # a setup that computes its own level: naming that level is the same rule;
+        # naming another is a contradiction and refused (golden 2026-12-02)
+        if level != own.get(direction):
+            return no(f"{setup} {direction} uses its own level ({own.get(direction) or 'none'}), not {level!r}")
+        level = None
     if level not in LEVELS[setup]:
         return no(f"level {level!r} is not one of {setup}'s ({', '.join(str(x) for x in LEVELS[setup] if x) or 'none'})")
     if setup == "failed_breakout" and ((direction == "down") != (level in DOWN_LEVELS)):

@@ -6,6 +6,9 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+import datasafety  # noqa: E402,F401 - the data guard: this script reads only
+
 base = Path.home() / "Agentic" / "data-lab" / "live-mirror"
 events = [json.loads(line) for line in (base / "ledger.jsonl").read_text(encoding="utf-8").splitlines() if line]
 state = json.loads((base / "state.json").read_text(encoding="utf-8"))

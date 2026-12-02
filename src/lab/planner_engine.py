@@ -233,8 +233,15 @@ class PlannerEngine:
         items = list(structured.get("watchlist") or [])
         new: list[Trigger] = []
         outside = self.outside_used(day)
-        for index, item in enumerate(items):
+        fresh = 0
+        for item in items:
+            kept = planner.relisted(item, list(by_id.values()))
+            if kept is not None:
+                # listed again at a re-plan: kept as it is, never a second trigger
+                self.ledger.append("trigger_kept", tid=kept.tid, plan=label, item=item)
+                continue
             tid = self._next_tid(day)
+            index, fresh = fresh, fresh + 1
             if index >= limit:
                 self.ledger.append("trigger_refused", tid=tid, plan=label, item=item,
                                    reason=f"over the plan's limit of {limit} new trigger(s)")
@@ -244,12 +251,18 @@ class PlannerEngine:
                 self.ledger.append("trigger_refused", tid=tid, plan=label, item=item,
                                    reason=f"{symbol} is held or already traded today")
                 continue
+            # a different setup on an armed symbol and direction replaces it at a re-plan
+            old = planner.replaces(item, list(by_id.values())) if replan else None
             verdict = planner.validate(item, tid=tid, now=now, regime_trend=trend, universe=set(universe), cfg=cfg,
-                                       ai=ai, outside_used=outside, armed=list(by_id.values()), plan=label,
-                                       reference=prices.get(symbol))
+                                       ai=ai, outside_used=outside,
+                                       armed=[t for t in by_id.values() if old is None or t.tid != old.tid],
+                                       plan=label, reference=prices.get(symbol))
             if not verdict.ok:
                 self.ledger.append("trigger_refused", tid=tid, plan=label, item=item, reason=verdict.reason)
                 continue
+            if old is not None:
+                self.done(by_id.pop(old.tid), "cancelled", f"replaced by {tid} ({verdict.trigger.setup}) at the "
+                                                           f"{label} re-plan")
             trigger = verdict.trigger
             if trigger.outside_universe:
                 outside += 1

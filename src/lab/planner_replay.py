@@ -199,21 +199,35 @@ class Replay:
                         v.trigger.armed_at = current.armed_at
                         armed[current.tid] = v.trigger
             limit = self.cfg.max_new_on_replan if replan else self.cfg.max_watchlist
-            for n, item in enumerate(plan.get("watchlist") or []):
+            fresh = 0
+            for item in plan.get("watchlist") or []:
+                if planner.relisted(item, [t for t in armed.values()
+                                           if t.tid not in cancelled_at and t.tid not in out.ended]) is not None:
+                    out.notes.append(f"{label} kept {item.get('symbol')} {item.get('setup')} (listed again)")
+                    continue
+                n, fresh = fresh, fresh + 1
                 tid_n += 1
                 tid = f"{day:%m%d}-{tid_n}"
                 symbol = str(item.get("symbol", "")).upper().strip()
                 if n >= limit or symbol in traded or symbol in held:
                     out.refused_at_plan += 1
+                    out.notes.append(f"{label} refused {symbol}: "
+                                     + ("over the plan's limit" if n >= limit else "held or traded today"))
                     continue
+                live_now = [t for t in armed.values() if t.tid not in cancelled_at and t.tid not in out.ended]
+                old = planner.replaces(item, live_now) if replan else None
                 v = planner.validate(item, tid=tid, now=when, regime_trend=reg.get("trend"), universe=set(symbols),
                                      cfg=self.cfg, ai=self.ai, outside_used=outside_used,
-                                     armed=[t for t in armed.values() if t.tid not in cancelled_at], plan=label,
+                                     armed=[t for t in live_now if old is None or t.tid != old.tid], plan=label,
                                      reference=prices.get(symbol))
                 if not v.ok:
                     out.refused_at_plan += 1
                     out.notes.append(f"{label} refused {symbol}: {v.reason}")
                     continue
+                if old is not None:
+                    cancelled_at[old.tid] = when
+                    out.cancelled += 1
+                    out.notes.append(f"{label} {tid} replaces {old.tid} {old.symbol} {old.setup}")
                 if v.trigger.outside_universe:
                     outside_used += 1
                 v.trigger.reasoning = v.trigger.reasoning or ""

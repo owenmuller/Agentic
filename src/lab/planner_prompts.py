@@ -22,10 +22,11 @@ SYSTEM_TEMPLATE = """You write the trading plan for a US paper-trading account: 
 WHAT YOU WRITE
 1. regime: your call from the computed inputs in the message - trend ({trends}) and risk ({risks}) - and one or two sentences of reasoning.
 2. watchlist: at most {max_watchlist} armed triggers before the open; at a re-plan, at most {max_new} new ones. ZERO TRIGGERS IS A COMPLETE, VALID PLAN: arm nothing rather than something weak, and say why in no_trade_reason.
+3. At a re-plan, watchlist holds ONLY NEW triggers. An armed trigger stays armed without being listed again; change its stop, target or expiry through update; end it through cancel. A new trigger with a DIFFERENT setup on the same symbol and direction as an armed one REPLACES it.
 
 EACH TRIGGER
-- symbol and instrument: "stock" or "etf" (bought long; an inverse ETF for a bearish view), "call" or "put" (BOUGHT; the engine picks the contract; "days" and "weeks" contracts carry at least {min_dte} days to expiry). direction: "up" for stock, etf and call; "down" for a put. Nothing else exists: no short selling, no writing options, no margin.
-- setup: one of the playbook below; level: the named level where the setup takes one.
+- symbol and instrument: "stock" or "etf" (bought long; an inverse ETF for a bearish view), "call" or "put" (BOUGHT; the engine picks the contract; "days" and "weeks" contracts carry at least {min_dte} days to expiry). direction follows the instrument: "up" for stock, etf and call - an inverse ETF bought for a bearish view is "up" on its own chart; "down" ONLY for a put. A stock or etf with direction "down" would be a short sale, which does not exist here. Nothing else exists: no short selling, no writing options, no margin.
+- setup: one of the playbook below. level: ONLY for trend_pullback (sma20 or vwap) and failed_breakout (prior_high, or_high, prior_low or or_low); orb, vwap_gap and catalyst_positioning compute their own level - leave level out for them.
 - stop_pct and target_pct: PERCENTAGE distances from the entry price, never prices (2.5 = 2.5%). The engine reads the live price when the trigger fires and sets the stop and target from it. The target must be at least {min_rr} times the stop; the stop between {min_stop} and {max_stop}.
 - horizon: intraday (closed by {intraday_close} ET), days (within {days_sessions} sessions) or weeks (within {weeks_sessions}).
 - expires: HH:MM ET today, after which an unfired trigger is cancelled. No entry after {no_entries_after} ET ({no_intraday_after} for intraday).
@@ -34,7 +35,7 @@ EACH TRIGGER
 THE PLAYBOOK - the engine evaluates each rule itself on one-minute bars that have closed, never before {earliest} ET:
 - orb: opening-range breakout. up: a bar closes above the high of the first {or_minutes} minutes with relative volume at least {orb_relvol}x its 20-day average for that time of day; down: below the low.
 - vwap_gap: after a gap of at least {gap_min} at the open. up (a gap DOWN that is reclaimed): a bar has closed below VWAP and a bar now closes above it. down (a gap UP that is rejected): the mirror.
-- trend_pullback: only in the direction of your regime call (up in trend_up, down in trend_down; never in range). level: sma20 or vwap. up: a bar dips to within {touch} of the level and a bar then closes back above it; down: the mirror.
+- trend_pullback: only in the direction of the regime call you make IN THIS PLAN (up in trend_up, down in trend_down). The regime is the MARKET's - your call from SPY, VIX and breadth - not the instrument's own trend: under trend_down there is no up pullback in anything, not even a defensive fund that trends up; under trend_up no down (put) pullback. If your call is range, propose no trend_pullback at all. level: sma20 or vwap. up: a bar dips to within {touch} of the level and a bar then closes back above it; down: the mirror.
 - failed_breakout: down: price breaks at least {break_min} above the level (prior_high or or_high) and closes back below it within {failed_window} minutes. up: the mirror under prior_low or or_low.
 - catalyst_positioning: a SCHEDULED catalyst still ahead (earnings, a decision, a release) - positioning BEFORE it, never after. Give catalyst, catalyst_date (YYYY-MM-DD, today or later) and entry_time (HH:MM ET): the engine enters at the first bar closing at or after that time.
 - ANTI-CHASE: when a trigger fires more than {anti_chase}x ATR(14) beyond its level in the trade's direction, the engine skips it.
@@ -144,7 +145,8 @@ def user_prompt(now: datetime, *, plan: str, regime: Regime, funds: Sequence[Row
     lines += ["", "THE UNIVERSE - THE MOST LIQUID STOCKS (median daily dollar volume, 20 sessions)"]
     lines += [f"- {r.line()}" for r in stocks]
     if armed:
-        lines += ["", "ARMED TRIGGERS (keep, cancel by id, or update their stop, target or expiry)"]
+        lines += ["", "ARMED TRIGGERS - they stay armed unless you cancel them by id; change their stop, target or "
+                      "expiry through update; do NOT list them again in watchlist"]
         lines += [f"- {t.tid}: {t.symbol} {t.instrument} {t.direction} {t.setup}"
                   + (f" at {t.level}" if t.level else "")
                   + f", stop {t.stop_pct}%, target {t.target_pct}%, {t.horizon}, expires {t.expires}. {t.reasoning}"

@@ -331,3 +331,45 @@ def test_a_fired_trigger_passes_the_ai_traders_validation_in_planner_mode_and_a_
     eng.watch(clock.now)
     assert not entered
     assert trader.account.ledger.events(["trigger_done"])[-1]["outcome"] == "refused"
+
+
+def test_a_setup_that_computes_its_level_accepts_its_own_name_and_refuses_another():
+    # golden 2026-12-02: the model named or_high on orb triggers; it is the same rule
+    assert check(item(level="or_high")).ok and check(item(level="or_high")).trigger.level is None
+    assert "uses its own level (or_high), not 'or_low'" in check(item(level="or_low")).reason
+    assert check(item(setup="vwap_gap", level="vwap")).ok
+    assert "uses its own level" in check(item(setup="catalyst_positioning", level="vwap", entry_time="15:00",
+                                               expires="15:20", catalyst="c", catalyst_date="2026-12-01")).reason
+
+
+def test_a_replan_that_lists_an_armed_trigger_again_keeps_it_and_spends_no_slot(tmp_path):
+    clock = Clock(OPEN - timedelta(minutes=9))
+    eng, trader, _ = engine(tmp_path, [100.0] * 5, clock)
+    eng.apply({"regime": {"trend": "trend_up", "risk": "risk_on"}, "watchlist": [item()]}, clock.now, "premarket",
+              sorted(UNIVERSE), {}, [])
+    clock.now = OPEN.replace(hour=12)
+    eng.apply({"regime": {"trend": "trend_up", "risk": "risk_on"},
+               "watchlist": [item(), item(symbol="SPY", instrument="etf"), item(symbol="QQQ", instrument="etf"),
+                             item(symbol="XLE", instrument="etf")]},
+              clock.now, "12:00", sorted(UNIVERSE), {}, eng.armed(DAY))
+    ledger = trader.account.ledger
+    assert len(ledger.events(["trigger_kept"])) == 1 and not ledger.events(["trigger_refused"])
+    assert sorted(t.symbol for t in eng.armed(DAY)) == ["AAPL", "QQQ", "SPY", "XLE"]
+
+
+def test_a_replan_trigger_with_a_different_setup_replaces_the_armed_one_only_when_it_passes(tmp_path):
+    clock = Clock(OPEN - timedelta(minutes=9))
+    eng, trader, _ = engine(tmp_path, [100.0] * 5, clock)
+    eng.apply({"regime": {"trend": "trend_up", "risk": "risk_on"}, "watchlist": [item()]}, clock.now, "premarket",
+              sorted(UNIVERSE), {}, [])
+    clock.now = OPEN.replace(hour=12)
+    bad = item(setup="trend_pullback", level="vwap", target_pct=3)              # fails R:R: the orb stays
+    eng.apply({"regime": {"trend": "trend_up", "risk": "risk_on"}, "watchlist": [bad]}, clock.now, "12:00",
+              sorted(UNIVERSE), {}, eng.armed(DAY))
+    assert [t.setup for t in eng.armed(DAY)] == ["orb"]
+    good = item(setup="trend_pullback", level="vwap")
+    eng.apply({"regime": {"trend": "trend_up", "risk": "risk_on"}, "watchlist": [good]}, clock.now, "12:00",
+              sorted(UNIVERSE), {}, eng.armed(DAY))
+    assert [t.setup for t in eng.armed(DAY)] == ["trend_pullback"]
+    done = trader.account.ledger.events(["trigger_done"])
+    assert done[-1]["outcome"] == "cancelled" and "replaced by" in done[-1]["detail"]
