@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 from zoneinfo import ZoneInfo
 
-from lab import leverage
+from lab import leverage, rmultiple
 
 NY = ZoneInfo("America/New_York")
 MIN_FILLS = 10
@@ -61,6 +61,8 @@ class Row:
     win_rate: Optional[float] = None
     avg_win: Optional[float] = None
     avg_loss: Optional[float] = None
+    #: closed trades' mean R-multiple: P&L / dollars at risk at entry (human ruling 2026-12-02)
+    mean_r: Optional[float] = None
     #: The execution test only: live and modelled dollars.
     live_pnl: Optional[float] = None
     model_pnl: Optional[float] = None
@@ -88,6 +90,11 @@ class Board:
     #: stop chasing (ruling 2026-11-16, item 5): results by setup and by entry
     #: mode, then (added by the command, which has the bars) the chase shadow
     day_lines: list[str] = field(default_factory=list)
+    #: per unit of risk (human ruling 2026-12-02): R by instrument, options vs
+    #: stocks and ETFs, funds vs single names, and the risk each carries a trade
+    r_lines: list[str] = field(default_factory=list)
+    #: the same, for the card: group -> (mean R, mean share of NAV at risk a trade)
+    r_by: dict = field(default_factory=dict)
 
 
 def _day(stamp: str) -> date:
@@ -167,6 +174,12 @@ class Trade:
     tag: Optional[str] = None
     #: stock / etf / call / put, as the position was opened
     instrument: Optional[str] = None
+    #: dollars at risk at entry (human ruling 2026-12-02); None = not defined
+    risk: Optional[rmultiple.Risk] = None
+
+    @property
+    def r(self) -> Optional[float]:
+        return rmultiple.r_of(self.pnl, self.risk)
 
 
 def lab_trades(events: list[dict], table: dict[str, tuple[int, Optional[float]]],
@@ -175,6 +188,7 @@ def lab_trades(events: list[dict], table: dict[str, tuple[int, Optional[float]]]
     with each fill charged the measured slippage of its kind."""
     plans = {e["pid"]: e for e in events if e.get("event") == "position_opened"}
     closed = {e["pid"] for e in events if e.get("event") == "position_closed"}
+    at_risk = rmultiple.risks(events)
     by_pid: dict[str, list[dict]] = {}
     for event in events:
         if event.get("event") == "settled" and event.get("pid") in plans and float(event.get("filled_qty") or 0) > 0:
@@ -198,7 +212,8 @@ def lab_trades(events: list[dict], table: dict[str, tuple[int, Optional[float]]]
         tag = plan.get("tag") if "tag" in plan else leverage.tag(
             leverage.factor(plan["symbol"], "etf", leverage_table or {}) if plan.get("instrument") in ("stock", "etf")
             else leverage.ONE)
-        trades.append(Trade(pid, plan["symbol"], pnl, None if pending else cost, tag, plan.get("instrument")))
+        trades.append(Trade(pid, plan["symbol"], pnl, None if pending else cost, tag, plan.get("instrument"),
+                            at_risk.get(pid)))
     return trades
 
 
@@ -257,6 +272,8 @@ def _trade_stats(row: Row, trades: list[Trade]) -> None:
     row.win_rate = len(wins) / len(trades)
     row.avg_win = sum(wins) / len(wins) if wins else None
     row.avg_loss = sum(losses) / len(losses) if losses else None
+    rs = [t.r for t in trades if t.r is not None]
+    row.mean_r = sum(rs) / len(rs) if rs else None
 
 
 def _versus(row: Row, series: dict[date, float], spy: dict[date, float], ladder: dict[date, float],
@@ -424,7 +441,8 @@ def build(
     ]
     ab_lines, ab_flags = brief_ab(ai_events)
     theme_lines, theme_flags = theme_share(ai_events)
-    return Board(rows, table, notes, ab_lines, ab_flags, theme_lines, theme_flags, day_trader_lines(ai_events))
+    return Board(rows, table, notes, ab_lines, ab_flags, theme_lines, theme_flags, day_trader_lines(ai_events),
+                 r_lines(trades, fund), r_by(trades))
 
 
 def stop_floor_note(table: dict[str, tuple[int, Optional[float]]], floor: Optional[float]) -> str:
@@ -463,15 +481,17 @@ def _usd(value: Optional[float]) -> str:
 def render(board: Board, as_of: date) -> str:
     header = (f"{'sleeve':36} {'start':>10} {'sess':>4} {'return':>8} {'adj':>8} {'vs SPY':>8} {'vs ladder':>9} "
               f"{'vs SPMO':>8} "
-              f"{'max DD':>8} {'trades':>6} {'win':>5} {'avg win':>8} {'avg loss':>8}")
-    lines = [f"PAPER LAB SCOREBOARD - as of {as_of} (raw paper P&L; adj = after measured slippage)", header,
+              f"{'max DD':>8} {'trades':>6} {'win':>5} {'avg win':>8} {'avg loss':>8} {'avg R':>6}")
+    lines = [f"PAPER LAB SCOREBOARD - as of {as_of} (raw paper P&L; adj = after measured slippage; "
+             f"avg R = mean closed-trade P&L / dollars at risk at entry)", header,
              "-" * len(header)]
     for r in board.rows:
         lines.append(
             f"{r.name[:36]:36} {str(r.start or '-'):>10} {r.sessions:>4} {_pct(r.ret):>8} {_pct(r.ret_adj):>8} "
             f"{_pct(r.vs_spy):>8} {_pct(r.vs_ladder):>9} {_pct(r.vs_spmo):>8} {_pct(r.max_dd):>8} "
             f"{('-' if r.trades is None else r.trades):>6} "
-            f"{('-' if r.win_rate is None else f'{r.win_rate:.0%}'):>5} {_usd(r.avg_win):>8} {_usd(r.avg_loss):>8}"
+            f"{('-' if r.win_rate is None else f'{r.win_rate:.0%}'):>5} {_usd(r.avg_win):>8} {_usd(r.avg_loss):>8} "
+            f"{('-' if r.mean_r is None else f'{r.mean_r:+.2f}'):>6}"
         )
         if r.note:
             lines.append(f"{'':38}{r.note}")
@@ -482,8 +502,61 @@ def render(board: Board, as_of: date) -> str:
         lines.extend(board.theme_lines + [""])
     if board.day_lines:
         lines.extend(board.day_lines + [""])
+    if board.r_lines:
+        lines.extend(board.r_lines + [""])
     lines.extend(board.notes)
     return "\n".join(lines)
+
+
+def _mean(values: Iterable[Optional[float]]) -> Optional[float]:
+    known = [v for v in values if v is not None]
+    return sum(known) / len(known) if known else None
+
+
+def r_by(trades: list[Trade]) -> dict[str, tuple[Optional[float], Optional[float]]]:
+    """options / stocks and ETFs -> (mean R, mean share of NAV at risk a trade)."""
+    out = {}
+    for label, subset in (("options", [t for t in trades if t.instrument in rmultiple.OPTIONS]),
+                          ("stocks and ETFs", [t for t in trades if t.instrument not in rmultiple.OPTIONS])):
+        if subset:
+            out[label] = (_mean(t.r for t in subset), _mean(t.risk.nav_share if t.risk else None for t in subset))
+    return out
+
+
+def r_lines(trades: list[Trade], fund: Optional[Callable[[str], bool]] = None) -> list[str]:
+    """Per unit of risk (human ruling 2026-12-02): the AI trader's closed
+    trades by instrument, options against stocks and ETFs, and funds against
+    single names, each with its mean R and the share of NAV it had at risk a
+    trade. The same ruling keeps the 18.75% cap binding on stocks and the
+    option budget at 2%, and records the gap between them, measured here."""
+    if not trades:
+        return []
+
+    def line(label: str, subset: list[Trade]) -> str:
+        if not subset:
+            return f"  {label}: none closed"
+        return (f"  {label}: {len(subset)} closed, net ${sum(t.pnl for t in subset):+,.0f}, "
+                + rmultiple.summary([t.r for t in subset], [t.risk.nav_share if t.risk else None for t in subset]))
+
+    out = ["PER UNIT OF RISK (human ruling 2026-12-02) - AI trader closed trades, R = P&L / dollars at risk at "
+           "entry (a stock's shares x (fill - stop); an option's premium paid)", " by instrument:"]
+    for instrument in sorted({t.instrument or "stock" for t in trades}):
+        out.append(line(instrument, [t for t in trades if (t.instrument or "stock") == instrument]))
+    options = [t for t in trades if t.instrument in rmultiple.OPTIONS]
+    shares = [t for t in trades if t.instrument not in rmultiple.OPTIONS]
+    out += [" options against stocks and ETFs:", line("options", options), line("stocks and ETFs", shares)]
+    out += [" funds against single names:", line("funds (ETFs, options on funds)", [t for t in trades if directional(t, fund)]),
+            line("single names", [t for t in trades if not directional(t, fund)])]
+
+    def risk_share(subset: list[Trade]) -> Optional[float]:
+        values = [t.risk.nav_share for t in subset if t.risk and t.risk.nav_share is not None]
+        return sum(values) / len(values) if values else None
+
+    a, b = risk_share(options), risk_share(shares)
+    if a is not None and b:
+        out.append(f" options carry {a / b:.1f}x the per-trade risk of stocks and ETFs ({a:.2%} of NAV against "
+                   f"{b:.2%}): the 18.75% cap stays binding on stocks, the option budget stays at 2% (ruling 2026-12-02)")
+    return out
 
 
 def day_trader_lines(events: list[dict]) -> list[str]:
@@ -497,16 +570,19 @@ def day_trader_lines(events: list[dict]) -> list[str]:
     if not plans:
         return []
     money = realized(events)
+    at_risk = rmultiple.risks(events)
     open_n = sum(1 for pid in plans if pid not in money)
 
     def group(read: Callable[[dict], Any]) -> list[str]:
-        cells: dict[str, list[float]] = {}
+        cells: dict[str, list[tuple[float, Optional[float]]]] = {}
         for pid, plan in plans.items():
             if pid in money:
                 pnl, cost = money[pid]
-                cells.setdefault(str(read(plan) or "not measured"), []).append(pnl / cost)
-        return [f"  {name}: {len(rets)} closed, mean {sum(rets) / len(rets):+.1%} on cost, "
-                f"won {sum(r > 0 for r in rets)}/{len(rets)}" for name, rets in sorted(cells.items())]
+                cells.setdefault(str(read(plan) or "not measured"), []).append(
+                    (pnl / cost, rmultiple.r_of(pnl, at_risk.get(pid))))
+        return [f"  {name}: {len(rows)} closed, mean {sum(r for r, _ in rows) / len(rows):+.1%} on cost, "
+                f"{rmultiple.summary([r for _, r in rows])}, won {sum(r > 0 for r, _ in rows)}/{len(rows)}"
+                for name, rows in sorted(cells.items())]
 
     # "partial" = a move of 0.5x-1x ATR in the idea's direction at entry: below the
     # anti-chase threshold, tagged for the monthly review (ruling 2026-11-16, later)

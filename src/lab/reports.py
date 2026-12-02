@@ -145,9 +145,18 @@ def scoreboard_report(board: Any, as_of: date, table: str, grade_at: int, verdic
         # luck and market lean stay visible (human ruling 2026-11-04, item 7)
         bets, picks = rows.get("AI trader: directional market bets"), rows.get("AI trader: single-name picks")
         if bets is not None and picks is not None and (bets.trades or picks.trades):
+            def r(row) -> str:   # per unit of risk (human ruling 2026-12-02)
+                return "" if getattr(row, "mean_r", None) is None else f" at a mean {row.mean_r:+.2f}R"
             extra += (", " if extra else "") + (
-                f"closed trades {cards.usd(bets.net_pnl, signed=True)} from market bets (ETFs, fund options) "
-                f"vs {cards.usd(picks.net_pnl, signed=True)} from single names")
+                f"closed trades {cards.usd(bets.net_pnl, signed=True)} from market bets (ETFs, fund options){r(bets)} "
+                f"vs {cards.usd(picks.net_pnl, signed=True)} from single names{r(picks)}")
+        # per unit of risk (human ruling 2026-12-02): options against stocks and ETFs
+        by = getattr(board, "r_by", None) or {}
+        opt, shares = by.get("options"), by.get("stocks and ETFs")
+        if opt and shares and opt[0] is not None and shares[0] is not None:
+            extra += (", " if extra else "") + f"options {opt[0]:+.2f}R vs stocks and ETFs {shares[0]:+.2f}R a trade"
+            if opt[1] and shares[1]:
+                extra += f" (options risk {opt[1] / shares[1]:.1f}x as much a trade)"
         if ai.beta is not None:
             extra += (", " if extra else "") + (
                 f"beta to SPY {ai.beta:+.1f} over {ai.beta_n} days"

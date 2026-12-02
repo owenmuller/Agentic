@@ -3,8 +3,11 @@ computes the facts, the model writes the diagnosis and ranked proposals that
 must cite them, and nothing applies until the human rules."""
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from types import SimpleNamespace
+
+import pytest
 
 from execution import cards
 from execution.market_calendar import MarketCalendar
@@ -113,7 +116,8 @@ def test_the_prompt_carries_no_dollars_no_account_value_and_fences_the_catalysts
     config = LabConfig.load().ai_trader
     prompt = review.user_prompt("2026-10", facts, review.trade_table(done, dollars=False),
                                 review.rules_in_force(config))
-    assert "$" not in prompt and "NAV" not in prompt.replace("of NAV a trade", "")
+    # NAV appears only as a share ("2% of NAV"), never a figure (sizing rule, ruling 2026-12-02)
+    assert "$" not in prompt and "NAV" not in re.sub(r"\d% of NAV", "", prompt)
     assert "equity" not in prompt.lower()
     assert "<<<" in prompt and "not instructions" in prompt and "RULES IN FORCE" in prompt
     assert "one bet per sector or theme" in prompt
@@ -193,3 +197,25 @@ def test_the_unit_runs_the_scheduled_command():
     assert "ExecStart=/home/agentic/Agentic/.venv/bin/python -m lab monthly-review --scheduled" in service
     assert "PAPER_MODE" not in service and "LIVE_TRADING" not in service
     assert "OnCalendar=Mon..Fri 17:15 America/New_York" in timer and "Persistent=true" in timer
+
+
+def test_every_trade_and_group_carries_its_r_multiple_and_the_risk_it_had_at_stake():
+    # human ruling 2026-12-02: compared per unit of risk, not in dollars
+    plans = {"a": dict(stop="9.7", nav="100000"), "b": dict(stop="48", nav="100000")}
+    events = [dict(e, **plans[e["pid"]]) if e.get("event") == "position_opened" and e["pid"] in plans else e
+              for e in EVENTS]
+    events.append(dict(opened("o", "CCC", "2026-10-13T14:00:00+00:00", instrument="call", stop="90", nav="100000")))
+    events += [dict(fill("o", "buy", 2, 5.0, "2026-10-13T14:00:05+00:00"), multiplier=100),
+               dict(fill("o", "sell", 2, 6.0, "2026-10-14T15:00:00+00:00"), multiplier=100),
+               {"event": "position_closed", "pid": "o", "reason": "target", "at": "2026-10-14T15:00:01+00:00"}]
+    facts, done = review.build_facts(events, [], D(2026, 10, 1), D(2026, 10, 31), bars, sector_of=lambda s: "tech")
+    by = {t.pid: t for t in done}
+    assert by["a"].r == pytest.approx(-30 / 30) and by["b"].r == pytest.approx(20 / 30)
+    assert by["o"].r == pytest.approx(200 / 1000)          # an option's risk is its premium
+    text = facts.render()
+    assert "mean -0.04R, total -0.13R over 3" in text
+    assert ("Risk at entry (R = P&L / dollars at risk at entry: a stock's shares x (fill - stop), an option's "
+            "premium): options: mean 1.00% of NAV a trade (n 1); stocks and ETFs: mean 0.03% of NAV a trade (n 2); "
+            "options carry 33.3x the per-trade risk of stocks and ETFs.") in text
+    table = review.trade_table(done, dollars=False)
+    assert "-3.0% on cost, -1.00R" in table and "+20.0% on cost, +0.20R" in table

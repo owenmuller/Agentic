@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Callable, Iterable, Optional
 
+from lab import rmultiple
 from lab.review_shadows import BULLISH, NY, Simulator, _ts, realized
 
 #: The fund book starts at the ruling (human ruling 2026-12-02, C), graded at 20 sessions.
@@ -206,7 +207,9 @@ def _versus(funds: list[Idea], singles: list[Idea]) -> str:
 def as_traded(events: list[dict], fund: Callable[[str], bool], since: date) -> list[str]:
     plans = {e["pid"]: e for e in events if e.get("event") == "position_opened" and _day(e["at"]) >= since}
     money = realized(events)
+    at_risk = rmultiple.risks(events)
     groups: dict[bool, list[float]] = {True: [], False: []}
+    rs: dict[bool, list[float]] = {True: [], False: []}   # per unit of risk (ruling 2026-12-02)
     dollars: dict[bool, float] = {True: 0.0, False: 0.0}
     for pid, plan in plans.items():
         if pid not in money:
@@ -215,6 +218,9 @@ def as_traded(events: list[dict], fund: Callable[[str], bool], since: date) -> l
         pnl, cost = money[pid]
         groups[is_fund].append(pnl / cost)
         dollars[is_fund] += pnl
+        r = rmultiple.r_of(pnl, at_risk.get(pid))
+        if r is not None:
+            rs[is_fund].append(r)
     lines = [f"AS TRADED - closed AI-trader trades opened from {since} (real fills)"]
     for flag, name in ((True, "funds (ETFs, options on funds)"), (False, "single names")):
         rets = groups[flag]
@@ -223,10 +229,15 @@ def as_traded(events: list[dict], fund: Callable[[str], bool], since: date) -> l
             continue
         m, lo, hi = interval(rets)
         lines.append(f"  {name}: {len(rets)} closed, ${dollars[flag]:+,.0f}, won {sum(r > 0 for r in rets)}/{len(rets)}, "
-                     f"mean {m:+.1%} on cost [95% {lo:+.1%}, {hi:+.1%}]")
+                     f"mean {m:+.1%} on cost [95% {lo:+.1%}, {hi:+.1%}]"
+                     + (f", mean R {interval(rs[flag])[0]:+.2f} [95% {interval(rs[flag])[1]:+.2f}, "
+                        f"{interval(rs[flag])[2]:+.2f}]" if len(rs[flag]) >= 2 else ""))
     if len(groups[True]) >= 2 and len(groups[False]) >= 2:
         m, lo, hi = difference(groups[True], groups[False])
         lines.append(f"  funds minus single names, mean on cost: {m:+.1%} [95% {lo:+.1%}, {hi:+.1%}]")
+    if len(rs[True]) >= 2 and len(rs[False]) >= 2:
+        m, lo, hi = difference(rs[True], rs[False])
+        lines.append(f"  funds minus single names, mean R as traded: {m:+.2f} [95% {lo:+.2f}, {hi:+.2f}]")
     return lines
 
 

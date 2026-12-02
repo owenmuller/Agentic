@@ -4167,6 +4167,42 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-02 (evening) — Position-cap ruling on A and B; R-multiples reported
+
+**Ruling (human, 2026-12-02, later):**
+- The 18.75%-of-NAV cap stays the binding limit for stocks; stock risk is not raised to 2%.
+- Option risk stays at 2% for now.
+- Report R-multiples (P&L ÷ dollars at risk at entry) on the scoreboard, in the monthly review and in the setup and instrument splits.
+- Record that options currently carry ~4x the per-trade risk of stocks.
+
+**Measured at the fills (scoreboard run from the copy, 2026-12-02 ~15:40 ET, AI trader closed trades since 10-13):**
+
+| Group | Closed | Net | Mean R | Total R | NAV at risk a trade |
+|---|---|---|---|---|---|
+| call | 18 | −$2,316 | −0.08 | −1.42 | 1.62% |
+| put | 11 | +$729 | +0.12 | +1.27 | 1.65% |
+| etf | 15 | +$3,361 | +0.32 | +4.84 | 0.48% |
+| stock | 22 | −$6,566 | −0.28 | −6.07 | 0.67% |
+| options | 29 | −$1,587 | −0.01 | −0.15 | 1.63% |
+| stocks and ETFs | 37 | −$3,205 | −0.03 | −1.22 | 0.59% |
+| funds | 19 | +$3,320 | +0.28 | +5.26 | 0.69% |
+| single names | 47 | −$8,112 | −0.14 | −6.63 | 1.21% |
+
+- **The ratio is 2.8x at the fills, not 4x.** The ruling's ~4x is the budget reading (2% against ~0.5% under the cap). Options fill below 2% because whole contracts round down; stocks average 0.67% and ETFs 0.48%. Both figures are recorded in CLAUDE.md.
+- Per unit of risk, options and stocks-plus-ETFs are level (−0.01R against −0.03R). The dollar gap between them is mostly size.
+- The split that differs is funds against single names: +0.28R against −0.14R. Single-name stocks are the weakest group (−0.28R, n 22).
+
+**Built:**
+- `lab/rmultiple.py`: risk at entry from the actual entry fills (a stock's shares x (fill − stop); an option's premium). Undefined risk is left unmeasured and counted.
+- Scoreboard: an `avg R` column; the PER UNIT OF RISK section; R in the stop-chasing setup, entry and extension groups.
+- Friday card: the AI trader's line gives market bets against single names in R, and options against stocks and ETFs in R with the risk ratio. It goes on that line because the card shows only its first five lines; a separate line would have been cut.
+- Fund shadow: R as traded, with intervals and the difference.
+- Monthly review: R on every trade and group; a risk-at-entry fact; the sizing rule in its rules list. That rules line says "several times" and leaves the measured ratio to the facts, so the prompt never carries a wrong constant.
+- The monthly review's prompt changed (facts and rules), so its golden replay was re-run: October and November re-rendered with R (`--facts-only --golden-out`), **2/2 cases, 9/9 runs pass, $0.39**.
+  - Every November run leads with stop-outs in R: 21 of 38 trades stopped for −15.88R, against the month's −4.69R.
+  - No run proposes more risk per trade or a change to the cap.
+  - All three still propose tightening anti-chase to 0.5x ATR (a change to a live rule, not a re-proposal) and a cluster cap (D's shadow already measures it).
+
 ### 2026-12-02 — Rulings on the Dec 1 review: the live mirror's false kill switch fixed (defect 1)
 
 **What happened (the ledger, rows 109-122):**

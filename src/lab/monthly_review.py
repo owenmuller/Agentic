@@ -3,8 +3,9 @@
 On the first session of each month the prior month is reviewed the way the
 2026-11-12 review was done by hand, and posted to #reports:
 
-  every trade        entry, exit, why it closed, return on cost, SPY over the
-                     same window, the move already made at entry
+  every trade        entry, exit, why it closed, return on cost, its R-multiple
+                     (P&L / dollars at risk at entry; ruling 2026-12-02), SPY
+                     over the same window, the move already made at entry
   timing             how much had moved in the trade's favour before entry
                      (since the prior close; since the catalyst went public)
   clusters           scans that opened several positions, days of several
@@ -25,7 +26,7 @@ does not exist, is dropped. PROPOSALS WAIT FOR THE HUMAN'S RULING: nothing
 here changes a rule, a config or a prompt.
 
 The model is told no account value, no P&L in dollars and no target - only
-each decision's own outcome (return on cost, points against SPY) and counts
+each decision's own outcome (return on cost, R, points against SPY) and counts
 (CLAUDE.md § Standards; Constraint #6). Dollars appear in the human's report,
 rendered by code after the model's call. The ideas' theses were written by a
 model from web content and are fenced as data.
@@ -40,6 +41,7 @@ from statistics import mean, median
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo
 
+from lab import rmultiple
 from lab.scoreboard import brief_ab
 
 NY = ZoneInfo("America/New_York")
@@ -127,10 +129,16 @@ class Trade:
     setup: Optional[str] = None
     entry_mode: Optional[str] = None
     extension: Optional[str] = None
+    #: dollars at risk at entry (human ruling 2026-12-02); None = not defined
+    risk: Optional[rmultiple.Risk] = None
 
     @property
     def ret(self) -> float:
         return self.pnl / self.cost
+
+    @property
+    def r(self) -> Optional[float]:
+        return rmultiple.r_of(self.pnl, self.risk)
 
     @property
     def excess(self) -> Optional[float]:
@@ -178,6 +186,7 @@ def trades(events: list[dict], start: date, end: date, bars: Bars) -> list[Trade
             trade.moved = (-1 if trade.instrument == "put" else 1) * (anchor / own[max(prior)][1] - 1)
         trade.setup, trade.entry_mode = plan.get("setup"), plan.get("entry_mode")
         trade.extension = (plan.get("context") or {}).get("extension")
+        trade.risk = rmultiple.risk_at_entry(plan, [f for f in rows if f["side"] == "buy"])
         out.append(trade)
     return sorted(out, key=lambda t: t.opened_at)
 
@@ -212,6 +221,7 @@ def _group(trades_: Sequence[Trade]) -> str:
     excess = [t.excess for t in trades_ if t.excess is not None]
     return (f"{len(trades_)} trade(s), {sum(1 for t in trades_ if t.pnl > 0)} won, mean {_pct(mean(t.ret for t in trades_))}"
             f" on cost, median {_pct(median(t.ret for t in trades_))}"
+            + (f", {rmultiple.summary([t.r for t in trades_])}" if any(t.r is not None for t in trades_) else "")
             + (f", {_pts(mean(excess))} points a trade against SPY, {sum(1 for x in excess if x > 0)} of "
                f"{len(excess)} beat it" if excess else ""))
 
@@ -232,6 +242,19 @@ def build_facts(events: list[dict], live: list[dict], start: date, end: date, ba
             for t in done:
                 groups.setdefault(str(key(t)), []).append(t)
             f.add("Trades", f"By {label}: " + "; ".join(f"{k}: {_group(v)}" for k, v in sorted(groups.items())) + ".")
+        # per unit of risk (human ruling 2026-12-02): what each kind of trade had at stake
+        stake: dict[str, list[float]] = {}
+        for t in done:
+            if t.risk is not None and t.risk.nav_share is not None:
+                stake.setdefault("options" if t.instrument in rmultiple.OPTIONS else "stocks and ETFs",
+                                 []).append(t.risk.nav_share)
+        if stake:
+            text = "; ".join(f"{k}: mean {mean(v):.2%} of NAV a trade (n {len(v)})" for k, v in sorted(stake.items()))
+            if len(stake) == 2 and mean(stake["stocks and ETFs"]) > 0:
+                text += (f"; options carry {mean(stake['options']) / mean(stake['stocks and ETFs']):.1f}x the "
+                         f"per-trade risk of stocks and ETFs")
+            f.add("Trades", f"Risk at entry (R = P&L / dollars at risk at entry: a stock's shares x (fill - stop), an "
+                            f"option's premium): {text}.")
         lev = [t for t in done if t.tag]
         if lev:
             f.add("Trades", f"Leveraged or inverse funds: {_group(lev)}.")
@@ -443,7 +466,7 @@ def trade_table(done: Sequence[Trade], *, dollars: bool) -> str:
         rows.append(
             f"T{i} {t.opened_at:%m-%d %H:%M} {t.symbol} {t.instrument} {t.horizon} conf {t.confidence} "
             f"arm {t.arm or '-'} theme {t.theme or '-'}: closed {t.closed_at:%m-%d %H:%M} by {t.reason.replace('_', ' ')}"
-            f" after {t.sessions or '?'} session(s); {_pct(t.ret)} on cost"
+            f" after {t.sessions or '?'} session(s); {_pct(t.ret)} on cost, {rmultiple.fmt(t.r)}"
             + (f" (${t.pnl:+,.0f})" if dollars else "")
             + f", SPY {_pct(t.spy)}, moved {_pct(t.moved)} in its favour since the prior close at entry; "
               f"catalyst: {t.catalyst[:140] or 'none'}")
@@ -459,6 +482,11 @@ def rules_in_force(cfg: Any) -> str:
         f"ideas a scan; at most {cfg.max_positions} open positions",
         f"- confidence at least {cfg.min_confidence}; stop {cfg.min_stop_fraction:.0%}-{cfg.max_stop_fraction:.0%} from "
         f"entry; target at least {cfg.min_reward_risk} x the stop; risk {cfg.risk_fraction:.0%} of NAV a trade",
+        f"- sizing (human ruling 2026-12-02, kept as is): a stock or ETF is sized at {cfg.risk_fraction:.0%} of NAV "
+        f"at risk to its stop but capped at 18.75% of NAV by the gate, and the cap binds on nearly every "
+        f"stock trade; an option risks its whole premium, budgeted at {cfg.risk_fraction:.0%} of NAV - so options "
+        f"carry several times the per-trade risk of stocks (the facts give the measured ratio). Compare results per "
+        f"unit of risk (R), not in dollars",
         f"- no intraday entry after {cfg.no_intraday_entries_after} ET, no entry after {cfg.no_entries_after} ET; "
         f"intraday out at {cfg.intraday_close}; days {cfg.horizon_sessions.get('days')} sessions, weeks "
         f"{cfg.horizon_sessions.get('weeks')}",

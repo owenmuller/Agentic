@@ -408,7 +408,8 @@ def test_the_scoreboard_groups_closed_trades_by_setup_and_by_entry_mode():
     from lab.scoreboard import day_trader_lines
 
     def trade(pid, setup, mode, buy, sell):
-        return [{"event": "position_opened", "pid": pid, "symbol": "X", "setup": setup, "entry_mode": mode},
+        return [{"event": "position_opened", "pid": pid, "symbol": "X", "setup": setup, "entry_mode": mode,
+                 "stop": "9.5"},                                              # $5 at risk on 10 shares
                 {"event": "settled", "pid": pid, "side": "buy", "filled_qty": "10", "avg_price": str(buy)},
                 {"event": "settled", "pid": pid, "side": "sell", "filled_qty": "10", "avg_price": str(sell)},
                 {"event": "position_closed", "pid": pid}]
@@ -418,9 +419,10 @@ def test_the_scoreboard_groups_closed_trades_by_setup_and_by_entry_mode():
               + [{"event": "position_opened", "pid": "old", "symbol": "Y"}])          # before the rules: not counted
     lines = day_trader_lines(events)
     assert "(3 closed, 0 open)" in lines[0]
-    assert "  trend_pullback: 2 closed, mean +0.0% on cost, won 1/2" in lines
-    assert "  pullback: 1 closed, mean +10.0% on cost, won 1/1" in lines
-    assert "  at_market: 2 closed, mean -2.5% on cost, won 1/2" in lines
+    # with each group's R (human ruling 2026-12-02)
+    assert "  trend_pullback: 2 closed, mean +0.0% on cost, mean +0.00R, total +0.00R over 2, won 1/2" in lines
+    assert "  pullback: 1 closed, mean +10.0% on cost, mean +2.00R, total +2.00R over 1, won 1/1" in lines
+    assert "  at_market: 2 closed, mean -2.5% on cost, mean -0.50R, total -1.00R over 2, won 1/2" in lines
     assert day_trader_lines([{"event": "position_opened", "pid": "x", "symbol": "Y"}]) == []
 
 

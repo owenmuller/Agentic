@@ -73,3 +73,15 @@ def test_the_interval_brackets_the_mean_and_is_reproducible():
     values = [0.5, -1.0, 2.0, 0.1, -0.3]
     m, lo, hi = fs.interval(values)
     assert lo <= m <= hi and fs.interval(values) == (m, lo, hi)
+
+
+def test_as_traded_compares_funds_and_single_names_per_unit_of_risk():
+    # human ruling 2026-12-02: stops at 98 on a 100 entry, 10 shares: $20 at risk each
+    when = at(13, "09:46")
+    events = [dict(opened("p1", "SPY", when, instrument="etf"), nav="100000"), *round_trip("p1", 10, 100, 104),
+              dict(opened("p2", "XLE", when, instrument="etf"), nav="100000"), *round_trip("p2", 10, 100, 102),
+              dict(opened("p3", "AAPL", when), nav="100000"), *round_trip("p3", 10, 100, 98),
+              dict(opened("p4", "MSFT", when), nav="100000"), *round_trip("p4", 10, 100, 99)]
+    text = "\n".join(fs.as_traded(events, lambda s: False, date(2026, 11, 13)))
+    assert "mean R +1.50" in text and "mean R -0.75" in text
+    assert "funds minus single names, mean R as traded: +2.25" in text

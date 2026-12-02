@@ -197,3 +197,31 @@ def test_no_flag_below_the_minimum_sample():
     events = [_pass(16, "brief", ["A"], [True]), _pass(16, "control", ["X", "Y"], [False, False])]
     lines, flags = sb.brief_ab(events)
     assert flags == [] and any("no flag" in line for line in lines)
+
+
+def test_r_multiples_compare_options_stocks_and_funds_per_unit_of_risk():
+    # human ruling 2026-12-02: P&L / dollars at risk at entry, beside the dollars
+    def trade(pid, symbol, instrument, qty, buy, sell, stop, mult=1):
+        return [dict(opened(pid, symbol), instrument=instrument, stop=str(stop), nav="100000"),
+                settled(pid, "buy", qty, buy, mult=mult), settled(pid, "sell", qty, sell, "target", mult), closed(pid)]
+    ai = [snap(13, 100000), snap(14, 100500)]
+    ai += trade("s", "GS", "stock", 100, 50, 49, 48)            # risk $200, lost $100: -0.50R
+    ai += trade("e", "XLE", "etf", 100, 90, 93, 88)             # risk $200, won $300: +1.50R
+    ai += trade("c", "NVDA", "call", 4, 5.0, 2.5, 180, 100)     # risk the $2,000 premium, lost $1,000: -0.50R
+    board = sb.build(ladder_events=[], ai_events=ai, exec_lines=[], spy={}, main_equity={}, rung_labels={},
+                     fund=lambda s: False)
+    rows = {r.name.strip(): r for r in board.rows}
+    assert rows["AI TRADER"].mean_r == pytest.approx((-0.5 + 1.5 - 0.5) / 3)
+    assert rows["AI trader: directional market bets"].mean_r == pytest.approx(1.5)
+    assert rows["AI trader: single-name picks"].mean_r == pytest.approx(-0.5)
+    text = "\n".join(board.r_lines)
+    assert "  call: 1 closed, net $-1,000, mean -0.50R, total -0.50R over 1, 2.00% of NAV at risk a trade" in text
+    assert "  stocks and ETFs: 2 closed, net $+200, mean +0.50R, total +1.00R over 2, 0.20% of NAV at risk a trade" in text
+    assert "options carry 10.0x the per-trade risk of stocks and ETFs (2.00% of NAV against 0.20%)" in text
+    table = sb.render(board, date(2026, 10, 30))
+    assert "avg R" in table and "PER UNIT OF RISK" in table
+    from lab import reports
+    card = "\n".join(reports.scoreboard_report(board, date(2026, 10, 30), "TABLE", 20, 60).shown_lines)
+    assert "+$300 from market bets (ETFs, fund options) at a mean +1.50R" in card
+    # on the AI trader's own line: the card shows its first five lines only
+    assert "options -0.50R vs stocks and ETFs +0.50R a trade (options risk 10.0x as much a trade)" in card
