@@ -254,6 +254,28 @@ def strict(events: list[dict], sim: Simulator) -> list[str]:
     return lines
 
 
+def cluster(events: list[dict], sim: Simulator) -> list[str]:
+    """Cluster control (human ruling 2026-12-02, D): entries the rules would
+    have refused, by rule - what they earned as traded and replayed - beside
+    the entries the rules would have let through over the same days."""
+    rows = [e for e in events if e.get("event") == "cluster_shadow"]
+    lines = ["CLUSTER CONTROL - entries it would have refused (ruling 2026-12-02, D; logged only)"]
+    if not rows:
+        return lines + ["  none yet"]
+    plans, money = _plans(events), realized(events)
+    blocked = {r.get("pid") for r in rows if r.get("pid")}
+    for rule in ("one_per_scan", "sector_after_stop"):
+        hit = [r for r in rows if rule in (r.get("rules") or []) and r.get("pid") in plans]
+        lines.append(f"  {rule}: {len(hit)} entr(ies); as traded " + _money(money[r["pid"]] for r in hit
+                                                                            if r["pid"] in money))
+        lines.append(_group(f"{rule} replayed", [_sim_plan(sim, plans[r["pid"]]) for r in hit]))
+    start = min(r["at"] for r in rows)
+    kept = [p for p in plans.values() if p["at"] >= start and p["pid"] not in blocked]
+    lines.append(f"  let through since {start[:10]}: as traded " + _money(money[p["pid"]] for p in kept
+                                                                       if p["pid"] in money))
+    return lines
+
+
 def _crossed(row: dict, level: str) -> Optional[bool]:
     """Did the market really trade at the old rule's level? From the last trade
     (and a long stop's trigger, the bid of a tight quote)."""
@@ -431,7 +453,7 @@ def chase(events: list[dict], sim: Simulator) -> list[str]:
 
 def report(events: list[dict], sim: Simulator, as_of: date, read_after: Optional[date] = None) -> str:
     sections = [concentration(events, sim), strict(events, sim), exits(events), expiry(events), move(events, sim),
-                chase(events, sim)]
+                chase(events, sim), cluster(events, sim)]
     due = f"; the 10-session read is due after the {read_after} close" if read_after else ""
     head = [f"AI TRADER REVIEW SHADOWS - as of {as_of} (read-only{due})",
             "Replays: the underlying on one-minute SIP bars, stops at their level (slippage not charged), "

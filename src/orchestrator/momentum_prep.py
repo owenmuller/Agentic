@@ -287,6 +287,11 @@ def compute(
     pick, pick_return = x_pick, None
     if month[5:] == "01":
         pick, pick_return = _x_thread_pick(view, t)
+    elif pick is None:
+        # no carried pick (a start after January): this year's January pick (ruling 2026-12-02)
+        january = next((i for i, day in enumerate(view.calendar) if day[:7] == f"{month[:4]}-01"), None)
+        if january is not None:
+            pick, pick_return = _x_thread_pick(view, january)
     books["x_thread"] = {"weights": {pick: 1.0} if pick else {}, "pick_return": pick_return}
     books["spmo"] = {"weights": {"SPMO": 1.0}}
     shadows = {"month": month, "rebalance_date": rebalance_day, "data_through": view.calendar[d], "books": books}
@@ -352,7 +357,14 @@ def missing_shadows(directory: Path, month: str) -> list[str]:
         books = json.loads((directory / f"shadows-{month}.json").read_text(encoding="utf-8")).get("books", {})
     except (OSError, ValueError):
         return []
-    return [name for name in SHADOWS if name not in books]
+    missing = [name for name in SHADOWS if name not in books]
+    # The X thread picks each January, so a sleeve started in October held nothing
+    # and read 0.00% on every card (ruling 2026-12-02): an empty X thread book outside
+    # January is owed this year's January pick, from the next session
+    x = books.get("x_thread")
+    if x is not None and not x.get("weights") and month[5:] != "01" and not x.get("no_pick"):
+        missing.append("x_thread")
+    return missing
 
 
 def backfill_shadows(store, start_day: str, names: list[str], directory: Path, month: str) -> list[str]:
@@ -374,6 +386,18 @@ def backfill_shadows(store, start_day: str, names: list[str], directory: Path, m
         state = {"month": month, "held": {}}
     added = []
     for name in names:
+        if name == "x_thread":
+            # the pick a follower of the thread holds this year: January's, the top
+            # prior-calendar-year gainer among the top 500 (ruling 2026-12-02)
+            january = next((i for i, day in enumerate(view.calendar) if day[:7] == f"{start_day[:4]}-01"), None)
+            pick, pick_return = _x_thread_pick(view, january) if january is not None else (None, None)
+            shadows["books"]["x_thread"] = {
+                "weights": {pick: 1.0} if pick else {}, "pick_return": pick_return, "started": start_day,
+                "pick_january": view.calendar[january] if january is not None else None,
+                **({} if pick else {"no_pick": "no January pick computable from the data"})}
+            state["x_thread_pick"] = pick
+            added.append(name)
+            continue
         spec = SHADOWS[name]
         book = engine.run(view, spec, max(1, d - spec.target_vol_days - 30), d).book_returns if spec.vol_scaling else []
         dec = engine.decide(view, t, spec, [], book, starts)

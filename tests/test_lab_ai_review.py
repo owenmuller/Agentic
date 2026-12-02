@@ -319,3 +319,31 @@ def test_the_shared_quote_rule_is_one_class():
     from orchestrator.quotes import QuoteReader as Main
 
     assert QuoteReader is Main
+
+
+# -- cluster control, a logged refusal shadow (human ruling 2026-12-02, D) ----------------
+
+def test_cluster_control_logs_what_it_would_refuse_and_refuses_nothing(lab_env):
+    world = World()
+    trader = _ruled(world, lab_env, [])
+    keys = trader.concentration_keys("AAPL", None)
+    [sector] = [s for kind, s in keys if kind == "sector"]
+    # a stop earlier this session closed a position in AAPL's sector (an option: its contract symbol)
+    trader.account.ledger.append("position_opened", pid="p0", symbol="AAPL", instrument="call")
+    trader.account.ledger.append("position_closed", pid="p0", symbol="AAPL261218C00200000", reason="stop")
+    trader.account.ledger.append("position_closed", pid="p9", symbol="ZZZZ", reason="target")
+    from lab.ai_trader import NY
+
+    stopped = trader._stopped_sectors_today(et(12, "10:00").astimezone(NY).date())   # the ledger's clock day
+    assert stopped == {sector: "AAPL"}
+    cluster = dict(open_at_start=2, placed=0, stopped=stopped)
+    trader._opened_pids = {"AAPL": "p1", "MSFT": "p2"}
+    trader._cluster_shadow({"symbol": "AAPL"}, "AAPL", keys, "10:45", cluster, None)   # first entry: the sector rule
+    cluster["placed"] += 1
+    trader._cluster_shadow({"symbol": "ABCD"}, "ABCD", set(), "10:45", cluster, None)  # second entry: one per scan
+    first, second = trader.account.ledger.events(["cluster_shadow"])
+    assert first["rules"] == ["sector_after_stop"] and first["stopped_by"] == "AAPL" and first["pid"] == "p1"
+    assert second["rules"] == ["one_per_scan"] and second["placed_before"] == 1
+    cluster.update(open_at_start=1, stopped={})
+    trader._cluster_shadow({"symbol": "ABCD"}, "ABCD", set(), "12:00", cluster, None)  # 1 open: nothing to log
+    assert len(trader.account.ledger.events(["cluster_shadow"])) == 2

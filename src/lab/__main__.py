@@ -24,6 +24,9 @@
                                --scheduled acts only in a month's first sessions,
                                once a month (the agentic-ai-review unit).
   review-golden [--runs N]     the monthly review prompt's golden replay.
+  fund-shadow                  read-only (ruling 2026-12-02, C): fund ideas vs
+                               single names, as traded and replayed, and the fund
+                               book from 2026-12-02 (graded at 20 sessions).
   halt <account> --reason R    operator: write the account's halt marker; its
                                next run trips its own kill switch (frozen).
   resume <account> --ack A     operator, A HUMAN ONLY: clear the halt marker and
@@ -1105,6 +1108,45 @@ def review_shadows() -> int:
     return 0
 
 
+def fund_shadow() -> int:
+    """Read-only (human ruling 2026-12-02, C): the AI trader's fund ideas
+    against its single-name ideas, as traded and replayed since 2026-10-13,
+    and the fund book from 2026-12-02, graded at 20 sessions."""
+    import os
+
+    from execution.alpaca import AlpacaAdapter
+    from execution.market_data import AlpacaMinuteBars
+    from lab import fund_shadow as fs
+    from lab import review_shadows as shadows
+    from lab import scoreboard as board_mod
+
+    config = LabConfig.load()
+    if config.ai_trader is None:
+        print("no AI trader configured", file=sys.stderr)
+        return 1
+    path = datasafety.lab_production_dir("ai-trader") / "ledger.jsonl"
+    if not path.exists():
+        print(f"no AI trader ledger at {path}", file=sys.stderr)   # never an empty report (rule 2026-10-15)
+        return 1
+    events = board_mod.read_jsonl(path)
+    minute = AlpacaMinuteBars()       # loads the environment: the main book's data keys
+    calendar = _calendar(os.environ.get("ALPACA_API_KEY", ""), os.environ.get("ALPACA_API_SECRET", ""),
+                         "fund shadow calendar")
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(shadows.NY).date()
+    sim = shadows.Simulator(lambda symbol, start, end: minute.bars(symbol, start, end, "sip"), calendar,
+                            intraday_close=config.ai_trader.intraday_close,
+                            horizon_sessions=dict(config.ai_trader.horizon_sessions), now=now,
+                            report=datahealth.report)
+    try:
+        with AlpacaAdapter() as broker:   # read-only: the asset name decides what is a fund (ruling 2026-11-04)
+            print(fs.report(events, sim, board_mod.fund_lookup(broker.asset_name), today,
+                            calendar.sessions_between(fs.FORWARD_START, today)), end="")
+    finally:
+        minute.close()
+    return 0
+
+
 def day_trader_dryrun(day_text: str, with_confirm: bool, golden_out: Optional[str]) -> int:
     """Read-only (human ruling 2026-11-16): the day-trader rules replayed on a
     day's REAL AI-trader ideas - which would have been refused, which turned
@@ -1195,6 +1237,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("live-check")
     sub.add_parser("live-mirror")
     sub.add_parser("review-shadows")
+    sub.add_parser("fund-shadow")
     p = sub.add_parser("day-trader-dryrun")
     p.add_argument("--day", required=True)
     p.add_argument("--confirm", action="store_true")
@@ -1210,6 +1253,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "day-trader-dryrun":
         return day_trader_dryrun(args.day, args.confirm, args.golden_out)
+    if args.command == "fund-shadow":
+        return fund_shadow()
     if args.command == "review-shadows":
         return review_shadows()
     if args.command == "monthly-review":

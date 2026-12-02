@@ -4241,11 +4241,48 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
   session's capture of the 17:15 run, the facts re-rendered by the deployed code (F1-F13 checked identical),
   marked RECONSTRUCTED. The Discord card was never affected. Fixed: `--facts-only` now saves to
   `ai-trader-YYYY-MM.facts.txt`.
+- **5. Momentum:**
+  - The two Modified Dietz figures were one method read a session apart: the lab scoreboard reads the
+    sleeve's daily line (`data/momentum/daily.jsonl`), which the momentum prep writes at 18:30 ET. Run at
+    17:20 on Dec 1 it showed Nov 30 (-0.07%); the Dec 1 line reads +1.05%, my figure. The Friday weekly
+    (17:00 ET) is always a session behind on this row: it now says "through <day>" when it is.
+    (`since` is Modified Dietz over the whole period; a chain of the daily lines differs by up to 0.6 pt on a
+    rebalance day's large flows. Both are kept as they are.)
+  - x_thread was 0.00% because it picks only in January and the sleeve began in October. An empty X thread
+    book outside January is now "missing": the prep's backfill gives it this year's January pick (top 2025
+    gainer among the top 500, point in time) from the next session, marked `started`; a fresh plan computes
+    it the same way when no pick is carried.
 - **7. Quiver Congress Buys:** nothing to change. LSYIX, NOKBF and WUXIF (and AVB, EA) are in the 10-30 and
   11-02 books only (1.14% of each, held as cash); the 11-04 exclusion has dropped them from every rebalance
   since 11-09. AVB and EA are INACTIVE at Alpaca with no SIP bars since September (delisted / taken private
   before the disclosures), so the active-asset filter excludes them too. Effect on the shadow's return: a
   few basis points; the early books are left as recorded.
+
+**Improvements A-D (same ruling: test on history, decide on evidence).** Replays: `review_shadows.Simulator`
+(one-minute SIP regular-session bars, stop before target, a gap fills at the open, no stop slippage).
+- **A. Options, three arms** (scratch `replay_a.py`; 28 closed option trades, 17 calls, 11 puts):
+  - Calls: as taken -$1,856 (29% won, worst -$1,836, maxDD -$5,794); as stock at 2% risk with the same
+    underlying levels -$2,284 (38%, worst -$2,917 NVDA gap, maxDD -$5,325); premium as the stop -$996 (38%,
+    maxDD -$6,516). Stock minus taken -$37 a call [95% -328, +237]; premium-stop minus taken +$44 [-340, +597].
+  - The 18.75% NAV cap bound on all 16 stock arms: median 0.75% of NAV at risk, -0.31R vs -0.06R as taken.
+    The live proxies' smaller losses were smaller SIZE, not a better instrument.
+  - Without a stop, 6 of the 9 replayable stopped trades did worse; the whole gain is IWM 11-24 (+$3,515); ex
+    IWM no-stop costs $2,893 more and widens maxDD -$5.5k -> -$7.3k. The option stop-outs were real failures.
+  - Puts: as taken +$729 (11); no stock form in a cash account (short stock +$5,708: measurement only).
+- **B. Stop width** (scratch `replay_b.py`; 141 ideas, 122 scored): as proposed (median 0.98 ATR) +$2,617;
+  1.0x ATR -$12,453; 1.5x +$641; 2.0x +$1,843; 2.5x -$121. The model's own stops beat a fixed 1.0x by $124 an
+  idea [+56, +198]; no width beats the model's own (1.5x -$16, 2.0x -$6, 2.5x -$22 an idea, all noise). Mean R
+  ~0 in every arm. **The 18.75% cap binds on 100% of proposed stock stops** (any stop under 10.67%): a stock
+  trade risks about 18.75% x its stop (~0.5% of NAV at 2.5%), not the ruled 2%; options spend the full 2%.
+- **C. Fund focus** (`python -m lab fund-shadow`, built): as traded, funds 19 closed +$3,320 (9 won, +3.1% on
+  cost [-11.3, +23.6]) vs single names 46 closed -$7,652 (13 won, -1.4% [-19.5, +18.7]); difference +4.5%
+  [-21.8, +31.2]. Ideas replayed: funds mean R +0.12 [-0.38, +0.66] (n 27) vs single names -0.05 [-0.32,
+  +0.21] (n 95), difference +0.17 [-0.39, +0.77]. Funds look better and nothing is significant. The fund book
+  started today (3 fund ideas, pending); graded after the 2026-12-30 close (session 20).
+- **D. Cluster control** (logged shadow, built). On history (scratch `cluster_hist.py`, open positions
+  reconstructed without waiting pullbacks): one_per_scan would have refused 13 entries that earned +$1,775
+  (5 won; +5.7% [-25.8, +43.5]); sector_after_stop 2 entries that lost $1,440 (C 10-13, NVDA 11-12); either
+  rule +$335 net. No case for a live rule yet.
 
 ### 2026-11-17 — Pullback round trip PASSED; the day-trader rules switched ON from the 2026-11-18 session
 

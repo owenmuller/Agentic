@@ -710,6 +710,9 @@ class AiTrader:
         routes: dict[int, tuple] = {}
         if day_on and not dry_run:
             routes = self._day_trader_routes(ideas, now, label, taken, held, waiting, anchors)
+        # Cluster control, a LOGGED REFUSAL SHADOW only (human ruling 2026-12-02, D)
+        cluster = dict(open_at_start=len(held) + len(waiting), placed=0,
+                       stopped=self._stopped_sectors_today(day) if not dry_run else {})
         for index, idea in enumerate(ideas):
             symbol = str(idea.get("symbol", "")).upper().strip()
             keys = self.concentration_keys(symbol, idea.get("theme")) if _SYMBOL.match(symbol) else set()
@@ -760,6 +763,8 @@ class AiTrader:
             if symbol in self._placed:  # placed: it now counts against every later idea
                 for key in keys:
                     pass_keys.setdefault(key, symbol)
+                self._cluster_shadow(idea, symbol, keys, label, cluster, anchors.get(symbol))
+                cluster["placed"] += 1
             if strict is not None and not strict.ok:
                 # the stricter reading would have refused it: logged for the comparison
                 self.account.ledger.append(
@@ -877,6 +882,49 @@ class AiTrader:
         if live and self._quotes(symbol) is None:
             return Verdict(False, "no live quote for the underlying")
         return Verdict(True)
+
+    def _stopped_sectors_today(self, day: date) -> dict[str, str]:
+        """sector -> the symbol whose stop closed it earlier this session."""
+        out: dict[str, str] = {}
+        rows = self.account.ledger.events(["position_opened", "position_closed"])
+        # an option closes under its contract symbol: its sector is its underlying's
+        underlying = {r.get("pid"): r.get("symbol") for r in rows if r.get("event") == "position_opened"}
+        for row in rows:
+            if row.get("event") != "position_closed" or row.get("reason") != "stop" or not row.get("at"):
+                continue
+            if datetime.fromisoformat(str(row["at"])).astimezone(NY).date() != day:
+                continue
+            symbol = str(underlying.get(row.get("pid")) or row.get("symbol") or "").upper()
+            sector = self._sectors.sector_of(symbol)
+            if symbol and not sector.startswith("unmapped:"):
+                out.setdefault(sector, symbol)
+        return out
+
+    def _cluster_shadow(self, idea: dict, symbol: str, keys: set[tuple[str, str]], label: str, cluster: dict,
+                        anchor: Optional[Decimal]) -> None:
+        """Cluster control as a LOGGED REFUSAL SHADOW (human ruling 2026-12-02, D):
+        nothing is refused. For each entry this scan PLACED, the rules that would
+        have refused it are logged with its pid and levels, so the review
+        shadows can score what they would have kept out:
+          one_per_scan       - at most one new entry a scan while 2+ positions
+                               are open at the scan's start (pullback entries
+                               waiting count: they hold slots - the reading
+                               that refuses more);
+          sector_after_stop  - no new entry in a sector a stop closed earlier
+                               this session (mapped sectors only; an unmapped
+                               name is its own sector)."""
+        rules = []
+        if cluster["open_at_start"] >= 2 and cluster["placed"] >= 1:
+            rules.append("one_per_scan")
+        stopped_by = next((cluster["stopped"][sector] for kind, sector in keys
+                           if kind == "sector" and sector in cluster["stopped"]), None)
+        if stopped_by is not None:
+            rules.append("sector_after_stop")
+        if rules:
+            self.account.ledger.append(
+                "cluster_shadow", scan=label, symbol=symbol, pid=self._opened_pids.get(symbol), rules=rules,
+                open_at_start=cluster["open_at_start"], placed_before=cluster["placed"], stopped_by=stopped_by,
+                idea=idea, levels=self._shadow_levels(idea, anchor))
 
     def concentration_keys(self, symbol: str, theme: Any) -> set[tuple[str, str]]:
         """What an idea or a position occupies: its theme, and its sector when

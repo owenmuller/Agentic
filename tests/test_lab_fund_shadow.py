@@ -1,0 +1,75 @@
+"""Fund focus (human ruling 2026-12-02, C): the AI trader's fund ideas against
+its single-name ideas, as traded and replayed, and the fund book from the
+ruling - read-only, software only."""
+from __future__ import annotations
+
+from datetime import date
+
+from lab import fund_shadow as fs
+from test_lab_review_shadows import at, bar, opened, round_trip, sim_for, stamp
+
+
+def _pass(when, *ideas):
+    return dict(event="llm_pass", scan="09:45", at=stamp(when), ideas=list(ideas))
+
+
+def _idea(symbol, instrument="stock", stop="2", target="4", horizon="days"):
+    return dict(symbol=symbol, instrument=instrument, stop_pct=stop, target_pct=target, horizon=horizon)
+
+
+def test_ideas_keep_one_per_name_day_and_direction_under_the_most_consequential_fate():
+    when = at(13, "09:46")
+    events = [_pass(when, _idea("SPY", "etf"), _idea("AAPL")),
+              dict(event="anchor_check", scan="09:45", symbol="AAPL", live_mid="100", at=stamp(when)),
+              dict(_pass(at(13, "10:46"), _idea("AAPL")), scan="10:45"),
+              dict(opened("p1", "SPY", when, anchor="600", instrument="etf"), scan="09:45"),
+              dict(event="settled", pid="p1", side="buy", filled_qty="3", avg_price="600.50", at=stamp(when))]
+    rows = fs.ideas(events, date(2026, 11, 13))
+    assert [(g.symbol, g.status) for g in rows] == [("AAPL", "unplaced"), ("SPY", "taken")]
+    spy = rows[1]
+    assert spy.anchor == 600.50 and spy.pid == "p1"            # a taken ETF: its actual fill
+    assert rows[0].anchor == 100.0                              # never placed: the price the engine read
+
+
+def test_ideas_are_split_as_the_scoreboard_splits_trades_and_scored_at_their_own_levels():
+    when = at(13, "09:46")
+    events = [_pass(when, _idea("SPY", "etf"), _idea("QQQ", "put"), _idea("AAPL")),
+              *[dict(event="anchor_check", scan="09:45", symbol=s, live_mid="100", at=stamp(when))
+                for s in ("SPY", "QQQ", "AAPL")]]
+    rows = fs.ideas(events, date(2026, 11, 13))
+    fs.classify(rows, lambda symbol: symbol in {"QQQ"})        # the broker's asset name says QQQ is a fund
+    assert {g.symbol: g.fund for g in rows} == {"SPY": True, "QQQ": True, "AAPL": False}
+    table = {"SPY": [bar(at(13, "09:47"), 100, 104, 100, 104)],     # target +4% -> 2R
+             "QQQ": [bar(at(13, "09:47"), 100, 100, 96, 96)],       # a put: the fall is its gain, +4%
+             "AAPL": [bar(at(13, "09:47"), 100, 100, 97, 97)]}      # stop -2% -> -1R
+    fs.score(rows, sim_for(table))
+    by = {g.symbol: g for g in rows}
+    assert round(by["SPY"].r, 6) == 2 and round(by["QQQ"].r, 6) == 2 and round(by["AAPL"].r, 6) == -1
+    # 2% of $100k at a 2% stop is $100k notional: capped at 18.75% of NAV, $18,750
+    assert round(by["AAPL"].pnl, 2) == round(-0.02 * 18_750, 2)
+
+
+def test_the_report_carries_both_reads_the_difference_and_the_fund_books_session_count():
+    when = at(13, "09:46")
+    events = [_pass(when, _idea("SPY", "etf"), _idea("XLE", "etf"), _idea("AAPL"), _idea("MSFT")),
+              *[dict(event="anchor_check", scan="09:45", symbol=s, live_mid="100", at=stamp(when))
+                for s in ("SPY", "XLE", "AAPL", "MSFT")],
+              dict(opened("p1", "SPY", when, instrument="etf"), scan="09:45"), *round_trip("p1", 10, 100, 104),
+              dict(opened("p2", "XLE", when, instrument="etf"), scan="09:45"), *round_trip("p2", 10, 100, 102),
+              dict(opened("p3", "AAPL", when), scan="09:45"), *round_trip("p3", 10, 100, 98),
+              dict(opened("p4", "MSFT", when), scan="09:45"), *round_trip("p4", 10, 100, 99)]
+    table = {s: [bar(at(13, "09:47"), 100, 104, 100, 104)] for s in ("SPY", "XLE")}
+    table.update({s: [bar(at(13, "09:47"), 100, 100, 97, 97)] for s in ("AAPL", "MSFT")})
+    text = fs.report(events, sim_for(table), lambda s: False, date(2026, 12, 2), 1)
+    assert "funds (ETFs, options on funds): 2 closed, $+60, won 2/2, mean +3.0% on cost" in text
+    assert "single names: 2 closed, $-30, won 0/2" in text
+    assert "funds minus single names, mean on cost: +4.5%" in text
+    assert "funds: 2 idea(s), 2 scored (0 pending)" in text and "mean R +2.00" in text
+    assert "funds minus single names, mean R: +3.00" in text
+    assert "THE FUND BOOK - fund ideas from 2026-12-02: session 1 of 20 (graded at 20)" in text
+
+
+def test_the_interval_brackets_the_mean_and_is_reproducible():
+    values = [0.5, -1.0, 2.0, 0.1, -0.3]
+    m, lo, hi = fs.interval(values)
+    assert lo <= m <= hi and fs.interval(values) == (m, lo, hi)

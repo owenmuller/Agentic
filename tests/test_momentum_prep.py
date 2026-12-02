@@ -402,6 +402,29 @@ def test_a_shadow_declared_after_the_plan_is_backfilled_from_its_start(world, tm
     assert "v1_1_gap_earnings_exempt" in json.loads((tmp_path / "shadows.json").read_text())["held"]
 
 
+def test_an_empty_x_thread_outside_january_is_backfilled_with_this_years_january_pick(world, tmp_path):
+    """Ruling 2026-12-02: the X thread picks in January, so the sleeve's shadow
+    (started October 2026) held nothing and read 0.00% on every card."""
+    _, past, day = world
+    assert day[5:7] != "01"
+    result = prep.compute(past, day, [])
+    view = engine.live_view(past, day)
+    january = next(i for i, d in enumerate(view.calendar) if d[:7] == f"{day[:4]}-01")
+    expected, _ = prep._x_thread_pick(view, january)
+    assert expected and result.shadows["books"]["x_thread"]["weights"] == {expected: 1.0}   # a fresh plan holds it
+    prep.write(tmp_path, result)
+    shadow_file = tmp_path / f"shadows-{day[:7]}.json"
+    payload = json.loads(shadow_file.read_text())
+    payload["books"]["x_thread"] = {"weights": {}, "pick_return": None}      # as the 2026-10..12 files carry it
+    shadow_file.write_text(json.dumps(payload))
+    assert prep.missing_shadows(tmp_path, day[:7]) == ["x_thread"]
+    assert prep.backfill_shadows(past, day, ["x_thread"], tmp_path, day[:7]) == ["x_thread"]
+    book = json.loads(shadow_file.read_text())["books"]["x_thread"]
+    assert book["weights"] == {expected: 1.0} and book["started"] == day and book["pick_january"][:7] == f"{day[:4]}-01"
+    assert prep.read_shadow_state(tmp_path)[1] == expected
+    assert prep.missing_shadows(tmp_path, day[:7]) == []
+
+
 def test_a_shadow_declared_mid_month_starts_at_the_next_session():
     from datetime import datetime as _dt, timezone as _tz
 

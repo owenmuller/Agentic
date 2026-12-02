@@ -1,0 +1,262 @@
+"""Fund focus (human ruling 2026-12-02, C): READ-ONLY, software only.
+
+Does the AI trader do better on market bets than on single names? Two reads,
+both from its own ledger:
+
+  as traded   every closed AI-trader trade, split as the scoreboard splits it
+              (ruling 2026-11-04, item 7): a fund is any ETF and any option
+              on a fund, the broker's asset name deciding; everything else is
+              a single-name pick. Mean return on cost per group with a 95%
+              bootstrap interval, and the difference.
+  ideas       every proposed idea (taken, unfilled, refused or never placed;
+              one per name, day and direction under its most consequential
+              fate, as the learning feed dedupes), replayed at its OWN stop
+              and target distances on the underlying by the review shadows'
+              simulator, sized at 2% of a $100k NAV at risk, capped at 18.75%
+              of NAV as the live rule is. Options are scored on their
+              underlying; a put's falling underlying is its gain (MEASUREMENT
+              ONLY: no short is ever placed). Mean R (return / stop distance)
+              per group with intervals, net, win rate, max drawdown.
+
+The FUND BOOK is the ideas read restricted to funds from ``FORWARD_START``
+(the ruling's day): the software shadow book, graded at 20 sessions. Nothing
+here places an order, reads P&L into any prompt or changes any rule.
+"""
+from __future__ import annotations
+
+import random
+import statistics
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any, Callable, Iterable, Optional
+
+from lab.review_shadows import BULLISH, NY, Simulator, _ts, realized
+
+#: The fund book starts at the ruling (human ruling 2026-12-02, C), graded at 20 sessions.
+FORWARD_START = date(2026, 12, 2)
+GRADE_SESSIONS = 20
+HISTORY_START = date(2026, 10, 13)
+NAV, RISK, CAP = 100_000.0, 0.02, 0.1875
+FATE = {"taken": 0, "unfilled": 1, "refused": 2, "unplaced": 3}
+
+
+def _f(value: Any) -> Optional[float]:
+    try:
+        return float(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _day(stamp: str) -> date:
+    return datetime.fromisoformat(str(stamp)).astimezone(NY).date()
+
+
+@dataclass
+class Idea:
+    day: date
+    scan: str
+    symbol: str
+    instrument: str
+    horizon: str
+    status: str
+    stop_pct: Optional[float]
+    target_pct: Optional[float]
+    anchor: Optional[float]
+    when: Optional[datetime]
+    pid: Optional[str]
+    fund: bool = False
+    #: filled by ``score``: None while pending or unscorable
+    ret: Optional[float] = None
+    r: Optional[float] = None
+    pnl: Optional[float] = None
+    exit_at: Optional[str] = None
+    reason: Optional[str] = None
+    note: Optional[str] = None
+
+
+def ideas(events: list[dict], since: date) -> list[Idea]:
+    """Every proposed idea from ``since``, one per name, day and direction
+    under its most consequential fate (taken > unfilled > refused > never
+    placed). The entry price is the actual fill for a taken stock or ETF,
+    else the price the engine anchored on (the plan, the anchor check, or a
+    refusal's recorded levels) - never a guess: no price, no score."""
+    opened = [e for e in events if e.get("event") == "position_opened"]
+    fate = {e["pid"]: e.get("reason") for e in events if e.get("event") == "position_closed"}
+    rejected = [e for e in events if e.get("event") == "idea_rejected"]
+    anchors = {(str(e.get("scan")), _day(e["at"]), str(e.get("symbol", "")).upper()): e
+               for e in events if e.get("event") == "anchor_check"}
+    fills: dict[str, dict] = {}
+    for e in events:
+        if e.get("event") == "settled" and e.get("side") == "buy" and (_f(e.get("filled_qty")) or 0) > 0:
+            fills.setdefault(e.get("pid"), e)
+
+    def same(row: dict, scan: str, d: date, symbol: str) -> bool:
+        return str(row.get("scan")) == scan and _day(row["at"]) == d and str(row.get("symbol", "")).upper() == symbol
+
+    out: list[Idea] = []
+    for p in events:
+        if p.get("event") != "llm_pass" or _day(p["at"]) < since:
+            continue
+        d, scan, seen = _day(p["at"]), str(p.get("scan") or ""), set()
+        for idea in p.get("ideas") or []:
+            symbol = str(idea.get("symbol") or "").upper().strip()
+            if not symbol or symbol in seen:
+                continue
+            seen.add(symbol)
+            plan = next((o for o in opened if same(o, scan, d, symbol)), None)
+            refusal = next((r for r in rejected if same(r, scan, d, symbol)), None)
+            if plan is not None:
+                status = "unfilled" if fate.get(plan["pid"]) == "entry_unfilled" else "taken"
+            else:
+                status = "refused" if refusal is not None else "unplaced"
+            instrument = str(idea.get("instrument") or "stock")
+            anchor, when = None, None
+            if plan is not None:
+                when = datetime.fromisoformat(plan["at"])
+                if status == "taken" and instrument in ("stock", "etf") and plan["pid"] in fills:
+                    anchor = _f(fills[plan["pid"]].get("avg_price"))
+                if anchor is None:
+                    anchor = _f(plan.get("anchor_mid"))
+            mark = anchors.get((scan, d, symbol))
+            if anchor is None and mark is not None:
+                anchor, when = _f(mark.get("live_mid")), datetime.fromisoformat(mark["at"])
+            if anchor is None and refusal is not None:
+                anchor = _f((refusal.get("levels") or {}).get("anchor"))
+                when = datetime.fromisoformat(refusal["at"])
+            out.append(Idea(d, scan, symbol, instrument, str(idea.get("horizon") or ""), status,
+                            _f(idea.get("stop_pct")), _f(idea.get("target_pct")), anchor, when,
+                            plan["pid"] if plan else None))
+    best: dict[tuple, Idea] = {}
+    for g in out:
+        key = (g.day, g.symbol, "short" if g.instrument == "put" else "long")
+        if key not in best or FATE[g.status] < FATE[best[key].status]:
+            best[key] = g
+    return sorted(best.values(), key=lambda g: (g.day, g.scan, g.symbol))
+
+
+def classify(rows: Iterable[Idea], fund: Callable[[str], bool]) -> None:
+    for g in rows:
+        g.fund = g.instrument == "etf" or fund(g.symbol)
+
+
+def score(rows: Iterable[Idea], sim: Simulator) -> None:
+    """Each idea at its own stop and target distances, 2% of NAV at risk, the
+    position capped at 18.75% of NAV (the live cap)."""
+    for g in rows:
+        if g.horizon not in ("intraday", "days", "weeks"):
+            g.note = "no horizon"
+            continue
+        if not g.stop_pct or not g.target_pct or not g.anchor or g.when is None:
+            g.note = "no stop, target or entry price"
+            continue
+        stop, target = g.stop_pct / 100, g.target_pct / 100
+        bull = g.instrument in BULLISH
+        result = sim.run(g.symbol, g.instrument, g.horizon, g.when, g.anchor,
+                         g.anchor * (1 - stop if bull else 1 + stop), g.anchor * (1 + target if bull else 1 - target))
+        if result.status != "done":
+            g.note = result.status
+            continue
+        g.ret, g.r, g.reason, g.exit_at = result.ret, result.ret / stop, result.reason, result.exit_at
+        g.pnl = min(RISK * NAV / stop, CAP * NAV) * result.ret
+
+
+def interval(values: list[float], n: int = 10000, seed: int = 7) -> tuple[float, float, float]:
+    """(mean, low, high): a 95% bootstrap interval on the mean."""
+    rnd = random.Random(seed)
+    means = sorted(statistics.mean(rnd.choices(values, k=len(values))) for _ in range(n))
+    return statistics.mean(values), means[int(0.025 * n)], means[int(0.975 * n)]
+
+
+def difference(a: list[float], b: list[float], n: int = 10000, seed: int = 11) -> tuple[float, float, float]:
+    """(mean a - mean b, low, high): two independent groups, resampled apart."""
+    rnd = random.Random(seed)
+    diffs = sorted(statistics.mean(rnd.choices(a, k=len(a))) - statistics.mean(rnd.choices(b, k=len(b)))
+                   for _ in range(n))
+    return statistics.mean(a) - statistics.mean(b), diffs[int(0.025 * n)], diffs[int(0.975 * n)]
+
+
+def _drawdown(rows: list[Idea]) -> float:
+    path = peak = worst = 0.0
+    for g in sorted(rows, key=lambda g: _ts(g.exit_at)):
+        path += g.pnl or 0.0
+        peak = max(peak, path)
+        worst = min(worst, path - peak)
+    return worst
+
+
+def _book(name: str, rows: list[Idea]) -> str:
+    done = [g for g in rows if g.r is not None]
+    pending = sum(1 for g in rows if g.note == "pending")
+    if len(done) < 2:
+        return f"  {name}: {len(rows)} idea(s), {len(done)} scored, {pending} pending"
+    m, lo, hi = interval([g.r for g in done])
+    return (f"  {name}: {len(rows)} idea(s), {len(done)} scored ({pending} pending) - net ${sum(g.pnl for g in done):+,.0f}, "
+            f"mean R {m:+.2f} [95% {lo:+.2f}, {hi:+.2f}], mean {statistics.mean(g.ret for g in done):+.2%} a trade, "
+            f"won {sum(g.ret > 0 for g in done)}/{len(done)}, max drawdown ${_drawdown(done):+,.0f}")
+
+
+def _versus(funds: list[Idea], singles: list[Idea]) -> str:
+    a, b = [g.r for g in funds if g.r is not None], [g.r for g in singles if g.r is not None]
+    if len(a) < 2 or len(b) < 2:
+        return "  funds minus single names: too few scored"
+    m, lo, hi = difference(a, b)
+    return f"  funds minus single names, mean R: {m:+.2f} [95% {lo:+.2f}, {hi:+.2f}] (n {len(a)} vs {len(b)})"
+
+
+def as_traded(events: list[dict], fund: Callable[[str], bool], since: date) -> list[str]:
+    plans = {e["pid"]: e for e in events if e.get("event") == "position_opened" and _day(e["at"]) >= since}
+    money = realized(events)
+    groups: dict[bool, list[float]] = {True: [], False: []}
+    dollars: dict[bool, float] = {True: 0.0, False: 0.0}
+    for pid, plan in plans.items():
+        if pid not in money:
+            continue
+        is_fund = plan.get("instrument") == "etf" or bool(plan.get("tag")) or fund(str(plan.get("symbol", "")))
+        pnl, cost = money[pid]
+        groups[is_fund].append(pnl / cost)
+        dollars[is_fund] += pnl
+    lines = [f"AS TRADED - closed AI-trader trades opened from {since} (real fills)"]
+    for flag, name in ((True, "funds (ETFs, options on funds)"), (False, "single names")):
+        rets = groups[flag]
+        if len(rets) < 2:
+            lines.append(f"  {name}: {len(rets)} closed")
+            continue
+        m, lo, hi = interval(rets)
+        lines.append(f"  {name}: {len(rets)} closed, ${dollars[flag]:+,.0f}, won {sum(r > 0 for r in rets)}/{len(rets)}, "
+                     f"mean {m:+.1%} on cost [95% {lo:+.1%}, {hi:+.1%}]")
+    if len(groups[True]) >= 2 and len(groups[False]) >= 2:
+        m, lo, hi = difference(groups[True], groups[False])
+        lines.append(f"  funds minus single names, mean on cost: {m:+.1%} [95% {lo:+.1%}, {hi:+.1%}]")
+    return lines
+
+
+def report(events: list[dict], sim: Simulator, fund: Callable[[str], bool], as_of: date,
+           sessions_since_start: int) -> str:
+    history = ideas(events, HISTORY_START)
+    classify(history, fund)
+    score(history, sim)
+    lines = [f"FUND FOCUS - as of {as_of} (human ruling 2026-12-02, C; read-only, software only)",
+             "Ideas replayed at their own stop and target on the underlying (one-minute SIP bars, no stop slippage), "
+             "2% of $100k at risk capped at 18.75% of NAV; options on their underlying, a put's fall as its gain "
+             "(measurement only). R = return / stop distance.", ""]
+    lines += as_traded(events, fund, HISTORY_START) + [""]
+    lines.append(f"IDEAS SINCE {HISTORY_START} (taken or not)")
+    funds = [g for g in history if g.fund]
+    singles = [g for g in history if not g.fund]
+    lines += [_book("funds", funds), _book("single names", singles), _versus(funds, singles)]
+    for fate in ("taken", "not taken"):
+        pick = (lambda g: g.status == "taken") if fate == "taken" else (lambda g: g.status != "taken")
+        lines.append(_book(f"funds, {fate}", [g for g in funds if pick(g)]))
+    lines.append("")
+    forward = [g for g in history if g.day >= FORWARD_START and g.fund]
+    lines.append(f"THE FUND BOOK - fund ideas from {FORWARD_START}: session {sessions_since_start} of "
+                 f"{GRADE_SESSIONS} (graded at {GRADE_SESSIONS})")
+    lines += [_book("fund book", forward),
+              _book("single names over the same days", [g for g in history if g.day >= FORWARD_START and not g.fund])]
+    unscored: dict[str, int] = {}
+    for g in history:
+        if g.r is None:
+            unscored[g.note or "?"] = unscored.get(g.note or "?", 0) + 1
+    if unscored:
+        lines.append("  not scored: " + ", ".join(f"{k} {v}" for k, v in sorted(unscored.items())))
+    return "\n".join(lines) + "\n"

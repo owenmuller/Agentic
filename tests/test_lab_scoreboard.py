@@ -155,6 +155,13 @@ def test_the_momentum_control_and_spmo_sit_beside_the_ai_trader():
     assert rows["AI TRADER"].vs_spmo == pytest.approx(0.01 - (103 / 101 - 1))
     assert rows["SPMO"].ret == pytest.approx(103 / 101 - 1)
     assert "vs SPMO" in sb.render(board, date(2026, 10, 16))
+    assert "through" not in mom.note                                # the line is current: no note
+    # ruling 2026-12-02: a board made before the 18:30 ET prep writes the day's line says so
+    spy[date(2026, 10, 15)] = 615.0
+    board = sb.build(ladder_events=[], ai_events=ai, exec_lines=[], spy=spy, main_equity={}, rung_labels={},
+                     momentum=momentum, spmo=spmo)
+    mom = {r.name.strip(): r for r in board.rows}["MOMENTUM SLEEVE (main book; control)"]
+    assert "through 2026-10-14" in mom.note and "18:30 ET" in mom.note and mom.ret == pytest.approx(0.025)
 
 
 def _pass(day, arm, symbols, on, uses=None):

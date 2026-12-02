@@ -182,3 +182,16 @@ def test_the_other_share_is_reported_and_flagged_over_a_fifth_at_twenty_ideas():
     lines, flags = theme_share(passes(4, 15))           # under 20 ideas: reported, not flagged
     assert flags == [] and "21%" in lines[0]
     assert theme_share([]) == ([], [])
+
+
+def test_cluster_control_scores_what_it_would_have_refused_beside_what_it_let_through():
+    """Ruling 2026-12-02, D: a logged refusal shadow, scored as traded and replayed."""
+    events = [opened("p1", "AAPL", at(13, "09:46")), *round_trip("p1", 10, 100, 104),
+              opened("p2", "ABCD", at(13, "09:46"), anchor="50", stop="49", target="52"), *round_trip("p2", 10, 50, 49),
+              dict(event="cluster_shadow", symbol="ABCD", pid="p2", rules=["one_per_scan"], at=stamp(at(13, "09:46")))]
+    table = {"AAPL": [bar(at(13, "09:47"), 100, 104, 100, 104)], "ABCD": [bar(at(13, "09:47"), 50, 50, 48.5, 49)]}
+    text = "\n".join(rs.cluster(events, sim_for(table)))
+    assert "one_per_scan: 1 entr(ies); as traded 1 closed, $-10 on $500 (-2.0%)" in text
+    assert "sector_after_stop: 0 entr(ies); as traded none closed" in text
+    assert "let through since 2026-11-13: as traded 1 closed, $+40 on $1,000 (+4.0%)" in text
+    assert rs.cluster([], sim_for({})) [-1] == "  none yet"

@@ -368,6 +368,13 @@ def build(
     # book's mechanical momentum sleeve (v1.1, its realized fills) and SPMO.
     row = Row("MOMENTUM SLEEVE (main book; control)", note="v1.1 live, Modified Dietz on the invested book")
     _versus(row, momentum or {}, spy, ladder, spmo)
+    if momentum and spy and max(momentum) < max(spy):
+        # ruling 2026-12-02: the sleeve's daily line is written by the momentum prep
+        # at 18:30 ET, so a board made earlier (the Friday weekly sends at 17:00 ET)
+        # carries the PRIOR session's figure - said, never silent (vs SPY and SPMO
+        # are over the sleeve's own days, so they stay like for like)
+        row.note += (f"; through {max(momentum)}: the sleeve's line for {max(spy)} is written by the momentum "
+                     f"prep at 18:30 ET")
     rows.append(row)
     row = Row("SPMO", note="over the AI trader's days")
     if ai and spmo:
