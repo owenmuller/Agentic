@@ -4167,6 +4167,57 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-02 (late night) — Planner mode built (OFF); golden 9/12; 20-session replay
+
+**Built** per the human's PLAN AHEAD, STRIKE FAST ruling (CLAUDE.md § AI trader, planner mode). OFF in config; deployed (ec98298) so the code is live but inert.
+
+**Golden replay** (`python -m lab planner-golden --runs 3 --live`): three real sessions replayed with no search, plus the production path with search on today's inputs.
+
+| Round | Runs passed | Live, with search | Spend |
+|---|---|---|---|
+| 1 | 1 of 12 | | $1.96 |
+| 2 | 4 of 12 | 3 of 3 | $1.78 |
+| 3 | **9 of 12** | **3 of 3** | $1.82 |
+
+- **Round 1 failures:** the model named or_high/or_low on orb triggers; re-plans re-listed armed triggers; it proposed trend pullbacks under its own range call.
+- **Fixes after round 1:** a setup that computes its own level accepts that name and refuses another; a re-listed armed trigger is kept and spends no slot; a different setup on an armed symbol and direction replaces it at a re-plan; the prompt was clarified.
+- **The remaining 3 failures in round 3** are all up pullbacks in GLD and TLT, proposed while the model itself calls the market trend_down. The engine refuses each one. This is a reading question for the human: "in the regime's direction" read as the MARKET regime (built; it refuses more) or as the instrument's own trend.
+
+**20-session replay** (`python -m lab planner-replay --sessions 20`, 2026-11-03 to 12-01, no search, $2.50):
+
+*Plan quality:*
+- 112 triggers armed and 44 refused at the plan;
+- 24 fired and entered, 6 refused at the fire, 0 skipped by anti-chase;
+- 43 cancelled at re-plans and 51 expired;
+- a trigger armed on all 20 sessions.
+
+*Planner trades:* 21 closed (3 pending), mean −0.01R [95% −0.47, +0.48], total −0.13R, won 10/21, −$210.
+
+| Setup | Trades | Mean R | Total R |
+|---|---|---|---|
+| orb | 12 | −0.21 | −2.47 |
+| vwap_gap | 3 | −0.02 | −0.07 |
+| trend_pullback | 4 | +0.52 | +2.09 |
+| failed_breakout | 2 | +0.16 | +0.32 |
+| catalyst_positioning | 0 | | |
+
+- None was armed: without search the replayed plans have no news.
+
+*By regime call:* range −0.03R (9), trend_down +0.02R (10), trend_up −0.01R (2). The model called trend_down on most sessions from 11-13 to 11-25.
+
+*The current AI trader, same sessions:*
+- as traded: 36 trades, mean −0.20R [−0.50, +0.13], −$8,618;
+- its taken ideas replayed on the same simulator: 33 trades, −0.21R [−0.66, +0.26].
+- Planner minus current: +0.20R [−0.37, +0.77] as traded and +0.21R [−0.47, +0.89] replayed. **Not separable at this n.**
+
+*Caveats:*
+- The replay has no news or search, so plans miss catalysts the live planner would see.
+- Entries are at the trigger bar's close with no slippage; options are measured on the underlying.
+- The universe uses today's asset list.
+- 21 trades is too few to say anything per setup.
+
+Files: `~/scratch/planner-replay20/` on the droplet (text with per-session detail, and JSON).
+
 ### 2026-12-02 (night) — Live mirror: the peak is corrected too, though the resume left it at 1,176
 
 **The gap:**
