@@ -652,6 +652,41 @@ def test_a_deposit_that_was_a_stray_fill_is_corrected_once_by_appending(tmp_path
     assert D(mirror.e["starting_equity"]) == D("1050")
 
 
+def test_a_reset_that_left_the_peak_at_1176_does_not_shield_it_and_976_is_clear_of_both_switches(tmp_path, config):
+    """2026-12-02: the human's resume found no snapshot and left the peak at
+    1,176, the misbooked $126 included. A reset that re-based nothing is no
+    re-base: the correction moves the peak back to the true 1,050, so both
+    switches trip at 924 and the account at $976 (7.05% down) is clear."""
+    mirror, seen, clock, reader = mirroring(tmp_path, config)
+    _misbooked(tmp_path, mirror)
+    with open(tmp_path / "ledger.jsonl", "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"event": "kill_switch_reset", "acknowledgement": "Owen",
+                                 "basis": "no snapshot: the high-water mark is unchanged",
+                                 "high_water_mark": "1176.0000", "previous_high_water_mark": "1176.0000",
+                                 "was_tripped": True, "at": "2026-12-02T21:33:45+00:00"}) + "\n")
+    reader.cash = reader.total = "976"                 # the account today: cash only
+    mirror.e["cash_expected"] = "976"
+    mirror.gate = None
+    mirror.start()
+    fix = next(e for e in mirror.ledger.events([CORRECTION]) if e.get("corrects") == "cash_flow")
+    assert D(fix["high_water_mark_before"]) == D("1176") and D(fix["high_water_mark_after"]) == D("1050")
+    assert fix["high_water_mark_note"] == "moved back by the fill's cash"
+    assert fix["starting_equity_trip"] == "924.00" and fix["peak_trip"] == "924.00"
+    assert D(mirror.e["starting_equity"]) == D("1050") and D(mirror.state.high_water_mark) == D("1050")
+    # the gate measures from the true peak: 976 is 7.05% down, under its 12%
+    assert mirror.gate.state.high_water_mark == D("1050")
+    assert round(mirror.gate.state.drawdown(), 4) == D("0.0705") and not mirror.gate.state.kill_switch_tripped
+    mirror.tick()                                      # the mirror's own switch: 976 > 924
+    assert not mirror.state.kill_switch_tripped
+    assert not any(e.get("event") == "cash_flow" for e in mirror.ledger.events()[-5:])
+    card = next(c for c in seen if "corrected" in c.happened)
+    assert card.channel == cards.URGENT
+    assert any("the mirror's trips at 924.00" in line and "the gate's trips at 924.00 (12%)" in line
+               for line in card.lines)
+    # the old reading: a gate measured from 1,176 trips at 1,034.88, and 976 is below it
+    assert D("976") < D("1176") * D("0.88")
+
+
 def test_a_tripped_kill_switch_stays_tripped_through_the_correction(tmp_path, config):
     mirror, seen, clock, reader = mirroring(tmp_path, config)
     _misbooked(tmp_path, mirror)

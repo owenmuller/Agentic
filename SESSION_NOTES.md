@@ -4167,6 +4167,30 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-02 (night) — Live mirror: the peak is corrected too, though the resume left it at 1,176
+
+**The gap:**
+- The human's `lab resume live-mirror` (21:33 UTC) found no snapshot and wrote `kill_switch_reset` with the peak unchanged at 1,176.
+- The correction built earlier today skips the peak whenever a reset follows the flow, assuming the reset had re-based it. So at 09:30 it would have fixed starting equity (1,050) and left the gate's peak at 1,176.
+- The gate would then trip at 12% below 1,176 = 1,034.88, and $976 is below that: an immediate false trip.
+
+**Fixed:** `misbooked_flows` counts a reset only when it set a different peak (`_rebased`). The correction row and its #urgent card now state both switches' trip lines and the highest equity any session start recorded.
+
+**Read-only check on the production ledger (new code):**
+- Row 115 ($126, order 6afcc13f) is owed, and no reset qualifies as a re-base.
+- Expected at the 12-03 09:30 start, before the gate is built:
+  - starting equity 1,176 -> 1,050, so the mirror's switch trips at 924.00;
+  - net deposits 1,076 -> 950;
+  - peak 1,176 -> 1,050, so the gate's switch trips at 924.00.
+- True peak: the 11-10 reset set 1,050.0000, and no session start ever recorded more than 1,050.
+- $976 is 7.05% below the peak and $52 above both trip lines.
+
+**Test:** `test_a_reset_that_left_the_peak_at_1176_does_not_shield_it_and_976_is_clear_of_both_switches` replays the real reset row with the account at $976:
+- the peak goes 1,176 -> 1,050, and both trip lines are 924.00;
+- the gate's drawdown is 7.05% and it does not trip;
+- the mirror's own switch does not trip on the next tick;
+- the card goes to #urgent and names both trip lines.
+
 ### 2026-12-02 (evening) — Position-cap ruling on A and B; R-multiples reported
 
 **Ruling (human, 2026-12-02, later):**

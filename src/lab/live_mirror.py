@@ -517,6 +517,22 @@ class LiveMirror:
                 self.state.high_water_mark = str(_d(self.state.high_water_mark) - effect)
             entry = next((e for e in events if e.get("event") == "settled" and e.get("pid") == stray.get("pid")
                           and e.get("kind") == "entry" and _d(e.get("filled")) > 0), None)
+            # both switches after the correction (human instruction 2026-12-02): the mirror's
+            # own trips at kill_fraction below starting equity, the gate's at its drawdown
+            # limit below the peak; the highest equity the ledger ever recorded is the evidence
+            recorded_equity = [_d(e.get("equity")) for e in events if e.get("event") == "session_start"
+                               and e.get("equity") not in (None, "")]
+            highest = max(recorded_equity) if recorded_equity else None
+            start_trip = (_d(self.e["starting_equity"]) * (1 - self.config.kill_fraction)
+                          if self.e.get("starting_equity") else None)
+            peak_fraction = Decimal(str(self.limits.kill_switch.drawdown_from_high_water_mark))
+            peak_trip = (_d(self.state.high_water_mark) * (1 - peak_fraction)
+                         if self.state.high_water_mark else None)
+            switches = dict(
+                starting_equity_trip=None if start_trip is None else str(start_trip.quantize(Decimal("0.01"))),
+                peak_trip=None if peak_trip is None else str(peak_trip.quantize(Decimal("0.01"))),
+                peak_fraction=str(peak_fraction),
+                highest_recorded_session_equity=None if highest is None else str(highest))
             self.ledger.append(
                 CORRECTION, row=owed["row"], corrects="cash_flow", field="amount", recorded=str(amount),
                 corrected_amount=str(amount - effect),
@@ -528,6 +544,7 @@ class LiveMirror:
                 high_water_mark_before=before["high_water_mark"], high_water_mark_after=self.state.high_water_mark,
                 high_water_mark_note=(f"unchanged: re-based by the human reset at {reset_since}" if reset_since
                                       else "moved back by the fill's cash"),
+                **switches,
                 why="before 2026-12-02 a stray order's fill was read as a cash flow (ruling 2026-12-02)")
             if not any(e.get("event") == "settled" and e.get("order_id") == stray["order_id"] for e in events):
                 pnl = (status.filled_quantity * (status.filled_avg_price - _d(entry.get("price"))) * multiplier - fees
@@ -546,6 +563,10 @@ class LiveMirror:
                 f"{before['net_flows']} -> {self.e.get('net_flows')}; high-water mark "
                 + (f"unchanged (a human reset re-based it at {str(reset_since)[:16]})." if reset_since
                    else f"{before['high_water_mark']} -> {self.state.high_water_mark}."),
+                (f"Kill switches now: below starting equity {self.e.get('starting_equity')} the mirror's trips at "
+                 f"{switches['starting_equity_trip']}; below the peak {self.state.high_water_mark} the gate's trips at "
+                 f"{switches['peak_trip']} ({float(peak_fraction):.0%}). The highest equity a session start ever "
+                 f"recorded: {switches['highest_recorded_session_equity']}."),
                 "The kill switch is not reset by this: a human's resume does that."],
                 look_at="the live mirror's corrected baseline", urgent=True)
             self._save()
@@ -1884,8 +1905,12 @@ def misbooked_flows(events: list[dict], window_seconds: int = 600) -> list[dict]
     followed within ``window_seconds`` by a ``cash_flow`` row with no
     recovered ``settled`` row for that order before it, is owed; a flow
     already corrected (a ``ledger_correction`` naming its row) is not.
-    ``reset_since`` is the first human reset after the flow, if any: the
-    high-water mark it re-based is not moved back."""
+    ``reset_since`` is the first human reset after the flow that RE-BASED the
+    high-water mark (set it to a figure other than the one it found), if
+    any: a peak re-based from a snapshot is real equity and is not moved
+    back. A reset that left the peak as it was (2026-12-02: "no snapshot:
+    the high-water mark is unchanged", 1,176) re-based nothing, so the
+    correction still moves the peak back (human instruction 2026-12-02)."""
     done = {c.get("row") for c in events if c.get("event") == CORRECTION and c.get("corrects") == "cash_flow"}
     owed = []
     for i, stray in enumerate(events):
@@ -1900,10 +1925,20 @@ def misbooked_flows(events: list[dict], window_seconds: int = 600) -> list[dict]
                 break   # booked as a fill: nothing owed
             if row.get("event") == "cash_flow":
                 if j + 1 not in done:
-                    reset = next((e.get("at") for e in events[j + 1:] if e.get("event") == "kill_switch_reset"), None)
+                    reset = next((e.get("at") for e in events[j + 1:] if e.get("event") == "kill_switch_reset"
+                                  and _rebased(e)), None)
                     owed.append({"row": j + 1, "stray": stray, "flow": row, "reset_since": reset})
                 break
     return owed
+
+
+def _rebased(reset: dict) -> bool:
+    """Did this ``kill_switch_reset`` row set a new high-water mark? A row
+    without both figures is read as a re-base (the old behaviour)."""
+    new, old = reset.get("high_water_mark"), reset.get("previous_high_water_mark")
+    if new is None or old is None:
+        return True
+    return _d(new) != _d(old)
 
 
 def _fees(value: Decimal) -> str:
