@@ -222,14 +222,16 @@ def resume(name: str, ack: str) -> int:
     if not ack.strip():
         print("a resume needs --ack naming the human who resets it", file=sys.stderr)
         return 2
-    if name != LIVE and _unit_active(datasafety.lab_unit(name)):
-        # the running engine holds the tripped state in memory and would write it
-        # back at its next tick (2026-11-16): reset between sessions
+    directory = datasafety.resolve_lab_data_dir(name)
+    state = LabState.load(directory / "state.json")
+    # The running engine holds the tripped state in memory and would write it back at
+    # its next tick (2026-11-16): reset between sessions. The live mirror re-reads its
+    # HALT marker live, so a halt alone may be lifted while it runs - but NOT a tripped
+    # kill switch, which it holds in memory like the others (2026-12-02).
+    if _unit_active(datasafety.lab_unit(name)) and (name != LIVE or state.kill_switch_tripped):
         print(f"REFUSED: {datasafety.lab_unit(name)}.service is running; its engine would write the tripped state "
               f"back at its next tick. Reset after the session ends (or once the unit is stopped).", file=sys.stderr)
         return 2
-    directory = datasafety.resolve_lab_data_dir(name)
-    state = LabState.load(directory / "state.json")
     ledger = Ledger(directory / "ledger.jsonl", lambda: datetime.now(timezone.utc))
     (directory / "HALT").unlink(missing_ok=True)
     row = reset_kill_switch(state, ledger, ack)
@@ -1001,9 +1003,12 @@ def monthly_review(month: Optional[str], scheduled: bool, post: bool, facts_only
     card = cards.monthly_review_card(label, trades_line, review.short(diagnosis), [p.title for p in proposals],
                                      cost, text, dropped=len([d for d in dropped if not d.startswith("facts only")]))
     reviews.mkdir(parents=True, exist_ok=True)
-    (reviews / f"ai-trader-{month}.txt").write_text(text, encoding="utf-8")
+    # a facts-only run has its own file (2026-12-02): it once overwrote the scheduled
+    # review's report, diagnosis and proposals included
+    saved = reviews / (f"ai-trader-{month}.facts.txt" if facts_only else f"ai-trader-{month}.txt")
+    saved.write_text(text, encoding="utf-8")
     print(text)
-    print(f"\n(saved to {reviews / f'ai-trader-{month}.txt'})")
+    print(f"\n(saved to {saved})")
     if post or scheduled:
         alerter = Alerter()
         alerter.card(f"ai-trader-review-{month}", card)

@@ -99,3 +99,51 @@ def test_a_failed_feed_is_a_logged_gap_and_a_card():
 
 def test_words_ignore_short_words_and_stopwords():
     assert words("The stock reports Q3 EPS beat; record backlog") == {"beat", "record", "backlog"}
+
+
+# -- ruling 2026-12-02: the daily-bars 403 and the preview / name-word matches --------------
+
+
+def test_daily_bars_end_at_todays_start_never_inside_sips_refused_last_15_minutes():
+    host = Host(LUNR_NEWS)
+    seen: list = []
+    original = host.handler
+
+    def handler(request):
+        seen.append(dict(request.url.params))
+        return original(request)
+
+    client = httpx.Client(base_url="https://data.example", transport=httpx.MockTransport(handler))
+    out = CatalystClock(CFG, client, report=lambda *a: 0).measure(
+        "LUNR", "Q3 2026 earnings beat with record revenue and record backlog", 1, NOW, D("14.14"))
+    assert out["status"] == "ok"
+    [daily_params] = [p for p in seen if p.get("timeframe") == "1Day"]
+    today_start_utc = datetime(2026, 11, 12, tzinfo=NY).astimezone(timezone.utc)
+    assert daily_params["feed"] == "sip"
+    assert datetime.fromisoformat(daily_params["end"].replace("Z", "+00:00")) == today_start_utc
+
+
+def test_a_preview_written_before_the_event_is_never_the_moment_it_went_public():
+    news = [{"created_at": "2026-11-12T12:44:00Z", "headline": "Intuitive Machines Q3 EPS Beats, Reports Record Backlog"},
+            {"created_at": "2026-11-10T14:00:00Z",
+             "headline": "Intuitive Machines Q3 Earnings Preview: Record Backlog Expected To Beat"}]
+    out = clock_for(Host(news)).measure("LUNR", "Q3 2026 earnings beat with record revenue and record backlog", 1,
+                                        NOW, D("14.14"))
+    assert out["public_at"].startswith("2026-11-12T12:44") and out["previews_skipped"] == 1
+
+
+def test_the_companys_own_name_words_do_not_make_a_match():
+    """MRVL 2026-11-30: an earnings catalyst matched "HSBC Adjusts Price Target on
+    Marvell Technology" on the name alone."""
+    news = [{"created_at": f"2026-11-1{d}T13:00:00Z", "headline": h} for d, h in (
+        (0, "HSBC Adjusts Price Target on Marvell Technology to $200"),
+        (1, "Marvell Technology Shares Slide With Chip Peers"),
+        (1, "Options Traders Bet Big on Marvell Technology"),
+        (2, "Marvell Technology Names New Chief Operating Officer"))]
+    out = clock_for(Host(news)).measure("MRVL", "Marvell Technology Q3 FY2027 earnings beat and raised guidance", 1,
+                                        NOW, D("14.14"))
+    assert out["status"] == "no_matching_headline" and {"marvell", "technology", "mrvl"} <= set(out["name_words"])
+    news.append({"created_at": "2026-11-12T12:05:00Z", "headline": "Marvell Q3 Earnings Beat; Raised Guidance On AI"})
+    out = clock_for(Host(news)).measure("MRVL", "Marvell Technology Q3 FY2027 earnings beat and raised guidance", 1,
+                                        NOW, D("14.14"))
+    assert out["status"] == "ok" and out["public_at"].startswith("2026-11-12T12:05")

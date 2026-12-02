@@ -4167,6 +4167,86 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-02 — Rulings on the Dec 1 review: the live mirror's false kill switch fixed (defect 1)
+
+**What happened (the ledger, rows 109-122):**
+1. 11-17 16:00-16:04 ET: the stop check read XLE's AFTER-HOURS bid (62.90, then 62.80) against its 63.05 stop
+   and placed three limit sells. Two were cancelled; the third (6afcc13f) was still working when the
+   session loop ended at 16:05.
+2. 11-18 09:30: the restart found it filled (2 at 63.00) and wrote `stray_order`, but nothing booked the
+   fill. The reconciler saw $126 of unexplained cash, called it a deposit and raised the kill switch's
+   starting equity 1,050 -> 1,176 (net flows 950 -> 1,076, peak 1,050 -> 1,176). The XLE position was
+   dropped as `position_gone`, its result never recorded.
+3. 11-19 13:31: "equity 976.8 at or below 88% of starting equity 1176.00" tripped it. Against the true
+   1,050 the account was 7% down. 10 paper entries skipped since. The trip card went to #reports (the
+   first-week urgent window had ended) and every daily card said "nothing to do".
+- The day's time-weighted return was NOT affected: the flow was booked before the day rolled, and the roll
+  clears `flows_today`, so 11-18 was measured from a prior-close baseline that already held the cash.
+
+**Fixed (ruling 2026-12-02, item 1):**
+- `_stray` books a fill as a fill: expected cash moved, a `settled` row marked `recovered: stray_order`, the
+  position opened or closed by the normal path. A still-open stray is cancelled ONCE and waited out
+  (`start` stops short, `gate` stays None, nothing trades) until terminal, so a fill landing after the
+  cancel request is booked the same way. `working` now carries the order's `extra` for that.
+  `_flows` also waits while the state holds a working order.
+- `_correct_flows` at each session start (live only): `misbooked_flows` finds a `cash_flow` row that
+  follows a filled stray within 10 minutes with no recovered fill before it. Appended once, never
+  rewriting: a `ledger_correction` (corrects cash_flow, recorded 126.00, corrected 0, baselines before and
+  after), a recovered `settled` row with the trade's P&L, and an #urgent card. Starting equity and net
+  flows move back by the fill's cash; the peak too, unless a human reset re-based it after the flow. The
+  kill switch is never reset by it. Checked read-only against the production ledger: exactly one owed,
+  row 115 (126.00, order 6afcc13f, 2 XLE). `lab.account.corrected` gives readers the corrected amount.
+- No new live order outside regular hours: entries, exits (stops and targets included), path tests and the
+  round trip all wait for the calendar's open; settling a working order runs on. My reading of "no live
+  stop/target exits outside regular hours": every new order, since any order placed after the close just
+  rests to the next open, which is how 6afcc13f happened. An assumed session (calendar unreadable) keeps
+  the 16:00 close so exits stay watched.
+- The trip card goes to #urgent whatever the week; the daily card is "action needed" with a TRIPPED line
+  first for as long as the switch stays tripped. (HALT is unchanged: its card is per event.)
+- `lab resume live-mirror` now refuses while the unit runs AND the switch is tripped: the running process
+  holds the trip in memory and would write it back (a halt alone may still be lifted live).
+- **The human's reset:** after the unit's session ends (16:05 ET) and before the next 09:20 start. The
+  correction runs at the next start whichever comes first; with the true 1,050 base, 976 is 7% down and
+  clear of the 924 trip line.
+
+**Defects 2-4 and 6 (same ruling):**
+- **2. Move since public measured nothing** (56 ideas: bars_failed 20, no_matching_headline 36):
+  - The 403: the daily-bars request ended "now" on SIP, which the free plan refuses for its last 15 minutes.
+    Daily bars now end at today's start (only past sessions are used: ATR and an off-session release's prior
+    close); an in-session minute request on SIP is clamped 16 minutes back.
+  - Matching: a headline written before its event (a preview: "Earnings Preview", "Could Swing After
+    Earnings", "ahead of", "to report", ...) is never the moment it went public; and the company's own name
+    words (the symbol, and with 4+ headlines every word in half of them: "marvell", "technology") no longer
+    count toward the 2-word overlap (MRVL matched "HSBC Adjusts Price Target on Marvell Technology").
+  - LIVE EFFECT: the anti-chase rule's second measure (move since the catalyst went public, either measure
+    counts, ruled 2026-11-16) now works; until today it ran on the prior-close measure alone. Expect more
+    `anti_chase` refusals where a catalyst matches.
+  - Not solved: a person's name can still carry a false match (NVDA "Jensen Huang ... therapy" for a
+    testimony catalyst); a catalyst that has not happened yet has no public moment (logged no match).
+- **3. Scoreboard main-book row:** `portfolio_history` always sends `end` (now by default); with `start`
+  alone Alpaca's one-month default period cut the series at Oct 30 (-0.04% shown, -1.92% true since Oct 5).
+  The Friday weekly's 7-day call benefits too.
+- **4. `regime_start` 2026-11-16 -> 2026-11-18** (approved): the scoreboard's "under" line runs from the
+  11-17 close; the monthly review splits trades opened from 11-18.
+- **6. Monthly review rules list:** `rules_in_force` now names the live day-trader rules (anti-chase with its
+  1.0 x ATR and both measures, pullback entries, the confirm step, the setup list, the partial tag) while
+  `day_trader.enabled`; the "logged only" move-since-public line shows only while they are off. A prompt
+  change: golden replay with a new November case (the real facts, the new list), 2/2 cases pass (October
+  3/3, November 2/3; the failing run dropped one proposal citing trade ids, not facts), $0.36. Reading the
+  November proposals: runs 1-2 propose CHANGING the anti-chase rule (0.5 x ATR for options or for all),
+  which the prompt allows, instead of re-proposing it; run 3 still proposed a call-only "2% since the
+  prior close" filter beside it. Better, not airtight.
+- **Incident (mine):** a `--facts-only` run overwrote `~/agentic-scratch/reviews/ai-trader-2026-11.txt`,
+  the scheduled 12-01 review's saved report. Restored: the diagnosis and proposals verbatim from the
+  session's capture of the 17:15 run, the facts re-rendered by the deployed code (F1-F13 checked identical),
+  marked RECONSTRUCTED. The Discord card was never affected. Fixed: `--facts-only` now saves to
+  `ai-trader-YYYY-MM.facts.txt`.
+- **7. Quiver Congress Buys:** nothing to change. LSYIX, NOKBF and WUXIF (and AVB, EA) are in the 10-30 and
+  11-02 books only (1.14% of each, held as cash); the 11-04 exclusion has dropped them from every rebalance
+  since 11-09. AVB and EA are INACTIVE at Alpaca with no SIP bars since September (delisted / taken private
+  before the disclosures), so the active-asset filter excludes them too. Effect on the shadow's return: a
+  few basis points; the early books are left as recorded.
+
 ### 2026-11-17 — Pullback round trip PASSED; the day-trader rules switched ON from the 2026-11-18 session
 
 - **Reset (human, 2026-11-16 19:32 ET):** `kill_switch_reset` row: was tripped, previous peak 111,667.21,

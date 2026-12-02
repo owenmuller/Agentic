@@ -552,9 +552,142 @@ def test_a_restart_cancels_a_working_order_an_earlier_run_left(tmp_path, config)
                            "placed": clock().isoformat(), "pid": "a"}
     mirror.gate = None                                 # the process restarted
     mirror.tick()
-    assert cancelled == ["rh-9"] and "working" not in mirror.e
+    assert cancelled == ["rh-9"] and mirror.e["working"]["cancel_requested"]
     assert mirror.ledger.events(["stray_order"])[-1]["outcome"].startswith("still queued")
     assert any(c.status == cards.ACTION and "earlier run" in c.happened for c in seen)
+    # ruling 2026-12-02: the start waits for the cancel to land - nothing trades meanwhile,
+    # and the cancel is requested once
+    sent = len(mirror.broker.sent)
+    mirror.tick()
+    assert mirror.gate is None and cancelled == ["rh-9"] and len(mirror.broker.sent) == sent
+    mirror.broker.orders["rh-9"] = OrderStatus("rh-9", "cancelled", D("0"))
+    mirror.tick()
+    assert "working" not in mirror.e and mirror.gate is not None
+    assert mirror.ledger.events(["stray_order"])[-1]["outcome"] == "cancelled, 0 filled"
+    assert not mirror.ledger.events(["cash_flow"])
+
+
+# ================================================================================
+# The false kill switch of 2026-11-19 (ruling 2026-12-02): a stray order's fill read
+# as a deposit raised the baseline 1,050 -> 1,176; an after-hours stop placed it
+# ================================================================================
+
+
+def _held_f_copy(tmp_path, config):
+    mirror, seen, clock, reader = mirroring(tmp_path, config)
+    paper(tmp_path, opened("a", "F"), filled("a", price="40"))
+    mirror.tick()
+    mirror.tick()                                      # 5 F bought at 40.00, tracked as "a"
+    assert "a" in mirror.e["positions"]
+    seen.clear()
+    return mirror, seen, clock, reader
+
+
+def test_a_stray_orders_fill_is_booked_as_a_fill_never_a_deposit(tmp_path, config):
+    mirror, seen, clock, reader = _held_f_copy(tmp_path, config)
+    start, flows = mirror.e["starting_equity"], mirror.e.get("net_flows")
+    # an exit an earlier run left working fills at the next open: 5 F at 39.50
+    mirror.e["working"] = {"order_id": "rh-7", "ref": "r7", "kind": "exit", "symbol": "F",
+                           "placed": clock().isoformat(), "pid": "a", "extra": {"pid": "a", "why": "the live stop"}}
+    mirror.broker.orders["rh-7"] = OrderStatus("rh-7", "filled", D("5"), D("39.50"))
+    reader.held["F"] = "0"
+    reader.cash = str(D(reader.cash) + D("197.50"))
+    clock.now += timedelta(days=1)
+    mirror.gate = None                                 # the next session's process
+    mirror.tick()
+    clock.now += timedelta(minutes=5)
+    mirror.tick()
+    assert mirror.ledger.events(["cash_flow"]) == []
+    assert mirror.e["starting_equity"] == start and mirror.e.get("net_flows") == flows
+    settled = [e for e in mirror.ledger.events(["settled"]) if e.get("recovered") == "stray_order"]
+    assert len(settled) == 1 and D(settled[0]["price"]) == D("39.50") and settled[0]["pid"] == "a"
+    assert "a" not in mirror.e["positions"]
+    assert D(mirror.e["closed_today"][-1]["pnl"]) == D("-2.50")          # 5 x (39.50 - 40.00)
+    assert any("booked as a fill" in line for c in seen for line in c.lines)
+
+
+def _misbooked(tmp_path, mirror, reset=False):
+    """The 11-18 rows as the old reconciler wrote them, appended raw."""
+    rows = [{"event": "settled", "kind": "entry", "pid": "x", "symbol": "XLE", "order_id": "rh-entry",
+             "filled": "2", "price": "64.00", "at": "2026-11-13T19:46:00+00:00"},
+            {"event": "stray_order", "kind": "exit", "order_id": "rh-x", "pid": "x", "symbol": "XLE",
+             "placed": "2026-11-17T21:04:00+00:00", "outcome": "filled, 2.000000 filled",
+             "at": "2026-11-18T14:30:00+00:00"},
+            {"event": "cash_flow", "kind": "deposit", "amount": "126.00", "cash": "684.89",
+             "starting_equity": "1176.00", "at": "2026-11-18T14:30:02+00:00"}]
+    if reset:
+        rows.append({"event": "kill_switch_reset", "acknowledgement": "Owen", "high_water_mark": "976.00",
+                     "at": "2026-12-02T22:00:00+00:00"})
+    with open(tmp_path / "ledger.jsonl", "a", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row) + "\n")
+    mirror.e["starting_equity"], mirror.e["net_flows"] = "1176.00", "1076.00"
+    mirror.state.high_water_mark = "976.00" if reset else "1176.0000"
+    mirror.broker.orders["rh-x"] = OrderStatus("rh-x", "filled", D("2"), D("63.00"))
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_a_deposit_that_was_a_stray_fill_is_corrected_once_by_appending(tmp_path, config, reset):
+    mirror, seen, clock, reader = mirroring(tmp_path, config)
+    _misbooked(tmp_path, mirror, reset=reset)
+    mirror.gate = None
+    mirror.start()
+    fixes = [e for e in mirror.ledger.events([CORRECTION]) if e.get("corrects") == "cash_flow"]
+    assert len(fixes) == 1 and fixes[0]["recorded"] == "126.00" and D(fixes[0]["corrected_amount"]) == 0
+    assert D(mirror.e["starting_equity"]) == D("1050") and D(mirror.e["net_flows"]) == D("950")
+    # a human reset after the flow re-based the peak: it is left alone (the gate then takes
+    # the larger of the recorded peak and today's NAV, $1,100 here)
+    assert D(fixes[0]["high_water_mark_after"]) == (D("976") if reset else D("1050"))
+    assert ("unchanged" in fixes[0]["high_water_mark_note"]) is reset
+    recovered = [e for e in mirror.ledger.events(["settled"]) if e.get("order_id") == "rh-x"]
+    assert len(recovered) == 1 and D(recovered[0]["pnl"]) == D("-2.00") and recovered[0]["pid"] == "x"
+    card = next(c for c in seen if "corrected" in c.happened)
+    assert card.channel == cards.URGENT and any("not reset" in line for line in card.lines)
+    # readers see the corrected amount; the row itself is unchanged
+    flow = next(e for e in corrected(mirror.ledger.events()) if e.get("event") == "cash_flow")
+    assert D(flow["amount"]) == 0 and flow["amount_recorded"] == "126.00"
+    mirror.gate = None
+    mirror.start()                                     # owed once: a second start appends nothing
+    assert len([e for e in mirror.ledger.events([CORRECTION]) if e.get("corrects") == "cash_flow"]) == 1
+    assert D(mirror.e["starting_equity"]) == D("1050")
+
+
+def test_a_tripped_kill_switch_stays_tripped_through_the_correction(tmp_path, config):
+    mirror, seen, clock, reader = mirroring(tmp_path, config)
+    _misbooked(tmp_path, mirror)
+    mirror.state.kill_switch_tripped, mirror.state.trip_reason = True, "equity 976.8 at or below 88% of 1176.00"
+    mirror.gate = None
+    mirror.start()
+    assert D(mirror.e["starting_equity"]) == D("1050") and mirror.state.kill_switch_tripped
+
+
+def test_no_live_order_is_placed_outside_regular_hours(tmp_path, config):
+    mirror, seen, clock, reader = _held_f_copy(tmp_path, config)
+    sent = len(mirror.broker.sent)
+    reader.book["F"] = ("38.50", "38.60", "38.55")     # through the 39.00 stop
+    clock.now = datetime(2026, 11, 5, 21, 1, tzinfo=timezone.utc)    # 16:01 ET: after the close
+    mirror.tick()
+    assert len(mirror.broker.sent) == sent and "a" in mirror.e["positions"]
+    clock.now = datetime(2026, 11, 5, 14, 29, tzinfo=timezone.utc)   # 09:29 ET: before the open
+    mirror.tick()
+    assert len(mirror.broker.sent) == sent
+    clock.now = datetime(2026, 11, 5, 14, 31, tzinfo=timezone.utc)   # 09:31 ET: regular hours
+    mirror.tick()
+    assert type(mirror.broker.sent[-1]).__name__ == "EquitySellToCloseOrder"
+
+
+def test_a_tripped_kill_switch_cards_urgent_and_every_daily_card_says_action_needed(tmp_path, config):
+    mirror, seen, clock, reader = mirroring(tmp_path, config)
+    mirror.e["urgent_until"] = "2026-11-01"            # past the first week: normal cards go to #reports
+    reader.total = str(D(mirror.e["starting_equity"]) * D("0.87"))
+    paper(tmp_path, opened("k", "F"), filled("k", price="40"))
+    mirror.tick()
+    trip = next(c for c in seen if "kill switch tripped" in c.happened)
+    assert trip.channel == cards.URGENT and trip.status == cards.ACTION
+    card = mirror.daily_card()
+    assert card.status == cards.ACTION and "TRIPPED" in card.lines[0] and card.what_to_do
+    mirror.state.kill_switch_tripped = False
+    assert mirror.daily_card().status == cards.GOOD
 
 
 def test_a_holding_the_mirror_does_not_track_blocks_entries_and_is_carded(tmp_path, config):

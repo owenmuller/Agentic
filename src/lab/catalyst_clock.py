@@ -50,6 +50,36 @@ def words(text: str) -> set[str]:
     return {w for w in _WORD.findall(text.lower()) if w not in _STOP}
 
 
+#: A headline written BEFORE the event it names (ruling 2026-12-02): a preview
+#: is not the catalyst going public. The CSCO and AMAT ideas of 2026-11-13
+#: matched "... Could Swing After Earnings"-style previews, dating "public" days
+#: before the release.
+_PREVIEW = re.compile(
+    r"\b(preview|previews|what to expect|expectations for|ahead of|to report|will report|set to report|"
+    r"scheduled to|upcoming|what to watch|earnings date|week ahead|before (?:the )?earnings|into earnings|"
+    r"could|expected to)\b", re.IGNORECASE)
+
+
+def is_preview(headline: str) -> bool:
+    return bool(_PREVIEW.search(headline))
+
+
+def name_words(headlines: list[dict], symbol: str, share: float = 0.5, minimum: int = 4) -> set[str]:
+    """Words that name the company rather than the event (ruling 2026-12-02):
+    the symbol itself, and with ``minimum`` headlines or more, every word in at
+    least ``share`` of them ("marvell", "technology"). They no longer count
+    toward the overlap, so "HSBC Adjusts Price Target on Marvell Technology"
+    stops matching a Marvell earnings catalyst on the name alone."""
+    out = {symbol.lower()}
+    if len(headlines) >= minimum:
+        counts: dict[str, int] = {}
+        for h in headlines:
+            for w in words(h["headline"]):
+                counts[w] = counts.get(w, 0) + 1
+        out |= {w for w, n in counts.items() if n >= share * len(headlines)}
+    return out
+
+
 class CatalystClock:
     def __init__(self, config: Any, client: Any, *, calendar: Any = None,
                  report: Callable[..., None] = datahealth.report) -> None:
@@ -67,8 +97,13 @@ class CatalystClock:
             out["status"] = "news_failed"
             return out
         out["headlines_seen"] = len(headlines)
-        wanted = words(catalyst)
-        matched = [h for h in headlines if len(wanted & words(h["headline"])) >= self.config.min_word_overlap]
+        names = name_words(headlines, symbol)
+        wanted = words(catalyst) - names
+        previews = [h for h in headlines if is_preview(h["headline"])]
+        out["previews_skipped"] = len(previews)
+        out["name_words"] = sorted(names)[:8]
+        matched = [h for h in headlines if not is_preview(h["headline"])
+                   and len(wanted & words(h["headline"])) >= self.config.min_word_overlap]
         if not matched:
             # legitimately empty: an ETF or a macro catalyst often has no
             # symbol-tagged headline, and a name can be quiet - logged, never guessed
@@ -79,7 +114,12 @@ class CatalystClock:
         public = _ts(first["created_at"])
         out.update(public_at=public.isoformat(), headline=first["headline"][:200], matched=len(matched),
                    overlap=sorted(wanted & words(first["headline"]))[:8])
-        daily = self._bars(symbol, "1Day", public - timedelta(days=45), now, "sip" if now - public > SIP_DELAY else "iex")
+        # Daily bars END AT TODAY'S START (ruling 2026-12-02): ATR uses only past
+        # sessions and an off-session release's reference is a past close, so
+        # today's bar is never needed - and SIP refuses a request whose end falls
+        # in its last 15 minutes (every daily request, ending "now", was a 403).
+        today_start = datetime.combine(now.astimezone(NY).date(), dtime.min, NY)
+        daily = self._bars(symbol, "1Day", public - timedelta(days=45), today_start, "sip")
         if daily is None:
             out["status"] = "bars_failed"
             return out
@@ -107,7 +147,10 @@ class CatalystClock:
         opens, closes = self._hours(local.date())
         if opens is not None and opens <= local < closes:
             feed = "sip" if now - public > SIP_DELAY else "iex"
-            minute = self._bars(symbol, "1Min", public - timedelta(minutes=1), public + timedelta(minutes=5), feed)
+            end = public + timedelta(minutes=5)
+            if feed == "sip":
+                end = min(end, now - SIP_DELAY)   # never into SIP's refused last 15 minutes
+            minute = self._bars(symbol, "1Min", public - timedelta(minutes=1), end, feed)
             for bar in minute or []:
                 if _ts(bar["t"]) >= public - timedelta(minutes=1):
                     return _dec(bar.get("o")), "minute_at_release"

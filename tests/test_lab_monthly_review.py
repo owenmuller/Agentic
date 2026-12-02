@@ -120,6 +120,20 @@ def test_the_prompt_carries_no_dollars_no_account_value_and_fences_the_catalysts
     assert "Never propose margin" in review.SYSTEM and "Proposals wait for a human ruling" in review.SYSTEM
 
 
+def test_the_rules_in_force_list_the_day_trader_rules_while_they_are_on():
+    """Ruling 2026-12-02: the November review re-proposed the anti-chase filter
+    already live, because the list left the day-trader rules out."""
+    config = LabConfig.load().ai_trader
+    rules = review.rules_in_force(config)
+    assert config.day_trader.enabled
+    for rule in ("ANTI-CHASE (live since 2026-11-18)", "1.0 x ATR(14)", "PULLBACK ENTRIES", "CONFIRM STEP",
+                 "trend_pullback", "TAGGED partial"):
+        assert rule in rules
+    assert "no live effect yet" not in rules
+    off = config.model_copy(update={"day_trader": config.day_trader.model_copy(update={"enabled": False})})
+    assert "ANTI-CHASE" not in review.rules_in_force(off) and "no live effect yet" in review.rules_in_force(off)
+
+
 def test_a_proposal_must_cite_existing_facts():
     facts, _ = build()
     good = {"title": "Skip gap chases", "change": "refuse entries after a 2% move", "evidence": ["f1", "F2"],

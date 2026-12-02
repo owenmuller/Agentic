@@ -26,7 +26,7 @@ import logging
 import re
 import uuid
 import warnings
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -233,11 +233,18 @@ class AlpacaAdapter(BrokerAdapter):
         between books unnoticed."""
         return dict(self._request("GET", "/v2/account"))
 
-    def portfolio_history(self, start: str) -> dict[str, Any]:
+    def portfolio_history(self, start: str, end: Optional[str] = None) -> dict[str, Any]:
         """``GET /v2/account/portfolio/history``: daily equity from ``start``
-        (YYYY-MM-DD). Read-only; the lab scoreboard's main-book line."""
+        (YYYY-MM-DD) to ``end`` (default: now). Read-only; the lab scoreboard's
+        main-book line and the weekly card.
+
+        ``end`` is always sent (ruling 2026-12-02): with ``start`` alone Alpaca
+        applies its default one-month ``period`` and the series stops a month
+        after ``start`` - the scoreboard's main-book row read -0.04% to Oct 30
+        on Dec 1 when the account was -1.92% since Oct 5."""
+        end = end or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         return dict(self._request("GET", "/v2/account/portfolio/history",
-                                  params={"start": start, "timeframe": "1D"}))
+                                  params={"start": start, "end": end, "timeframe": "1D"}))
 
     def market_clock(self) -> dict[str, Any]:
         """``GET /v2/clock``: ``is_open``, ``next_open``, ``next_close``."""

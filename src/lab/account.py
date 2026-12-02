@@ -179,7 +179,12 @@ def corrected(events: list[dict]) -> list[dict]:
     out = []
     for row, event in enumerate(events, 1):
         fix = fixes.get(row)
-        if fix and event.get("event") == fix.get("corrects") and event.get("test") == fix.get("test"):
+        if fix and fix.get("corrects") == "cash_flow" and event.get("event") == "cash_flow":
+            # a "deposit" that was a stray order's fill (ruling 2026-12-02): the flow's
+            # corrected amount, the recorded one kept beside it
+            event = {**event, "amount_recorded": event.get("amount"), "amount": fix.get("corrected_amount"),
+                     "amount_meaning": fix.get("meaning")}
+        elif fix and event.get("event") == fix.get("corrects") and event.get("test") == fix.get("test"):
             event = {**event, "at_recorded": event.get("at"), "at_meaning": fix.get("meaning")}
             if fix.get("written_at"):
                 event["at"] = fix["written_at"]

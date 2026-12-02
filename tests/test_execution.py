@@ -679,3 +679,14 @@ def test_only_alpacas_404_means_no_order_under_a_reference():
 
     client = httpx.Client(base_url=PAPER_BASE_URL, transport=httpx.MockTransport(times_out))
     assert AlpacaAdapter(client=client).has_no_order_for("5cc9f2c833d4451d") is False
+
+
+def test_portfolio_history_always_sends_an_end_so_alpaca_never_cuts_it_to_a_month():
+    """Ruling 2026-12-02: with start alone Alpaca's default one-month period
+    truncated the scoreboard's main-book row at Oct 30."""
+    adapter, recorder = adapter_with(httpx.Response(200, json={"timestamp": [], "equity": []}))
+    adapter.portfolio_history("2026-10-05")
+    params = recorder.requests[-1].url.params
+    assert params["start"] == "2026-10-05" and params["timeframe"] == "1D" and params["end"].endswith("Z")
+    adapter.portfolio_history("2026-10-05", end="2026-12-01T23:00:00Z")
+    assert recorder.requests[-1].url.params["end"] == "2026-12-01T23:00:00Z"

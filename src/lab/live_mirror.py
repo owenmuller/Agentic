@@ -173,11 +173,13 @@ class LiveMirror:
         return until is None or self._today() <= date.fromisoformat(until)
 
     def _card(self, happened: str, status: str, lines: list[str], detail: str = "", look_at: Optional[str] = None,
-              what_to_do: Optional[str] = None) -> None:
+              what_to_do: Optional[str] = None, urgent: bool = False) -> None:
+        """``urgent`` sends to #urgent whatever the week: a tripped kill switch
+        (ruling 2026-12-02) and the baseline corrections that move it."""
         if self.dry:
             return   # a dry run logs, it never cards
         card = cards.Card("Live mirror", happened, status, tuple(lines), what_to_do=what_to_do, detail=detail or None,
-                          channel=cards.URGENT if self._urgent() else cards.DAILY, look_at=look_at)
+                          channel=cards.URGENT if urgent or self._urgent() else cards.DAILY, look_at=look_at)
         try:
             self.notify(card)
         except Exception:  # noqa: BLE001 - a card must never stop the mirror
@@ -224,9 +226,12 @@ class LiveMirror:
             self.e["cash_expected"] = str(snap.cash)
             return
         last_fill = self.e.get("last_fill_at")
-        if self._working is not None or (
+        if self._working is not None or self.e.get("working") or (
                 last_fill and (self.clock() - datetime.fromisoformat(last_fill)).total_seconds() < 60):
-            return   # the broker's cash can trail a fill: reconcile once it has caught up
+            # the broker's cash can trail a fill: reconcile once it has caught up. An
+            # order an earlier run left (``working`` in the state) is settled first:
+            # its fill is a fill, never a deposit (ruling 2026-12-02)
+            return
         amount = snap.cash - _d(self.e["cash_expected"])
         self.e["cash_expected"] = str(snap.cash)
         if abs(amount) < self.config.flow_threshold_usd:
@@ -300,11 +305,15 @@ class LiveMirror:
 
     def start(self) -> None:
         """Session start: settle a working order an earlier process left,
-        read the account, roll the day, build the gate."""
-        self._stray()
+        read the account, roll the day, build the gate. While that order is
+        still settling (a cancel requested, not landed) the start stops short
+        and ``gate`` stays None: nothing trades and the next tick retries."""
+        if not self._stray():
+            return
         snap = self.snapshot()
         today = self._today()
         self._flows(snap)   # an overnight deposit moves the baselines BEFORE the day rolls
+        self._correct_flows()
         if self.e.get("day") != today.isoformat():
             self.e["day"] = today.isoformat()
             baseline, basis = self._prior_close_equity(snap, today)
@@ -384,36 +393,162 @@ class LiveMirror:
             return total, "prior_close_with_fallback"
         return total, "prior_close"
 
-    def _stray(self) -> None:
+    def _stray(self) -> bool:
         """A working order an earlier process left in the state file. Its gate
         reservation died with that process, so it is never left to run
         unwatched: cancelled if still open, recorded if finished or never
-        placed. A fill it left shows up as a held position and is caught by
-        ``_check_unwatched``. A failed lookup raises: the start is retried at
-        the next tick and nothing trades meanwhile."""
+        placed. A failed lookup raises: the start is retried at the next tick
+        and nothing trades meanwhile.
+
+        A FILL it made is booked as a fill (ruling 2026-12-02): the cash the
+        mirror expects moves by it, a ``settled`` row marked ``recovered``
+        is written and the position is opened or closed as the order's own
+        settle would have. Before it, the 11-17 after-hours XLE stop sell that
+        filled at the 11-18 open read as a $126 deposit and raised the kill
+        switch's baseline to $1,176. A cancel requested on a still-open order
+        is waited out: the order stays in the state and False is returned
+        (the start stops short) until it is terminal, so a fill landing
+        after the cancel request is booked the same way.
+
+        Returns True once nothing an earlier run left is still settling."""
         left = self.e.get("working")
         if not left or self.dry:
-            return
+            return True
         status = (self.broker.get_order(left["order_id"]) if left.get("order_id")
                   else self.broker.get_order_by_client_reference(left["ref"]))
+        record = {k: v for k, v in left.items() if k not in ("ref", "extra", "cancel_requested")}
+        if status is not None and not status.is_terminal:
+            if not left.get("cancel_requested"):
+                self.broker.cancel_order(status.broker_order_id)
+                left["cancel_requested"] = self.clock().isoformat()
+                outcome = f"still {status.status} with {status.filled_quantity} filled: cancel requested"
+                self.ledger.append("stray_order", **record, client_ref=left.get("ref"), outcome=outcome)
+                self._card(f"a live {left['symbol']} order from an earlier run", cards.ACTION,
+                           [f"The mirror restarted with a {left['kind']} order working ({outcome}).",
+                            "Nothing trades until it has settled; any fill it makes is booked as a fill."],
+                           what_to_do=cards._ask(f"Show me the live {left['symbol']} order the mirror found after "
+                                                 "its restart."))
+                self.state.save(self.state_path)
+            return False
+        filled = status.filled_quantity if status is not None else ZERO
         if status is None:
             outcome = "never placed"
-        elif status.is_terminal:
-            outcome = f"{status.status}, {status.filled_quantity} filled"
         else:
-            self.broker.cancel_order(status.broker_order_id)
-            outcome = f"still {status.status} with {status.filled_quantity} filled: cancel requested"
-        self.ledger.append("stray_order", **{k: v for k, v in left.items() if k != "ref"}, client_ref=left.get("ref"),
-                           outcome=outcome)
+            outcome = f"{status.status}, {filled} filled"
+        self.ledger.append("stray_order", **record, client_ref=left.get("ref"), outcome=outcome, filled=filled,
+                           price=(status.filled_avg_price if status is not None and filled > 0 else None))
         self.e.pop("working", None)
+        if status is not None and filled > 0 and status.filled_avg_price is not None:
+            self._book_stray_fill(left, status)
         self._card(f"a live {left['symbol']} order from an earlier run", cards.LOOK if status is None else cards.ACTION,
-                   [f"The mirror restarted with a {left['kind']} order working ({outcome}).",
-                    "Any shares it left are checked against what the mirror tracks; new entries wait while they "
-                    "do not match."],
+                   [f"The mirror restarted with a {left['kind']} order working ({outcome})."]
+                   + ([f"Its fill ({filled} at {status.filled_avg_price}) is booked as a fill, not a deposit."]
+                      if status is not None and filled > 0 else [])
+                   + ["Any shares it left are checked against what the mirror tracks; new entries wait while they "
+                      "do not match."],
                    look_at="a live order an earlier run left behind" if status is None else None,
                    what_to_do=None if status is None else
                    cards._ask(f"Show me the live {left['symbol']} order the mirror found after its restart."))
         self.state.save(self.state_path)
+        return True
+
+    def _stray_fees(self, order_id: str, option: bool) -> Decimal:
+        try:
+            rows = (self.reader.option_orders if option else self.reader.equity_orders)(order_id=order_id)
+            return _order_fees(rows[0]) if rows else ZERO
+        except Exception:  # noqa: BLE001 - fees are reported, never guessed
+            return ZERO
+
+    def _book_stray_fill(self, left: dict, status) -> None:
+        """The fill of an order an earlier run left: the expected cash, a
+        recovered ``settled`` row, and the position's own bookkeeping."""
+        pid = left.get("pid")
+        extra = dict(left.get("extra") or {})
+        extra.setdefault("pid", pid)
+        position = self.e.get("positions", {}).get(pid) or {}
+        native = position.get("copy") == "native" or extra.get("copy") == "native"
+        multiplier = int(position.get("multiplier") or extra.get("multiplier") or (100 if native else 1))
+        filled, price = status.filled_quantity, status.filled_avg_price
+        fees = self._stray_fees(status.broker_order_id, native)
+        side = "buy" if left["kind"] == "entry" else "sell"
+        self._expect(side, filled * price * multiplier, fees)
+        done = {"order_id": status.broker_order_id, "status": status.status, "filled": filled, "price": price,
+                "fees": fees}
+        self.ledger.append("settled", kind=left["kind"], symbol=left["symbol"], recovered="stray_order", **done,
+                           **{k: v for k, v in extra.items() if k != "ref"})
+        if left["kind"] == "entry" and pid not in self.e.setdefault("plans", {}):
+            return   # no plan to open a position from: _check_unwatched cards the holding
+        self._after_fill({"kind": left["kind"], "symbol": left["symbol"], "extra": extra}, done)
+
+    def _correct_flows(self) -> None:
+        """Correction rows for a cash flow that was really the fill of an
+        order an earlier run left (before the 2026-12-02 fix the reconciler
+        read such a fill as a deposit). Appended once, never rewriting the
+        row: the kill switch's starting equity, the net flows and the
+        high-water mark move back by the fill's cash (the peak only when no
+        human reset has re-based it since), and the fill itself is written as
+        a recovered ``settled`` row so the trade has its result. The kill
+        switch is NOT reset here: that stays a human's ``lab resume``."""
+        if self.dry:
+            return
+        events = self.ledger.events()
+        for owed in misbooked_flows(events):
+            stray, flow = owed["stray"], owed["flow"]
+            status = self.broker.get_order(stray["order_id"])
+            if status is None or status.filled_quantity <= 0 or status.filled_avg_price is None:
+                continue
+            position = self.e.get("positions", {}).get(stray.get("pid")) or {}
+            native = position.get("copy") == "native"
+            multiplier = int(position.get("multiplier") or (100 if native else 1))
+            fees = self._stray_fees(status.broker_order_id, native)
+            value = status.filled_quantity * status.filled_avg_price * multiplier
+            effect = (value - fees) if stray["kind"] == "exit" else -(value + fees)
+            amount = _d(flow["amount"])
+            if amount == 0 or (amount > 0) != (effect > 0) or abs(effect) > abs(amount) + Decimal("0.05"):
+                continue   # the flow is not (only) this fill: left as recorded
+            effect = amount if abs(abs(effect) - abs(amount)) <= Decimal("0.05") else effect
+            before = {"starting_equity": self.e.get("starting_equity"), "net_flows": self.e.get("net_flows"),
+                      "high_water_mark": self.state.high_water_mark}
+            if self.e.get("starting_equity"):
+                self.e["starting_equity"] = str(_d(self.e["starting_equity"]) - effect)
+            self.e["net_flows"] = str(_d(self.e.get("net_flows")) - effect)
+            reset_since = owed["reset_since"]
+            if self.state.high_water_mark and not reset_since:
+                self.state.high_water_mark = str(_d(self.state.high_water_mark) - effect)
+            entry = next((e for e in events if e.get("event") == "settled" and e.get("pid") == stray.get("pid")
+                          and e.get("kind") == "entry" and _d(e.get("filled")) > 0), None)
+            self.ledger.append(
+                CORRECTION, row=owed["row"], corrects="cash_flow", field="amount", recorded=str(amount),
+                corrected_amount=str(amount - effect),
+                meaning=(f"the fill of the {stray['kind']} order {stray['order_id']} an earlier run left "
+                         f"({status.filled_quantity} {stray['symbol']} at {status.filled_avg_price}), not a "
+                         f"{flow.get('kind')}"),
+                starting_equity_before=before["starting_equity"], starting_equity_after=self.e.get("starting_equity"),
+                net_flows_before=before["net_flows"], net_flows_after=self.e.get("net_flows"),
+                high_water_mark_before=before["high_water_mark"], high_water_mark_after=self.state.high_water_mark,
+                high_water_mark_note=(f"unchanged: re-based by the human reset at {reset_since}" if reset_since
+                                      else "moved back by the fill's cash"),
+                why="before 2026-12-02 a stray order's fill was read as a cash flow (ruling 2026-12-02)")
+            if not any(e.get("event") == "settled" and e.get("order_id") == stray["order_id"] for e in events):
+                pnl = (status.filled_quantity * (status.filled_avg_price - _d(entry.get("price"))) * multiplier - fees
+                       if entry and stray["kind"] == "exit" else None)
+                self.ledger.append("settled", kind=stray["kind"], symbol=stray["symbol"], pid=stray.get("pid"),
+                                   order_id=status.broker_order_id, status=status.status,
+                                   filled=status.filled_quantity, price=status.filled_avg_price, fees=fees,
+                                   recovered="stray_order", filled_by=stray.get("at"),
+                                   entry_price=entry.get("price") if entry else None, pnl=pnl,
+                                   why=f"an order an earlier run left, filled before {stray.get('at')}")
+            self._card(f"a {flow.get('kind')} of {cards.usd(float(abs(amount)))} corrected: it was a fill", cards.LOOK, [
+                f"The {flow.get('kind')} recorded at {str(flow.get('at'))[:16]} UTC was the fill of a live "
+                f"{stray['symbol']} {stray['kind']} order an earlier run left ({status.filled_quantity} at "
+                f"{status.filled_avg_price}).",
+                f"Kill-switch baseline {before['starting_equity']} -> {self.e.get('starting_equity')}; net deposits "
+                f"{before['net_flows']} -> {self.e.get('net_flows')}; high-water mark "
+                + (f"unchanged (a human reset re-based it at {str(reset_since)[:16]})." if reset_since
+                   else f"{before['high_water_mark']} -> {self.state.high_water_mark}."),
+                "The kill switch is not reset by this: a human's resume does that."],
+                look_at="the live mirror's corrected baseline", urgent=True)
+            self._save()
 
     def _check_unwatched(self, snap: Snapshot) -> None:
         """Every holding must be a tracked position (or the working order's
@@ -449,6 +584,8 @@ class LiveMirror:
     def tick(self) -> None:
         if self.gate is None:
             self.start()
+            if self.gate is None:
+                return   # an order an earlier run left is still settling (see _stray)
         if self.e.get("approvals_on"):
             return
         snap = self.snapshot()
@@ -620,7 +757,9 @@ class LiveMirror:
         self._working = working
         self.e["working"] = {"order_id": working["order_id"], "ref": working.get("ref"), "kind": working["kind"],
                              "symbol": working["symbol"], "placed": working["placed"].isoformat(),
-                             "pid": (working.get("extra") or {}).get("pid")}
+                             "pid": (working.get("extra") or {}).get("pid"),
+                             # what a restarted process needs to book a fill it finds (ruling 2026-12-02)
+                             "extra": json.loads(json.dumps(working.get("extra") or {}, default=str))}
         self._save()
 
     def _release(self) -> None:
@@ -756,6 +895,12 @@ class LiveMirror:
                 return
             self._after_fill(self._working, done)
             self._release()
+        if not self._regular_hours():
+            # No new live order outside regular hours (ruling 2026-12-02): on 11-17 the
+            # stop check read XLE's after-hours bid at 16:00-16:04 ET and a sell left
+            # working filled at the next open. Settling above runs on; stops, targets
+            # and every other exit are checked again on regular-session quotes.
+            return
         if self._exit_one(snap):
             return
         if self._path_tests(snap):
@@ -1394,6 +1539,22 @@ class LiveMirror:
         close_day = self.calendar.previous_session(expiry) if expiry > opened else expiry
         return today > close_day or (today == close_day and now_local >= self._cut(self.ai.options.expiry_close))
 
+    def _regular_hours(self) -> bool:
+        """Inside today's regular session: the exchange calendar's open and
+        close (an early close ends it early). A calendar that cannot be read
+        (an assumed session) keeps the regular 16:00 close, so exits stay
+        watched; with no calendar at all (tests) every weekday is 09:30-16:00."""
+        now = self.clock().astimezone(NY)
+        regular_open = datetime.combine(now.date(), dtime(9, 30), NY)
+        regular_close = datetime.combine(now.date(), dtime(16, 0), NY)
+        if self.calendar is None:
+            return now.weekday() < 5 and regular_open <= now < regular_close
+        session = self.calendar.session(now.date())
+        if session is None:
+            return False
+        close = regular_close if session.assumed else session.close
+        return session.open <= now < close
+
     def _cut(self, hhmm: str) -> datetime:
         """A time configured for a regular 16:00 close, on TODAY's own session
         (15:50 is 12:50 on a 13:00 early close); a closed day has none left."""
@@ -1439,7 +1600,8 @@ class LiveMirror:
                 self._card("the live kill switch tripped", cards.ACTION,
                            [f"Equity {cards.usd(float(snap.equity))} is 12% or more below the starting "
                             f"{cards.usd(float(start))}.", "No new live entries; exits keep running."],
-                           what_to_do=cards._ask("Review the live mirror's drawdown before any reset."))
+                           what_to_do=cards._ask("Review the live mirror's drawdown before any reset."),
+                           urgent=True)   # #urgent whatever the week (ruling 2026-12-02)
                 self._save()
             return "the kill switch (12% below starting equity)"
         if self.state.kill_switch_tripped or (self.gate is not None and self.gate.state.kill_switch_tripped):
@@ -1688,11 +1850,60 @@ class LiveMirror:
                   if gap is not None else "Gap: n/a."),
                  f"Open live positions: {len(self.e.get('positions', {}))}; skipped today: {len(skipped)}."]
         lines += self._copy_rows()
+        tripped = self.state.kill_switch_tripped
+        if tripped:
+            # every day's card says "action needed" while the switch stays tripped (ruling 2026-12-02);
+            # before it the card read "nothing to do" for 9 sessions after the 11-19 trip
+            lines.insert(0, f"The live kill switch is TRIPPED (since {str(self.state.tripped_at or '?')[:10]}: "
+                            f"{self.state.trip_reason or 'no reason recorded'}). No live entries are copied until a "
+                            f"human resets it; exits keep running.")
         self.e["closed_today"], self.e["skipped_today"] = [], []
         self.e["copies_today"], self.e["skips_today"] = [], []
         self._save()
-        return cards.Card("Live mirror", "the day against the paper AI trader", cards.GOOD, tuple(lines),
-                          channel=cards.URGENT if self._urgent() else cards.DAILY)
+        return cards.Card("Live mirror", "the day against the paper AI trader", cards.ACTION if tripped else cards.GOOD,
+                          tuple(lines), channel=cards.URGENT if self._urgent() else cards.DAILY,
+                          what_to_do=cards._ask("Review the live mirror's kill switch and reset it, or leave it "
+                                                "tripped.") if tripped else None)
+
+
+_FILLED = re.compile(r"([0-9]+(?:\.[0-9]+)?) filled")
+
+
+def _stray_filled(row: dict) -> Decimal:
+    """The quantity a ``stray_order`` row says its order filled: the
+    ``filled`` field (from 2026-12-02), else parsed from its outcome."""
+    if row.get("filled") is not None:
+        return _d(row["filled"])
+    match = _FILLED.search(str(row.get("outcome") or ""))
+    return _d(match.group(1)) if match else ZERO
+
+
+def misbooked_flows(events: list[dict], window_seconds: int = 600) -> list[dict]:
+    """The cash flows still owed a correction because they were the fill of a
+    stray order (pure; ``events`` in ledger order). A stray row that filled,
+    followed within ``window_seconds`` by a ``cash_flow`` row with no
+    recovered ``settled`` row for that order before it, is owed; a flow
+    already corrected (a ``ledger_correction`` naming its row) is not.
+    ``reset_since`` is the first human reset after the flow, if any: the
+    high-water mark it re-based is not moved back."""
+    done = {c.get("row") for c in events if c.get("event") == CORRECTION and c.get("corrects") == "cash_flow"}
+    owed = []
+    for i, stray in enumerate(events):
+        if stray.get("event") != "stray_order" or _stray_filled(stray) <= 0 or not stray.get("order_id"):
+            continue
+        at = datetime.fromisoformat(str(stray["at"]))
+        for j in range(i + 1, len(events)):
+            row = events[j]
+            if (datetime.fromisoformat(str(row["at"])) - at).total_seconds() > window_seconds:
+                break
+            if row.get("event") == "settled" and row.get("order_id") == stray["order_id"]:
+                break   # booked as a fill: nothing owed
+            if row.get("event") == "cash_flow":
+                if j + 1 not in done:
+                    reset = next((e.get("at") for e in events[j + 1:] if e.get("event") == "kill_switch_reset"), None)
+                    owed.append({"row": j + 1, "stray": stray, "flow": row, "reset_since": reset})
+                break
+    return owed
 
 
 def _fees(value: Decimal) -> str:

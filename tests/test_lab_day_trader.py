@@ -101,7 +101,7 @@ def test_the_shipped_config_runs_the_day_trader_rules_at_the_ruled_bounds():
     (2026-11-16) and the live pullback round trip passed."""
     shipped = LabConfig.load().ai_trader.day_trader
     assert shipped.enabled and shipped.extended_atr == 1.0 and shipped.pullback_minutes == 60
-    assert shipped.opening_range_minutes == 15 and str(shipped.regime_start) == "2026-11-16"
+    assert shipped.opening_range_minutes == 15 and str(shipped.regime_start) == "2026-11-18"
 
 
 def test_switched_off_the_prompt_the_tool_and_the_user_message_are_as_before():
@@ -531,6 +531,23 @@ def test_a_resume_is_refused_while_the_accounts_unit_runs(monkeypatch, lab_env):
 
     monkeypatch.setattr(lab_main, "_unit_active", lambda unit: unit == "agentic-lab-ai-trader")
     assert lab_main.resume("ai-trader", "Owen") == 2
+
+
+def test_a_live_mirror_kill_switch_reset_is_refused_while_its_unit_runs_a_halt_is_not(monkeypatch, lab_env):
+    """2026-12-02: the mirror re-reads HALT live, but holds the trip in memory."""
+    import lab.__main__ as lab_main
+    from lab import datasafety
+    from lab.account import LabState
+
+    monkeypatch.setattr(lab_main, "_unit_active", lambda unit: unit == "agentic-lab-live-mirror")
+    directory = datasafety.resolve_lab_data_dir("live-mirror")
+    directory.mkdir(parents=True, exist_ok=True)
+    LabState(kill_switch_tripped=True, trip_reason="test").save(directory / "state.json")
+    assert lab_main.resume("live-mirror", "Owen") == 2
+    assert LabState.load(directory / "state.json").kill_switch_tripped
+    LabState().save(directory / "state.json")
+    (directory / "HALT").write_text("operator\n", encoding="utf-8")
+    assert lab_main.resume("live-mirror", "Owen") == 0 and not (directory / "HALT").exists()
 
 
 @pytest.mark.parametrize("from_close, band", [("0.033", "partial"), ("0.012", "none"), ("0.045", "extended"),

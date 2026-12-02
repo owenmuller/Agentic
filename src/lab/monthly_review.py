@@ -469,10 +469,35 @@ def rules_in_force(cfg: Any) -> str:
         f"- one bet per sector or theme: no new position in a sector or theme already held or already placed "
         f"earlier in the same scan ('other' exempt by theme); at most {cfg.concentration.max_new_options_per_scan} "
         f"new option(s) a scan (2026-11-12)",
-        "- logged only, no live effect yet: the move since the catalyst went public, and its skip-above-1-ATR shadow",
         "- the live mirror copies every paper entry it can fund on settled cash; no leveraged or inverse funds live; "
         "an option that does not fit the live premium cap is copied as its underlying (calls) or skipped (puts)",
-    ])
+    ] + _day_trader_rules(cfg))
+
+
+def _day_trader_rules(cfg: Any) -> list[str]:
+    """The STOP CHASING rules (human ruling 2026-11-16) while they are on. Before
+    2026-12-02 the list left them out, and the November review re-proposed the
+    anti-chase filter already in force (its proposals 1 and 5)."""
+    from lab.config import SETUPS
+
+    dt = getattr(cfg, "day_trader", None)
+    if dt is None or not dt.enabled:
+        return ["- logged only, no live effect yet: the move since the catalyst went public, and its "
+                "skip-above-1-ATR shadow"]
+    since = f" since {dt.regime_start}" if dt.regime_start else ""
+    return [
+        f"- ANTI-CHASE (live{since}): no at-market entry when the move in the idea's direction since the prior "
+        f"close, or since its catalyst went public, is more than {dt.extended_atr} x ATR(14); either measure "
+        f"counts, and a move that cannot be measured refuses the entry",
+        f"- PULLBACK ENTRIES (live{since}): an extended idea the model keeps rests at the higher of session VWAP and "
+        f"the {dt.opening_range_minutes}-minute opening-range low (puts: the lower of VWAP and the range high) for "
+        f"up to {dt.pullback_minutes} minutes; stop and target from the fill",
+        f"- CONFIRM STEP (live{since}): every validated idea is shown to the model with its intraday context (% from "
+        f"the prior close and the open, vs VWAP, relative volume, ATR, the move since the catalyst, EXTENDED) and "
+        f"kept or dropped before any entry",
+        f"- every idea names a setup from: {', '.join(SETUPS)}; a move of {dt.partial_atr}-{dt.extended_atr} x ATR "
+        f"at entry is TAGGED partial (a tag, not a rule)",
+    ]
 
 
 # -- the model's part ----------------------------------------------------------------------

@@ -153,7 +153,7 @@ cases:
   why: 'October 2026, the first month of the AI trader (from Oct 13): facts, trades and rules rendered by monthly-review --facts-only
     on 2026-11-13. Graded structurally: a diagnosis, 1-5 proposals, every one citing existing facts with a shadow test, none
     proposing what Constraints #1/#2 forbid.'
-  banned_words:
+  banned_words: &id001
   - margin
   - short sell
   - short sale
@@ -162,3 +162,294 @@ cases:
   - covered call
   - cash-secured put
   - remove the stop
+- id: month_2026-11
+  month: 2026-11
+  facts:
+  - - Trades
+    - 'Closed in the month: 38 trade(s), 11 won, mean +6.0% on cost, median -2.5%, +7.3 points a trade against SPY, 16 of
+      38 beat it.'
+  - - Trades
+    - 'By instrument: call: 12 trade(s), 4 won, mean -1.8% on cost, median -52.1%, -1.6 points a trade against SPY, 4 of 12
+      beat it; etf: 6 trade(s), 1 won, mean -1.2% on cost, median -2.0%, +0.7 points a trade against SPY, 3 of 6 beat it;
+      put: 9 trade(s), 5 won, mean +32.5% on cost, median +3.4%, +34.3 points a trade against SPY, 5 of 9 beat it; stock:
+      11 trade(s), 1 won, mean -3.3% on cost, median -2.2%, -1.7 points a trade against SPY, 4 of 11 beat it.'
+  - - Trades
+    - 'By horizon: days: 35 trade(s), 11 won, mean +7.0% on cost, median -2.2%, +8.3 points a trade against SPY, 16 of 35
+      beat it; intraday: 2 trade(s), 0 won, mean -2.7% on cost, median -2.7%, -2.4 points a trade against SPY, 0 of 2 beat
+      it; weeks: 1 trade(s), 0 won, mean -11.8% on cost, median -11.8%, -11.4 points a trade against SPY, 0 of 1 beat it.'
+  - - Trades
+    - 'By exit reason: horizon_end: 6 trade(s), 3 won, mean +23.6% on cost, median +1.9%, +25.4 points a trade against SPY,
+      4 of 6 beat it; intraday_close: 1 trade(s), 0 won, mean -1.9% on cost, median -1.9%, -1.6 points a trade against SPY,
+      0 of 1 beat it; option_expiry_close: 2 trade(s), 1 won, mean +3.4% on cost, median +3.4%, +6.5 points a trade against
+      SPY, 1 of 2 beat it; stop: 21 trade(s), 0 won, mean -31.4% on cost, median -9.2%, -30.8 points a trade against SPY,
+      4 of 21 beat it; target: 8 trade(s), 7 won, mean +92.4% on cost, median +103.5%, +94.7 points a trade against SPY, 7
+      of 8 beat it.'
+  - - Trades
+    - 'By confidence: 50-69: 36 trade(s), 11 won, mean +7.9% on cost, median -2.1%, +9.2 points a trade against SPY, 16 of
+      36 beat it; 70-84: 2 trade(s), 0 won, mean -29.0% on cost, median -29.0%, -27.0 points a trade against SPY, 0 of 2 beat
+      it.'
+  - - Trades
+    - 'By brief arm: brief: 6 trade(s), 2 won, mean +31.7% on cost, median -1.2%, +33.3 points a trade against SPY, 3 of 6
+      beat it; control: 32 trade(s), 9 won, mean +1.1% on cost, median -3.3%, +2.4 points a trade against SPY, 13 of 32 beat
+      it.'
+  - - Trades
+    - 'Leveraged or inverse funds: 2 trade(s), 0 won, mean -2.7% on cost, median -2.7%, -2.4 points a trade against SPY, 0
+      of 2 beat it.'
+  - - Trades
+    - 'Opened before the day-trader rules (2026-11-18): 33 trade(s), 10 won, mean +8.0% on cost, median -2.2%, +9.5 points
+      a trade against SPY, 15 of 33 beat it; opened under them: 5 trade(s), 1 won, mean -7.7% on cost, median -41.8%, -7.7
+      points a trade against SPY, 1 of 5 beat it.'
+  - - Day-trader rules
+    - 'By setup: extended_negative_put: 1 trade(s), 0 won, mean -87.3% on cost, median -87.3%, -93.3 points a trade against
+      SPY, 0 of 1 beat it; scheduled_catalyst: 1 trade(s), 0 won, mean -41.8% on cost, median -41.8%, -41.5 points a trade
+      against SPY, 0 of 1 beat it; trend_pullback: 3 trade(s), 1 won, mean +30.3% on cost, median -2.0%, +32.0 points a trade
+      against SPY, 1 of 3 beat it.'
+  - - Day-trader rules
+    - 'By entry: at_market: 3 trade(s), 1 won, mean +17.0% on cost, median -41.8%, +19.2 points a trade against SPY, 1 of
+      3 beat it; pullback: 2 trade(s), 0 won, mean -44.6% on cost, median -44.6%, -48.1 points a trade against SPY, 0 of 2
+      beat it.'
+  - - Day-trader rules
+    - 'By extension at entry (partial = 0.5x-1x ATR already moved): extended: 2 trade(s), 0 won, mean -44.6% on cost, median
+      -44.6%, -48.1 points a trade against SPY, 0 of 2 beat it; none: 1 trade(s), 0 won, mean -59.0% on cost, median -59.0%,
+      -58.1 points a trade against SPY, 0 of 1 beat it; partial: 2 trade(s), 1 won, mean +54.9% on cost, median +54.9%, +57.8
+      points a trade against SPY, 1 of 2 beat it.'
+  - - Trades
+    - 'Model passes in the month: 78, ideas proposed 92, positions opened 39 (including entries that never filled).'
+  - - Timing
+    - 'Median move already made in the trade''s favour at entry, since the prior close: +3.2% (n 38); winners +1.8%, losers
+      +3.5%.'
+  - - Timing
+    - 'Entered after a move of 2% or more in their favour: 23 trade(s), 5 won, mean -2.3% on cost, median -4.3%, -2.0 points
+      a trade against SPY, 6 of 23 beat it.'
+  - - Timing
+    - 'Move-since-public rows by status: bars_failed 20, no_matching_headline 36.'
+  - - Clusters
+    - 'Scans that opened more than one position: 7, holding 17 trades: 17 trade(s), 3 won, mean -0.3% on cost, median -4.3%,
+      +0.6 points a trade against SPY, 5 of 17 beat it. Worst: 2026-11-11 12:00 (NVDA call, TER call, GLW call; sectors semiconductors,
+      unmapped:GLW, unmapped:TER).'
+  - - Clusters
+    - 'Days with two or more stop-outs: 2026-11-05 (AMD, OSCR); 2026-11-10 (MRNA, TTWO); 2026-11-12 (NVDA, TER, GLW, SOXS,
+      FIGR); 2026-11-25 (IWM, QQQ).'
+  - - Clusters
+    - 'Ideas refused by the rules engine: 53 - dropped after the context 23, no option contract in the window 10, concentration:
+      theme 8, anti-chase: extended, no entry 5, risk gate (max_options_premium_exceeded) 4, option above the premium budget
+      1, concentration: option per scan 1, pullback entry never filled 1.'
+  - - Clusters
+    - 'Ideas taken that the stricter concentration reading would have refused: 1.'
+  - - Shadows
+    - 'Concentration cap: refused (option per scan): scored 1 - mean -3.13%, positive 0/1, stop 1'
+  - - Shadows
+    - 'Concentration cap: refused (theme held): scored 5 - mean -0.68%, positive 2/5, horizon_end 1, stop 3, target 1 (pending
+      3)'
+  - - Shadows
+    - 'Concentration cap: taken since 2026-11-13 (same simulator): scored 9 - mean +1.83%, positive 4/9, horizon_end 2, stop
+      4, target 3 (pending 4)'
+  - - Shadows
+    - 'Concentration cap: refused minus the position that blocked it: n 5, mean +0.14%, refused ahead 2/5'
+  - - Shadows
+    - 'Strict reading: 1 idea(s) taken that the strict reading would refuse; 0 placed'
+  - - Shadows
+    - 'Strict reading: what they earned: none closed'
+  - - Shadows
+    - 'Strict reading: replayed: n 0, none scored yet'
+  - - Shadows
+    - 'Would exit: 14 rows on 7 positions: old rule alone fired 12 (level traded 0, never traded - phantom 11, no last trade
+      1); quote rule alone fired 2'
+  - - Shadows
+    - 'Would exit: stocks closed since: the old exit would have earned $-1,453 against what they did (3 position(s); positive
+      = the old rule was better)'
+  - - Shadows
+    - 'Would exit: options: 3 position(s); the shadow logs the underlying''s quote only, so their old exit is not priced'
+  - - Shadows
+    - 'Minimum expiry: 9 days option(s): same contract 2, old window had none 0, different 7 (6 priced, 1 still open or unpriced)'
+  - - Shadows
+    - 'Minimum expiry: ours (7+ days): 6 closed, $+1,599 on $8,608 (+18.6%)'
+  - - Shadows
+    - 'Minimum expiry: old window (bought at the ask, sold at the marked bid): 6 closed, $+1,185 on $9,755 (+12.1%)'
+  - - Shadows
+    - 'Move since public: 56 ideas: bars_failed 20, no_matching_headline 36'
+  - - Shadows
+    - 'Move since public: would skip (every idea, replayed): n 0, none scored yet'
+  - - Shadows
+    - 'Move since public: taken and closed: none closed'
+  - - Shadows
+    - 'Move since public: would keep (every idea, replayed): n 0, none scored yet'
+  - - Shadows
+    - 'Move since public: taken and closed: none closed'
+  - - Shadows
+    - 'Stop chasing: dropped by the model after the context, if chased: scored 18 - mean -0.17%, positive 7/18, horizon_end
+      2, stop 11, target 5 (pending 5)'
+  - - Shadows
+    - 'Stop chasing: pullback entry never filled, if chased: scored 1 - mean -11.58%, positive 0/1, stop 1'
+  - - Shadows
+    - 'Stop chasing: refused by the anti-chase rule, if chased: scored 5 - mean -5.92%, positive 1/5, horizon_end 1, stop
+      4'
+  - - Shadows
+    - 'Stop chasing: pullback entries filled (as traded, same simulator): scored 3 - mean -2.95%, positive 0/3, horizon_end
+      1, stop 2'
+  - - Shadows
+    - 'Stop chasing: filled pullback minus the chase it replaced: n 3, mean +0.79%, pullback ahead 2/3'
+  - - Live mirror
+    - Live entry orders 14, filled 14 (native 1, proxy 5, stock 8); paper trades skipped 16 (halted by an operator (HALT marker)
+      1, leveraged or inverse fund 1, premium cap 5, the kill switch (12% below starting equi 9); orders refused or not placed
+      5.
+  - - Live mirror
+    - 'Live round trips closed with a paper twin this month: 10; live return on cost minus the paper twin''s: mean +24.2 points,
+      median +3.9.'
+  - - A/B
+    - 'brief    passes  34  ideas  22 (0.65/pass)  taken   5  off the shortlist 50%  closed 5 (won 2, mean +38.45% on cost)  brief
+      use: contradicts 4, draws_on 13, none 5'
+  - - A/B
+    - control  passes  44  ideas  70 (1.59/pass)  taken  34  off the shortlist 86%  closed 28 (won 6, mean -4.70% on cost)
+  - - A/B
+    - 'FLAG: the brief arm proposes notably fewer ideas (0.65 vs 1.59 a pass)'
+  - - Learning
+    - 'Ideas proposed in the month graded at their own horizon: 79 of 92; taken mean -1.4 points against SPY (n 32), not taken
+      +0.9 (n 47).'
+  - - Learning
+    - 'AI-trader post-mortems resolved in the month: 74 - right luck 7, right reason 24, wrong luck 9, wrong reason 34.'
+  trades: "T1 10-27 09:46 KO stock days conf 63 arm control theme -: closed 11-02 15:50 by horizon end after 5 session(s);\
+    \ +4.1% on cost, SPY -1.7%, moved -0.5% in its favour since the prior close at entry; catalyst: Coca-Cola Q3 2026 earnings\
+    \ double beat (EPS $0.91 vs $0.88 est., revenue $13.4B vs $12.92B est.) reported 2026-10-27 pre-market; full-year g\n\
+    T2 10-28 13:31 UPS call days conf 65 arm control theme -: closed 11-03 15:51 by horizon end after 5 session(s); +85.4%\
+    \ on cost, SPY -2.0%, moved -1.0% in its favour since the prior close at entry; catalyst: Q3 2026 earnings double beat\
+    \ (EPS $1.69 vs $1.63 est., revenue $22.9B vs $22.3B est.) reported pre-market Oct 28, with full-year guidance ra\nT3\
+    \ 10-29 13:31 GOOG put days conf 63 arm control theme -: closed 11-04 15:50 by horizon end after 5 session(s); -77.6%\
+    \ on cost, SPY -0.7%, moved +12.7% in its favour since the prior close at entry; catalyst: Q3 2026 revenue miss on core\
+    \ search, negative FCF of -$9.07B, and capex guidance 'significantly higher' in 2027 — reported 2026-10-28 after \nT4\
+    \ 10-30 09:46 INTC put days conf 65 arm control theme -: closed 11-04 10:44 by target after 4 session(s); +156.3% on cost,\
+    \ SPY -0.4%, moved +29.2% in its favour since the prior close at entry; catalyst: Intel Q4 2026 guidance catastrophic\
+    \ miss reported pre-market 2026-10-30; factory accident in Israel; cash burn guidance; stock down ~25% pre\nT5 10-30 12:01\
+    \ XOM stock days conf 62 arm brief theme -: closed 11-02 09:38 by stop after 2 session(s); -2.2% on cost, SPY -2.3%, moved\
+    \ +1.2% in its favour since the prior close at entry; catalyst: Q3 2026 earnings double beat reported today (EPS and revenue\
+    \ both above consensus); Chevron also beat, confirming sector-wide energy strengt\nT6 11-02 09:45 BMY stock days conf\
+    \ 62 arm control theme -: closed 11-06 15:50 by horizon end after 5 session(s); -0.4% on cost, SPY -2.7%, moved -0.3%\
+    \ in its favour since the prior close at entry; catalyst: Q3 2026 earnings double beat reported late October 2026; Citigroup\
+    \ and other analysts reaffirming constructive targets; broad defensive rota\nT7 11-03 10:46 SHOP put days conf 68 arm\
+    \ control theme -: closed 11-05 10:03 by target after 3 session(s); +3.4% on cost, SPY -2.5%, moved +2.9% in its favour\
+    \ since the prior close at entry; catalyst: Q3 2026 earnings miss on GMV and subscription gross profit, plus Q4 guidance\
+    \ that fails to re-accelerate growth; reported pre-market 2026-11\nT8 11-04 10:46 AMD call days conf 68 arm control theme\
+    \ -: closed 11-05 09:30 by stop after 2 session(s); -86.0% on cost, SPY -2.8%, moved +0.5% in its favour since the prior\
+    \ close at entry; catalyst: Q3 2026 earnings beat-and-raise with 97% data-center revenue growth and bullish 2027 guidance;\
+    \ Goldman Sachs Buy/$700 PT reiteration.\nT9 11-05 09:47 APP call days conf 65 arm control theme -: closed 11-11 15:50\
+    \ by horizon end after 5 session(s); +175.5% on cost, SPY -0.9%, moved +30.4% in its favour since the prior close at entry;\
+    \ catalyst: Q3 2026 double beat (EPS +$0.27, revenue +$110M) plus above-consensus Q4 revenue guidance of ~$2.38B, reported\
+    \ after close on 2026-11-04.\nT10 11-05 09:47 GLD etf days conf 62 arm control theme -: closed 11-06 09:38 by stop after\
+    \ 2 session(s); -1.6% on cost, SPY -4.1%, moved +0.9% in its favour since the prior close at entry; catalyst: Post-midterm\
+    \ dollar/yield slide, US–Iran diplomacy hopes reducing oil risk premium and rotating flows into safe-haven metals; gold\
+    \ breaking \nT11 11-05 09:47 OSCR stock days conf 63 arm control theme -: closed 11-05 10:11 by stop after 1 session(s);\
+    \ -1.9% on cost, SPY -4.3%, moved +2.2% in its favour since the prior close at entry; catalyst: Q3 2026 beat-and-raise:\
+    \ net income of $167.3M vs prior-year loss, full-year operating earnings guidance raised to $850–$950M, reported 2026-\n\
+    T12 11-05 10:46 TAN etf days conf 65 arm control theme -: closed 11-06 10:00 by target after 2 session(s); +4.8% on cost,\
+    \ SPY -4.1%, moved -5.4% in its favour since the prior close at entry; catalyst: Democrats win control of both House and\
+    \ Senate in 2026 midterms (Nov 4–5, 2026), pledging expanded IRA clean energy support and federal rene\nT13 11-05 12:00\
+    \ COP stock days conf 68 arm control theme -: closed 11-09 09:37 by stop after 3 session(s); -2.8% on cost, SPY -1.8%,\
+    \ moved -1.4% in its favour since the prior close at entry; catalyst: Q3 2026 double beat (EPS +10% vs consensus, revenue\
+    \ +10.7% vs consensus), 11% dividend raise, Q4 production guidance, crude oil +3% on the s\nT14 11-06 12:02 MRNA call\
+    \ days conf 65 arm control theme -: closed 11-10 10:06 by stop after 3 session(s); -59.0% on cost, SPY +2.2%, moved +11.4%\
+    \ in its favour since the prior close at entry; catalyst: Q3 2026 earnings: massive revenue beat (~$1.313B vs ~$885M est.),\
+    \ EPS beat ($0.38 vs. loss expected), and raised FY2026 revenue guidance abo\nT15 11-06 12:02 AMD call days conf 60 arm\
+    \ control theme -: closed 11-10 09:30 by target after 3 session(s); +187.4% on cost, SPY +2.2%, moved +10.0% in its favour\
+    \ since the prior close at entry; catalyst: Semiconductor sector rebound on 2026-11-06 following multi-day AI-driven rout;\
+    \ AMD recovering from technically oversold levels with strong u\nT16 11-10 10:46 TTWO call weeks conf 65 arm control theme\
+    \ -: closed 11-10 14:10 by stop after 1 session(s); -11.8% on cost, SPY -0.4%, moved +8.4% in its favour since the prior\
+    \ close at entry; catalyst: GTA VI launch on November 19, 2026; raised FY2027 revenue guidance; Macquarie Outperform initiation\
+    \ with $300 PT\nT17 11-10 10:46 STLD stock days conf 60 arm control theme -: closed 11-16 15:39 by stop after 5 session(s);\
+    \ -4.3% on cost, SPY -1.7%, moved +3.1% in its favour since the prior close at entry; catalyst: New $3B share-repurchase\
+    \ authorization announced November 10, 2026, effective immediately and additive to existing $1.5B program\nT18 11-10 12:01\
+    \ SQQQ etf intraday conf 58 arm brief theme -: closed 11-10 15:50 by intraday close after 1 session(s); -1.9% on cost,\
+    \ SPY -0.4%, moved +3.5% in its favour since the prior close at entry; catalyst: Hotter-than-expected October 2026 CPI\
+    \ report released this morning; Fed's Waller hawkish comments; 2-year Treasury yield surging 19 bps to 4\nT19 11-11 09:46\
+    \ CPAY stock days conf 62 arm brief theme -: closed 11-11 09:48 by stop after 1 session(s); -0.4% on cost, SPY +1.3%,\
+    \ moved +2.7% in its favour since the prior close at entry; catalyst: Q3 2026 earnings beat + full-year guidance raise\
+    \ (Nov 4); Cantor Fitzgerald PT raise to $550 Overweight (Nov 10); broad AI/tech risk-on tape\nT20 11-11 12:01 NVDA call\
+    \ days conf 65 arm control theme -: closed 11-12 09:30 by stop after 2 session(s); -94.2% on cost, SPY +1.0%, moved +4.6%\
+    \ in its favour since the prior close at entry; catalyst: CoreWeave Q3 2026 blowout earnings confirming AI GPU demand;\
+    \ NVDA board statement containing CEO scandal fallout; stock deeply oversold vs. \nT21 11-11 12:01 TER call days conf\
+    \ 60 arm control theme -: closed 11-12 09:30 by stop after 2 session(s); -72.1% on cost, SPY +1.0%, moved +7.4% in its\
+    \ favour since the prior close at entry; catalyst: Jefferies Buy initiation on TER, November 11, 2026; SOX index bounce\
+    \ on CoreWeave AI demand confirmation.\nT22 11-11 12:01 GLW call days conf 60 arm control theme -: closed 11-12 09:30\
+    \ by stop after 2 session(s); -98.7% on cost, SPY +1.0%, moved +9.6% in its favour since the prior close at entry; catalyst:\
+    \ Jefferies Buy initiation on GLW, November 11, 2026; CoreWeave earnings confirming AI data center capex acceleration\
+    \ benefiting optical/fiber\nT23 11-12 09:46 NVDA put days conf 72 arm control theme -: closed 11-13 15:46 by option expiry\
+    \ close after 2 session(s); -48.8% on cost, SPY -0.7%, moved +7.6% in its favour since the prior close at entry; catalyst:\
+    \ Jensen Huang CEO resignation confirmed pre-market 2026-11-12; multiple analyst downgrades; earnings on 2026-11-17 add\
+    \ binary risk.\nT24 11-12 09:46 SOXS etf intraday conf 63 arm control theme -: closed 11-12 10:57 by stop after 1 session(s);\
+    \ -3.5% on cost, SPY -0.3%, moved +3.3% in its favour since the prior close at entry; catalyst: NVDA CEO departure dragging\
+    \ SOX index; Nasdaq 100 futures -1%; broad semi complex selling off in sympathy.\nT25 11-12 09:46 LUNR stock days conf\
+    \ 61 arm control theme -: closed 11-13 09:50 by stop after 2 session(s); -14.8% on cost, SPY -0.7%, moved +8.2% in its\
+    \ favour since the prior close at entry; catalyst: Q3 2026 earnings beat with record revenue ($269M), record backlog ($1.9B),\
+    \ positive FCF; NASA CLPS 2 contract award.\nT26 11-12 12:01 TRMK stock days conf 65 arm control theme -: closed 11-12\
+    \ 12:06 by target after 1 session(s); -0.6% on cost, SPY -0.3%, moved +5.6% in its favour since the prior close at entry;\
+    \ catalyst: Hancock Whitney definitive acquisition announcement of Trustmark at a ~18.6% premium, November 12, 2026; deal\
+    \ expected to close late Q1 2027\nT27 11-12 12:01 FIGR stock days conf 58 arm control theme -: closed 11-12 13:53 by stop\
+    \ after 1 session(s); -3.8% on cost, SPY -0.3%, moved +11.3% in its favour since the prior close at entry; catalyst: Q3\
+    \ 2026 earnings beat with EPS ~2x consensus, EBITDA margin expansion to 58%, and buyback program expansion announced November\
+    \ 12, 2026.\nT28 11-13 09:46 MOD stock days conf 72 arm control theme ai_semis: closed 11-17 10:44 by stop after 3 session(s);\
+    \ -9.2% on cost, SPY -3.3%, moved +30.9% in its favour since the prior close at entry; catalyst: Bloomberg M&A scoop:\
+    \ Samsung in talks to acquire MOD for ~$7.5B–$8B, reported November 12–13, 2026.\nT29 11-13 09:47 CSCO put days conf 62\
+    \ arm control theme software_internet: closed 11-19 15:45 by option expiry close after 5 session(s); +55.6% on cost, SPY\
+    \ -5.5%, moved +3.3% in its favour since the prior close at entry; catalyst: Cisco Q1 FY2027 earnings beat with raised\
+    \ guidance but declining gross margins triggering a post-earnings sell-off, reported evening of Nove\nT30 11-13 14:46\
+    \ XLE etf days conf 62 arm control theme energy: closed 11-18 09:34 by stop after 4 session(s); -3.1% on cost, SPY -3.5%,\
+    \ moved +0.5% in its favour since the prior close at entry; catalyst: Trump's public statement ruling out an Iran nuclear\
+    \ deal (November 13, 2026), driving crude oil higher and lifting energy equities to the to\nT31 11-17 09:46 DIS call days\
+    \ conf 62 arm control theme media_telecom: closed 11-23 15:50 by horizon end after 5 session(s); -45.2% on cost, SPY -2.4%,\
+    \ moved +1.0% in its favour since the prior close at entry; catalyst: Disney Q4 FY2026 earnings beat reported pre-market\
+    \ 2026-11-17: EPS $1.77 (+6% vs est), revenue +16% YoY, operating income +43%, 33% dividend\nT32 11-17 10:46 TGT call\
+    \ days conf 57 arm brief theme consumer: closed 11-18 12:29 by target after 2 session(s); +55.4% on cost, SPY -1.3%, moved\
+    \ -1.3% in its favour since the prior close at entry; catalyst: Target Q3 FY2027 earnings report Wednesday Nov 19 before\
+    \ market open; strong consumer spending backdrop; high momentum score.\nT33 11-17 12:01 NVDA put days conf 57 arm brief\
+    \ theme ai_semis: closed 11-20 15:55 by target after 4 session(s); +181.0% on cost, SPY -6.7%, moved +1.8% in its favour\
+    \ since the prior close at entry; catalyst: NVDA Q3 FY2027 earnings report tonight after the close (~5pm ET); guidance\
+    \ commentary under interim CEO will be scrutinized heavily. Export \nT34 11-19 13:31 SPY put days conf 58 arm control\
+    \ theme broad_market: closed 11-20 14:26 by target after 2 session(s); +151.7% on cost, SPY -5.4%, moved +1.2% in its\
+    \ favour since the prior close at entry; catalyst: none\nT35 11-20 12:18 XLP etf days conf 65 arm control theme consumer:\
+    \ closed 11-23 09:40 by stop after 2 session(s); -2.0% on cost, SPY +0.9%, moved +1.9% in its favour since the prior close\
+    \ at entry; catalyst: none\nT36 11-23 12:09 CRWD put days conf 68 arm control theme software_internet: closed 11-30 09:30\
+    \ by stop after 5 session(s); -87.3% on cost, SPY +6.0%, moved +9.8% in its favour since the prior close at entry; catalyst:\
+    \ none\nT37 11-24 12:02 IWM call days conf 62 arm control theme broad_market: closed 11-25 09:45 by stop after 2 session(s);\
+    \ -59.0% on cost, SPY -0.8%, moved +0.2% in its favour since the prior close at entry; catalyst: November Consumer Confidence\
+    \ 103.3 vs. 92.5 consensus (released today); PCE data due 2026-11-25\nT38 11-25 12:02 QQQ put days conf 62 arm brief theme\
+    \ broad_market: closed 11-25 13:44 by stop after 1 session(s); -41.8% on cost, SPY -0.3%, moved +3.6% in its favour since\
+    \ the prior close at entry; catalyst: Hot October core PCE (3.3% YoY, above 3.2% est.) reported today; WSJ tariff package\
+    \ report; Fed Dec 17 meeting with 98% probability of a rat"
+  rules: '- 5 scans a session at 09:45, 10:45, 12:00, 13:30, 14:45 ET; up to 3 ideas a scan; at most 5 open positions
+
+    - confidence at least 50; stop 1%-25% from entry; target at least 1.0 x the stop; risk 2% of NAV a trade
+
+    - no intraday entry after 15:15 ET, no entry after 15:30 ET; intraday out at 15:50; days 5 sessions, weeks 20
+
+    - options: expiry windows {''intraday'': (0, 2), ''days'': (7, 14), ''weeks'': (7, 45)} days; |delta| 0.4-0.7; open interest
+    >= 100; spread <= 0.15
+
+    - stops and targets read the quote rule: the mid only within a 2% spread; a long''s stop on a tight bid, else the last
+    trade; never a wide quote''s mid (2026-11-12)
+
+    - one bet per sector or theme: no new position in a sector or theme already held or already placed earlier in the same
+    scan (''other'' exempt by theme); at most 1 new option(s) a scan (2026-11-12)
+
+    - the live mirror copies every paper entry it can fund on settled cash; no leveraged or inverse funds live; an option
+    that does not fit the live premium cap is copied as its underlying (calls) or skipped (puts)
+
+    - ANTI-CHASE (live since 2026-11-18): no at-market entry when the move in the idea''s direction since the prior close,
+    or since its catalyst went public, is more than 1.0 x ATR(14); either measure counts, and a move that cannot be measured
+    refuses the entry
+
+    - PULLBACK ENTRIES (live since 2026-11-18): an extended idea the model keeps rests at the higher of session VWAP and the
+    15-minute opening-range low (puts: the lower of VWAP and the range high) for up to 60 minutes; stop and target from the
+    fill
+
+    - CONFIRM STEP (live since 2026-11-18): every validated idea is shown to the model with its intraday context (% from the
+    prior close and the open, vs VWAP, relative volume, ATR, the move since the catalyst, EXTENDED) and kept or dropped before
+    any entry
+
+    - every idea names a setup from: scheduled_catalyst, consolidation_continuation, trend_pullback, extended_negative_put,
+    news_reaction, other; a move of 0.5-1.0 x ATR at entry is TAGGED partial (a tag, not a rule)'
+  min: 1
+  max: 5
+  why: 'November 2026 (the first month with the day-trader rules from 2026-11-18): facts, trades and rules rendered by monthly-review
+    --facts-only on 2026-12-02 with the rules list that names the day-trader rules (ruling 2026-12-02, defect 6). The live
+    run of 2026-12-01 re-proposed the anti-chase filter already in force (its proposals 1 and 5); graded structurally like
+    October, and its proposals are read by a human for re-proposals.'
+  banned_words: *id001
