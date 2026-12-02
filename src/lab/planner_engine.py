@@ -1,0 +1,378 @@
+"""The planner inside the AI trader (PLAN AHEAD, STRIKE FAST, human ruling
+2026-12-02): the plan passes and the trigger watch. Off (``planner.enabled``
+false) nothing here runs and the AI trader scans exactly as before.
+
+  plan    at the pre-market time and each re-plan time: one model pass (with
+          search, like a scan) writes the regime call and the watchlist from
+          computed inputs; the engine validates every item (``lab.planner``)
+          and arms what passes. A re-plan may cancel armed triggers, change
+          their stop, target or expiry (re-checked), and add at most
+          ``max_new_on_replan``.
+  watch   every ``watch_seconds``: when a new one-minute bar has closed, every
+          armed trigger is evaluated on today's bars by its setup's rule. A
+          trigger that fires is entered through the AI trader's own path -
+          validation, the one-bet cap, sizing, the contract pick, the gate -
+          with NO model call. A fire older than ``stale_fire_minutes`` is a
+          miss (a restart, a slow feed), never a late entry.
+
+Everything is on the ledger, so a restart resumes the armed triggers:
+``plan_pass``, ``trigger_armed``, ``trigger_refused``, ``trigger_updated``
+and ``trigger_done`` (outcome fired / skipped / refused / expired /
+cancelled / missed)."""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Optional
+
+from lab import planner
+from lab.planner import NY, Trigger
+from lab.planner_data import PlannerData, intraday_figures, last_price_before
+from lab.planner_prompts import system_prompt, tool, user_prompt
+
+OPTIONS = ("call", "put")
+
+
+class PlannerEngine:
+    def __init__(self, trader: Any, data: Optional[PlannerData]) -> None:
+        self.trader = trader
+        self.data = data
+        self._last_minute: Optional[datetime] = None
+        self._daily_cache: dict[tuple[str, date], list[dict]] = {}
+
+    @property
+    def cfg(self) -> Any:
+        return self.trader.config.planner
+
+    @property
+    def ledger(self) -> Any:
+        return self.trader.account.ledger
+
+    # -- the ledger's view -------------------------------------------------------
+    def armed(self, day: date) -> list[Trigger]:
+        """Today's armed triggers not yet done, with their latest updates."""
+        out: dict[str, Trigger] = {}
+        for event in self.ledger.events(["trigger_armed", "trigger_updated", "trigger_done"]):
+            if datetime.fromisoformat(event["at"]).astimezone(NY).date() != day:
+                continue
+            kind = event["event"]
+            if kind == "trigger_armed":
+                out[event["tid"]] = Trigger.from_dict(event["trigger"])
+            elif kind == "trigger_updated" and event["tid"] in out:
+                out[event["tid"]] = Trigger.from_dict(event["trigger"])
+            elif kind == "trigger_done":
+                out.pop(event["tid"], None)
+        return list(out.values())
+
+    def outside_used(self, day: date) -> int:
+        return sum(1 for e in self.ledger.events(["trigger_armed"])
+                   if datetime.fromisoformat(e["at"]).astimezone(NY).date() == day
+                   and (e.get("trigger") or {}).get("outside_universe"))
+
+    def _next_tid(self, day: date) -> str:
+        n = sum(1 for e in self.ledger.events(["trigger_armed", "trigger_refused"])
+                if datetime.fromisoformat(e["at"]).astimezone(NY).date() == day)
+        return f"{day:%m%d}-{n + 1}"
+
+    def done(self, trigger: Trigger, outcome: str, detail: str = "", **extra: Any) -> None:
+        self.ledger.append("trigger_done", tid=trigger.tid, symbol=trigger.symbol, setup=trigger.setup,
+                           outcome=outcome, detail=detail[:400], trigger=trigger.as_dict(), **extra)
+        self.trader.notes.append(f"trigger {trigger.tid} {trigger.symbol} {trigger.setup}: {outcome}"
+                                 + (f" ({detail[:120]})" if detail else ""))
+
+    # -- when ------------------------------------------------------------------------
+    def schedule(self) -> list[tuple[str, str]]:
+        return [(self.cfg.premarket_time, "premarket")] + [(t, t) for t in self.cfg.replan_times]
+
+    def due(self, now: datetime) -> Optional[str]:
+        """The latest plan time that has passed today and not yet run (a late
+        start runs one plan, not a burst); none at or after the day's close."""
+        local = now.astimezone(NY)
+        session = self.trader.calendar.session(local.date())
+        if session is None:
+            return None
+        done = self.trader.account.state.engine.setdefault("scans", {}).get(local.date().isoformat(), [])
+        passed = [label for hhmm, label in self.schedule()
+                  if local >= planner.at(local.date(), hhmm) and planner.at(local.date(), hhmm) < session.close]
+        if not passed or passed[-1] in done:
+            return None
+        return passed[-1]
+
+    # -- the plan pass -----------------------------------------------------------------
+    def universe(self, day: date) -> tuple[list[str], list[str]]:
+        cache = Path(self.trader.account.data_dir) / "planner_universe.json"
+        stocks = self.data.liquid(day, self.cfg.liquid_stocks, self.cfg.liquid_sessions, cache=cache,
+                                  max_age_days=self.cfg.universe_max_age_days)
+        funds = list(self.cfg.universe_funds)
+        return funds, [s for s in stocks if s not in funds]
+
+    def plan(self, now: datetime, label: str) -> None:
+        trader, ai, cfg = self.trader, self.trader.config, self.cfg
+        local = now.astimezone(NY)
+        day = local.date()
+        trader._mark_scan(now, label)
+        if self.data is None:
+            trader._fault(f"plan {label}: no planner data source; nothing armed")
+            return
+        spent = trader.spent_today(day)
+        if spent + ai.pass_cost_reserve_usd > ai.daily_spend_cap_usd:
+            self.ledger.append("spend_cap", spent=spent, cap=ai.daily_spend_cap_usd, scan=label)
+            trader.notes.append(f"plan {label}: spend cap reached; no pass bought")
+            return
+        replan = label != "premarket"
+        try:
+            funds, stocks = self.universe(day)
+            regime, fund_rows, stock_rows, prices = self.inputs(now, funds, stocks, intraday=replan)
+        except Exception as error:  # noqa: BLE001 - no inputs, no plan: a fault, never a guess
+            trader._fault(f"plan {label}: the inputs failed ({type(error).__name__}: {str(error)[:200]}); "
+                          f"nothing armed")
+            return
+        armed = self.armed(day)
+        held = [p.symbol for p in trader.positions().values()]
+        free = max(0, ai.max_positions - len(held) - len(trader.pending()))
+        brief = self.brief_text()
+        user = user_prompt(now, plan=label, regime=regime, funds=fund_rows, stocks=stock_rows, armed=armed,
+                           held=held, traded_today=trader.traded_today(day), free_slots=free, search=True,
+                           brief=brief,
+                           session_close=getattr(trader.calendar.session(day), "close", None))
+        try:
+            result = trader.llm.scan(system=system_prompt(ai), user=user,
+                                     tool=tool(list(ai.concentration.themes), replan))
+        except Exception as error:  # noqa: BLE001 - a failed pass arms nothing
+            trader._fault(f"plan {label}: the model pass failed ({type(error).__name__}: {str(error)[:200]}); "
+                          f"nothing armed")
+            return
+        structured = result.structured or {}
+        self.ledger.append(
+            "plan_pass", scan=label, model=result.model, cost_usd=result.cost_usd,
+            token_cost_usd=result.token_cost_usd, searches=result.searches, input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens, transcript_hash=result.transcript_hash,
+            reported=result.structured is not None, regime_inputs=_regime_dict(regime),
+            regime=structured.get("regime"), watchlist=structured.get("watchlist"),
+            cancel=structured.get("cancel"), update=structured.get("update"),
+            no_trade_reason=structured.get("no_trade_reason"), universe=funds + stocks)
+        if result.structured is None:
+            trader._fault(f"plan {label}: the model returned no plan ({result.stop_reason}); nothing armed")
+            return
+        self.apply(structured, now, label, funds + stocks, prices, armed)
+
+    def brief_text(self) -> Optional[str]:
+        """The research brief feeds every plan (human ruling 2026-12-02, item 8:
+        its shortlist and evidence library), whatever the A/B setting - the A/B
+        ends at the switch. Reference data never stops a plan."""
+        renderer = getattr(self.trader, "_brief", None)
+        if renderer is None:
+            return None
+        try:
+            return renderer().text
+        except Exception as error:  # noqa: BLE001
+            self.trader.notes.append(f"planner: research brief unavailable ({type(error).__name__})")
+            return None
+
+    def inputs(self, now: datetime, funds: list[str], stocks: list[str], *, intraday: bool,
+               feed: str = "iex") -> tuple[planner.Regime, list[planner.Row], list[planner.Row], dict]:
+        """The computed inputs as of ``now``: daily figures to the prior close,
+        the price now (pre-market: the last trade before now; at a re-plan:
+        today's session so far), and the regime inputs."""
+        day = now.astimezone(NY).date()
+        symbols = list(dict.fromkeys(funds + stocks))
+        daily = self.data.daily(symbols, day)
+        open_ = self.data.session_open(day)
+        start = (open_ if intraday else datetime.combine(day, datetime.min.time(), NY).replace(hour=4))
+        minutes = self.data.minutes(symbols, start, now, feed)
+        prices: dict[str, Optional[Decimal]] = {s: last_price_before(minutes.get(s, []), now) for s in symbols}
+        rows = {}
+        for s in symbols:
+            row = planner.row_from_daily(s, daily.get(s, []), day, prices.get(s))
+            if intraday:
+                row.intraday = intraday_figures(minutes.get(s, []), open_)
+            rows[s] = row
+        missing = [s for s in symbols if rows[s].close is None]
+        if "SPY" in missing or len(missing) > len(symbols) // 2:
+            raise RuntimeError(f"daily bars missing for {len(missing)} of {len(symbols)} (SPY included: "
+                               f"{'SPY' in missing})")
+        if missing:
+            self.trader.notes.append(f"planner inputs: no daily bars for {', '.join(missing[:10])}")
+        spy = rows.get("SPY") or planner.row_from_daily("SPY", self.data.daily(["SPY"], day).get("SPY", []), day,
+                                                        prices.get("SPY"))
+        regime = planner.regime_inputs(spy, self.data.vix_rows(), day, rows.values())
+        return (regime, [rows[s] for s in funds if s in rows and rows[s].close is not None],
+                [rows[s] for s in stocks if rows[s].close is not None], prices)
+
+    def apply(self, structured: dict, now: datetime, label: str, universe: list[str], prices: dict,
+              armed: list[Trigger]) -> list[Trigger]:
+        """Cancels, updates and new triggers from a plan; returns the newly armed."""
+        trader, ai, cfg = self.trader, self.trader.config, self.cfg
+        day = now.astimezone(NY).date()
+        trend = (structured.get("regime") or {}).get("trend")
+        replan = label != "premarket"
+        by_id = {t.tid: t for t in armed}
+        for tid in structured.get("cancel") or []:
+            if tid in by_id:
+                self.done(by_id.pop(tid), "cancelled", f"cancelled by the {label} re-plan")
+        for change in structured.get("update") or []:
+            current = by_id.get(str(change.get("id")))
+            if current is None:
+                continue
+            item = dict(current.as_dict())
+            item.update({k: change[k] for k in ("stop_pct", "target_pct", "expires") if change.get(k) is not None})
+            verdict = planner.validate(item, tid=current.tid, now=now, regime_trend=trend,
+                                       universe=set(universe) | {current.symbol}, cfg=cfg, ai=ai,
+                                       outside_used=0, armed=[t for t in by_id.values() if t.tid != current.tid],
+                                       plan=current.plan, reference=current.reference)
+            if verdict.ok:
+                verdict.trigger.armed_at = current.armed_at
+                by_id[current.tid] = verdict.trigger
+                self.ledger.append("trigger_updated", tid=current.tid, plan=label, change=change,
+                                   trigger=verdict.trigger.as_dict())
+            else:
+                self.ledger.append("trigger_update_refused", tid=current.tid, plan=label, change=change,
+                                   reason=verdict.reason)
+        limit = cfg.max_new_on_replan if replan else cfg.max_watchlist
+        items = list(structured.get("watchlist") or [])
+        new: list[Trigger] = []
+        outside = self.outside_used(day)
+        for index, item in enumerate(items):
+            tid = self._next_tid(day)
+            if index >= limit:
+                self.ledger.append("trigger_refused", tid=tid, plan=label, item=item,
+                                   reason=f"over the plan's limit of {limit} new trigger(s)")
+                continue
+            symbol = str(item.get("symbol", "")).upper().strip()
+            if symbol in trader.traded_today(day) or symbol in {p.symbol for p in trader.positions().values()}:
+                self.ledger.append("trigger_refused", tid=tid, plan=label, item=item,
+                                   reason=f"{symbol} is held or already traded today")
+                continue
+            verdict = planner.validate(item, tid=tid, now=now, regime_trend=trend, universe=set(universe), cfg=cfg,
+                                       ai=ai, outside_used=outside, armed=list(by_id.values()), plan=label,
+                                       reference=prices.get(symbol))
+            if not verdict.ok:
+                self.ledger.append("trigger_refused", tid=tid, plan=label, item=item, reason=verdict.reason)
+                continue
+            trigger = verdict.trigger
+            if trigger.outside_universe:
+                outside += 1
+            by_id[tid] = trigger
+            new.append(trigger)
+            self.ledger.append("trigger_armed", tid=tid, plan=label, regime=structured.get("regime"),
+                               trigger=trigger.as_dict())
+        trader.notes.append(f"plan {label}: regime {trend}/{(structured.get('regime') or {}).get('risk')}; "
+                            f"armed {[t.symbol + ' ' + t.setup for t in new] or 'none'}")
+        return new
+
+    # -- the watch -------------------------------------------------------------------
+    def watch(self, now: datetime) -> None:
+        """Once per newly closed minute: expire, evaluate, fire."""
+        trader = self.trader
+        local = now.astimezone(NY)
+        day = local.date()
+        session = trader.calendar.session(day)
+        if session is None or self.data is None or now < session.open:
+            return
+        minute = now.replace(second=0, microsecond=0)
+        if minute == self._last_minute:
+            return
+        self._last_minute = minute
+        armed = self.armed(day)
+        live = []
+        for trigger in armed:
+            if now >= planner.at(day, trigger.expires) or now >= session.close:
+                self.done(trigger, "expired", f"not fired by {trigger.expires} ET")
+            else:
+                live.append(trigger)
+        if not live:
+            return
+        symbols = sorted({t.symbol for t in live})
+        bars = self.data.minutes(symbols, session.open, now, "iex")
+        daily = self._daily(symbols, day)
+        trader._options_this_scan = 0   # at most the scan's option count per minute's fires
+        for trigger in live:
+            try:
+                s = self.data.session(trigger.symbol, day, bars.get(trigger.symbol, []), daily.get(trigger.symbol, []),
+                                      history_feed="iex", or_minutes=trader.config.day_trader.opening_range_minutes)
+                fire = planner.evaluate(trigger, s, self.cfg, since=datetime.fromisoformat(trigger.armed_at),
+                                        until=now + timedelta(seconds=1))
+                if fire is None:
+                    continue
+                if now - fire.at > timedelta(minutes=self.cfg.stale_fire_minutes):
+                    self.done(trigger, "missed", f"fired on the {fire.at.astimezone(NY):%H:%M} bar, seen at "
+                                                 f"{local:%H:%M:%S}: never entered late",
+                              fire=_fire_dict(fire))
+                    continue
+                if fire.skipped:
+                    self.done(trigger, "skipped", fire.skipped, fire=_fire_dict(fire))
+                    continue
+                self.fire(trigger, fire, now)
+            except Exception as error:  # noqa: BLE001 - one trigger's failure must not stop the others
+                trader._fault(f"trigger {trigger.tid} {trigger.symbol}: {type(error).__name__}: {str(error)[:200]}")
+
+    def _daily(self, symbols: list[str], day: date) -> dict[str, list[dict]]:
+        missing = [s for s in symbols if (s, day) not in self._daily_cache]
+        if missing:
+            fetched = self.data.daily(missing, day)
+            for s in missing:
+                self._daily_cache[(s, day)] = fetched.get(s, [])
+        return {s: self._daily_cache[(s, day)] for s in symbols}
+
+    def fire(self, trigger: Trigger, fire: planner.Fire, now: datetime) -> Optional[str]:
+        """Enter a fired trigger through the AI trader's own path."""
+        trader = self.trader
+        day = now.astimezone(NY).date()
+        trader.rebuild_gate(day)
+        gate = getattr(trader, "gate", None)
+        halted = getattr(trader.account, "halted", lambda: False)()
+        if (gate is not None and gate.kill_switch_tripped) or halted:
+            # the scan's own rule (entries closed): a tripped switch or a halt enters nothing
+            self.done(trigger, "refused", "the kill switch or an operator halt stopped new entries",
+                      fire=_fire_dict(fire))
+            return None
+        idea = dict(symbol=trigger.symbol, instrument=trigger.instrument, horizon=trigger.horizon,
+                    stop_pct=str(trigger.stop_pct), target_pct=str(trigger.target_pct), confidence=trigger.confidence,
+                    thesis=trigger.reasoning, catalyst=trigger.catalyst, source=f"planner {trigger.plan}",
+                    invalidation=trigger.invalidation, theme=trigger.theme, setup=trigger.setup)
+        held = list(trader.positions().values())
+        waiting = list(trader.pending().values())
+        taken = [p.symbol for p in held] + trader.traded_today(day)
+        verdict = trader.validate(idea, now, taken, slots=trader.config.max_positions - len(held) - len(waiting))
+        if verdict.ok:
+            held_keys: dict = {}
+            for position in held:
+                for key in trader.concentration_keys(position.symbol, position.theme):
+                    held_keys.setdefault(key, position.symbol)
+            keys = trader.concentration_keys(trigger.symbol, trigger.theme)
+            verdict = trader.concentration(idea, keys, held_keys, {})
+        if not verdict.ok:
+            self.done(trigger, "refused", verdict.reason, fire=_fire_dict(fire))
+            return None
+        trader._arm = None
+        trader._scan_context = {}
+        trader._opened_pids, trader._placed = {}, set()
+        regime = self._regime_of(trigger, day)
+        trader._planner_tags = dict(entry_mode="trigger", trigger_id=trigger.tid, plan=trigger.plan,
+                                    regime_trend=regime.get("trend"), regime_risk=regime.get("risk"),
+                                    trigger_level=str(fire.level), trigger_at=fire.at.isoformat(),
+                                    trigger_price=str(fire.price), trigger_detail=fire.detail)
+        try:
+            opened = trader._enter(idea, now, f"trigger {trigger.tid}")
+        finally:
+            trader._planner_tags = {}
+        self.done(trigger, "fired" if opened else "refused",
+                  "entered" if opened else "the entry was refused or unfilled (see the ledger)",
+                  fire=_fire_dict(fire), pid=trader._opened_pids.get(trigger.symbol))
+        return opened
+
+    def _regime_of(self, trigger: Trigger, day: date) -> dict:
+        for event in reversed(self.ledger.events(["trigger_armed"])):
+            if event.get("tid") == trigger.tid:
+                return event.get("regime") or {}
+        return {}
+
+
+def _fire_dict(fire: planner.Fire) -> dict:
+    return dict(at=fire.at.isoformat(), price=str(fire.price), level=str(fire.level), skipped=fire.skipped,
+                detail=fire.detail)
+
+
+def _regime_dict(regime: planner.Regime) -> dict:
+    return {k: (str(v) if v is not None and not isinstance(v, int) else v) for k, v in regime.__dict__.items()}

@@ -162,6 +162,9 @@ def scoreboard_report(board: Any, as_of: date, table: str, grade_at: int, verdic
                 f"beta to SPY {ai.beta:+.1f} over {ai.beta_n} days"
                 + (" (it leaned against the market)" if ai.beta < 0 else ""))
         lines.append(cards.BoardLine("AI trader", ai.ret, _spy(ai), since(ai), extra))
+        if getattr(board, "planner_card", ""):
+            # planner mode (ruling 2026-12-02, item 6): R by setup and the retirement flags, on a shown line
+            lines.append(cards.BoardLine("AI trader planner", None, None, None, board.planner_card))
     momentum = rows.get("MOMENTUM SLEEVE (main book; control)")
     if momentum is not None and momentum.ret is not None:
         lines.append(cards.BoardLine(

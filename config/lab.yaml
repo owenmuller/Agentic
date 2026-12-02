@@ -290,6 +290,30 @@ ai_trader:
     opening_range_minutes: 15    # item 2: the opening range is the first 15 minutes
     relvol_sessions: 20          # item 3: relative volume against the 20-day average
     confirm_max_tokens: 1500
+  # PLAN AHEAD, STRIKE FAST (human ruling 2026-12-02, night; CLAUDE.md, lab.planner*).
+  # OFF until the human rules on the switch after the history replay
+  # (python -m lab planner-replay) and the golden replay (python -m lab planner-golden).
+  # Switching on: enabled true AND regime_start set (results partition from it); the
+  # brief A/B ends (brief_mode: off) - the brief still feeds every plan.
+  planner:
+    enabled: false
+    regime_start: null
+    premarket_time: "09:21"      # the unit starts at 09:20, inside the ruling's 09:00-09:25 window
+    replan_times: ["12:00", "14:30"]
+    max_watchlist: 8
+    max_new_on_replan: 3
+    min_reward_risk: 2.0         # the ruling: R:R at least 2
+    outside_universe_per_day: 1
+    liquid_stocks: 50            # by median daily dollar volume, 20 sessions, refreshed weekly
+    orb_min_relvol: 1.5
+    gap_min: 0.005
+    touch_tolerance: 0.001
+    break_min: 0.001
+    failed_window_minutes: 30
+    earliest_trigger: "09:45"
+    anti_chase_atr: 1.0          # the ruling: a trigger more than 1x ATR beyond its level is skipped
+    stale_fire_minutes: 3
+    watch_seconds: 5
 
 # THE LIVE MIRROR (GO LIVE, human ruling 2026-11-04; CLAUDE.md § Live Mirror).
 # REAL MONEY on the dedicated Robinhood Agentic account. It copies the paper AI

@@ -276,6 +276,51 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
       - **R-multiples:** R = P&L ÷ dollars at risk at entry (`lab/rmultiple.py`): a stock's or ETF's shares x (fill - its stop), from the actual entry fills; an option's whole premium paid. Where the risk is undefined (no stop, a fill at or through it) R is left unmeasured and counted, never guessed.
       - R is reported on the scoreboard (an `avg R` column on every trade row, and a PER UNIT OF RISK section by instrument, options against stocks and ETFs, and funds against single names, each with its share of NAV at risk a trade and the measured ratio), on the Friday card, in the stop-chasing setup, entry and extension splits, in the fund shadow's as-traded split, and in the monthly review (every trade, every group, a risk-at-entry fact, and the sizing rule in its rules list, which says "several times" and leaves the measured ratio to the facts).
       - Options, stocks and funds are compared per unit of risk, not in dollars.
+  - **PLAN AHEAD, STRIKE FAST: planner mode (human ruling 2026-12-02, night). BUILT 2026-12-02 and OFF (`lab.yaml ai_trader.planner.enabled: false`) until the human rules on the switch, after its history replay and golden replay.** Paper AI trader first; the live mirror copies its entries as usual. Off, every scan, prompt and entry is as before. Modules: `lab/planner.py` (pure rules), `planner_prompts.py`, `planner_data.py`, `planner_engine.py`, `planner_replay.py`.
+    1. **Pre-market plan at 09:21 ET.** The unit already starts at 09:20, inside the ruling's 09:00-09:25 window, so no new unit or timer is needed. One model pass, with search, writes two things:
+       - a **regime call** (trend_up / trend_down / range; risk_on / risk_off) from computed inputs: SPY against its 20- and 50-day averages and its 5-day move; the VIX close and its change; SPY's price at plan time against the prior close; and breadth, meaning the share of this system's own universe that closed up, and that sits above its 20-day average, on the prior day (there is no market-wide breadth feed);
+       - a **watchlist of at most 8 triggers.** Each names a setup, a direction, a named level where the setup takes one, stop and target as % distances with target at least 2x stop, an expiry, an invalidation, a theme, a confidence and one line of reasoning.
+       - Zero triggers is a complete plan. The model never states a price (the 2026-10-10 anchoring ruling): levels are names the engine computes, and the stop and target are set from the live price when the trigger fires.
+    2. **Universe:**
+       - the configured funds (SPY QQQ IWM DIA, the XL* sectors, SMH TLT GLD) and options on them;
+       - the 50 most liquid US stocks, ranked by median daily dollar volume over 20 sessions among the broker's active, exchange-listed, non-fund equities. Refreshed weekly and cached in the account's directory.
+       - Anything outside it needs a written justification, and at most 1 such trigger is armed a day.
+    3. **Playbook.** Each rule is evaluated by code on one-minute bars that have closed, never before 09:45 ET:
+       - **orb:** a close beyond the 15-minute opening range, with relative volume at least 1.5x;
+       - **vwap_gap:** after a gap of at least 0.5%, a close back through VWAP after closing on the other side;
+       - **trend_pullback:** to sma20 or vwap, in the regime call's direction only, never in range (a touch within 0.1%, then a close back);
+       - **failed_breakout:** a break of at least 0.1% beyond prior_high / or_high (or prior_low / or_low) that closes back through it within 30 minutes;
+       - **catalyst_positioning:** at the plan's entry time, for a scheduled catalyst dated today or later.
+    4. **Execution:**
+       - The engine looks every 5 s and evaluates once per newly closed minute bar (IEX live; SIP in the replay). There is no model call at trigger time.
+       - A fire enters through the AI trader's own path: validation, the one-bet cap, at most one new option a minute, sizing (2% risk, 18.75% cap), the 7-DTE minimum, the contract pick and the gate.
+       - **Anti-chase:** a fire more than 1x ATR(14) beyond its level is skipped. A fire with no ATR is skipped rather than guessed.
+       - A fire first seen more than 3 minutes late is a miss, never a late entry.
+    5. **Re-plans at 12:00 and 14:30.** A re-plan may:
+       - cancel triggers;
+       - change a trigger's stop, target or expiry (re-validated);
+       - add at most 3 new triggers.
+       News may adjust or cancel a plan; the prompt says not to arm triggers that chase it.
+    6. **Measurement:**
+       - every trigger entry carries `entry_mode: trigger`, its setup, the regime call it was armed under, the trigger id, level, time and price;
+       - the scoreboard has a PLANNER section: R by setup and by regime, and plan quality (passes and cost; triggers armed, refused at the plan, fired, skipped, refused at the fire, expired, cancelled, missed);
+       - the Friday card carries one planner line;
+       - **a setup with n >= 20 closed and mean R below 0 is FLAGGED for retirement; the human rules.**
+    7. **Prove first:**
+       - `python -m lab planner-replay --sessions 20` (read-only, scratch only) is the replay. It runs without search: search cannot be held to a past day, so the replay measures the playbook and the plans, not the catalyst research.
+       - `python -m lab planner-golden [--runs N] [--live]` is the golden replay: three real sessions replayed and graded structurally, and `--live` runs the production request path with search.
+    8. **On the switch (a ruling):**
+       - set `planner.enabled: true` and `planner.regime_start`;
+       - the brief A/B ends (`brief_mode: off`) and its results to date are recorded;
+       - the brief (shortlist, evidence library, playbook lessons) feeds every plan regardless of the A/B setting;
+       - results are partitioned from `regime_start` (scoreboard row "AI trader under the planner"), and the day-trader window ends at the switch.
+    - **My readings (flagged for the human):**
+      - plan time 09:21;
+      - bar-close triggers rather than tick-by-tick quotes;
+      - the thresholds above: 1.5x relative volume, 0.5% gap, 0.1% touch and break tolerances, a 30-minute fail window, 09:45 earliest, 3-minute miss;
+      - breadth across the system's own universe;
+      - one new option a minute of fires;
+      - the replay without search, entering at the trigger bar's close with no stop slippage.
   - **STOP CHASING, TRADE LIKE A DAY TRADER (human ruling 2026-11-16).** Built 2026-11-16 and OFF until its golden replay and live round trip had passed. **Switched ON by reviewed commit 2026-11-17** (`lab.yaml ai_trader.day_trader.enabled: true`), after the live pullback round trip passed that morning; the AI trader reads it at its next session start, so the rules run from the 2026-11-18 session (human ruling 2026-11-17: Wednesday switch-on). Switched off, every prompt, tool and entry is byte-identical to before. Unchanged: 2% risk per trade, the stops, the concentration cap, the 7-DTE minimum, the kill switch, Constraint #6.
     1. **Anti-chase (live):** no at-market entry when the move in the idea's direction since the prior close, or since its catalyst went public (the move-since-public row), passes `extended_atr` (1.0) x ATR(14).
        - Either measure passing counts (the reading that refuses more).

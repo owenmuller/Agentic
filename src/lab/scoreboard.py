@@ -95,6 +95,11 @@ class Board:
     r_lines: list[str] = field(default_factory=list)
     #: the same, for the card: group -> (mean R, mean share of NAV at risk a trade)
     r_by: dict = field(default_factory=dict)
+    #: planner mode (human ruling 2026-12-02, item 6): R by setup and regime,
+    #: plan quality, and the setups flagged for retirement
+    planner_lines: list[str] = field(default_factory=list)
+    planner_flags: list[str] = field(default_factory=list)
+    planner_card: str = ""
 
 
 def _day(stamp: str) -> date:
@@ -307,6 +312,7 @@ def build(
     spmo: Optional[dict[date, float]] = None,
     fund: Optional[Callable[[str], bool]] = None,
     regime_start: Optional[date] = None,
+    planner_start: Optional[date] = None,
 ) -> Board:
     table = slippage_table(exec_lines)
     ladder = daily_last(ladder_events, "equity")
@@ -347,17 +353,32 @@ def build(
         pre = {d: v for d, v in ai.items() if d < regime_start}
         base = max(pre) if pre else None
         post = {d: v for d, v in ai.items() if d >= (base or regime_start)} if max(ai) >= regime_start else {}
+        # the planner partition (ruling 2026-12-02, item 8): the day-trader window ends at the switch
+        stop = planner_start if planner_start is not None and planner_start > regime_start else None
+        if stop is not None:
+            before_stop = [d for d in post if d < stop]
+            post = {d: v for d, v in post.items() if before_stop and d <= max(before_stop)}
         for label, series, subset, note in (
                 (f"  AI trader before the day-trader rules", pre,
                  [t for t in trades if opened.get(t.pid, regime_start) < regime_start], "trades opened before the regime"),
                 (f"  AI trader under the day-trader rules", post,
-                 [t for t in trades if opened.get(t.pid, regime_start) >= regime_start],
+                 [t for t in trades if regime_start <= opened.get(t.pid, regime_start) < (stop or date.max)],
                  f"from the {base} close; trades opened from {regime_start}" if base else
                  f"trades opened from {regime_start}")):
             sub = Row(label, note=note)
             _versus(sub, series, spy, ladder, spmo)
             _trade_stats(sub, subset)
             rows.append(sub)
+    if planner_start is not None and ai and max(ai) >= planner_start:
+        # planner mode (ruling 2026-12-02, item 8): results partitioned from the switch date
+        opened = {e["pid"]: _day(e["at"]) for e in ai_events if e.get("event") == "position_opened"}
+        pre = [d for d in ai if d < planner_start]
+        base = max(pre) if pre else None
+        sub = Row("  AI trader under the planner", note=(f"from the {base} close; " if base else "")
+                  + f"trades opened from {planner_start}")
+        _versus(sub, {d: v for d, v in ai.items() if d >= (base or planner_start)}, spy, ladder, spmo)
+        _trade_stats(sub, [t for t in trades if opened.get(t.pid, date.min) >= planner_start])
+        rows.append(sub)
     # Leveraged and inverse ETFs apart from the other picks (ruling 2026-10-14,
     # second, item 2): closed-trade statistics only; the account has one equity line.
     for label, subset in (("  AI trader: leveraged / inverse ETFs", [t for t in trades if t.tag]),
@@ -441,8 +462,9 @@ def build(
     ]
     ab_lines, ab_flags = brief_ab(ai_events)
     theme_lines, theme_flags = theme_share(ai_events)
+    planned, flags, card = planner_lines(ai_events, planner_start)
     return Board(rows, table, notes, ab_lines, ab_flags, theme_lines, theme_flags, day_trader_lines(ai_events),
-                 r_lines(trades, fund), r_by(trades))
+                 r_lines(trades, fund), r_by(trades), planned, flags, card)
 
 
 def stop_floor_note(table: dict[str, tuple[int, Optional[float]]], floor: Optional[float]) -> str:
@@ -502,6 +524,8 @@ def render(board: Board, as_of: date) -> str:
         lines.extend(board.theme_lines + [""])
     if board.day_lines:
         lines.extend(board.day_lines + [""])
+    if board.planner_lines:
+        lines.extend(board.planner_lines + [""])
     if board.r_lines:
         lines.extend(board.r_lines + [""])
     lines.extend(board.notes)
@@ -557,6 +581,69 @@ def r_lines(trades: list[Trade], fund: Optional[Callable[[str], bool]] = None) -
         out.append(f" options carry {a / b:.1f}x the per-trade risk of stocks and ETFs ({a:.2%} of NAV against "
                    f"{b:.2%}): the 18.75% cap stays binding on stocks, the option budget stays at 2% (ruling 2026-12-02)")
     return out
+
+
+#: A setup with at least this many closed trades and a mean R below zero is
+#: flagged for retirement (human ruling 2026-12-02, item 6). The human rules.
+RETIRE_MIN_N = 20
+
+
+def planner_lines(events: list[dict], start: Optional[date] = None) -> tuple[list[str], list[str], str]:
+    """Planner mode (human ruling 2026-12-02, item 6): closed trades that a
+    trigger opened, by setup and by regime call, in R (P&L / dollars at risk
+    at entry); the plan quality (triggers armed, fired, skipped, refused,
+    expired, cancelled, missed); and the setups flagged for retirement.
+    Returns (lines, flags, the card's one line). Empty before any plan."""
+    from lab.review_shadows import realized
+
+    def on_or_after(event: dict) -> bool:
+        return start is None or _day(event["at"]) >= start
+
+    passes = [e for e in events if e.get("event") == "plan_pass" and on_or_after(e)]
+    if not passes:
+        return [], [], ""
+    plans = {e["pid"]: e for e in events if e.get("event") == "position_opened" and e.get("entry_mode") == "trigger"
+             and on_or_after(e)}
+    money, at_risk = realized(events), rmultiple.risks(events)
+    closed = {pid: (money[pid][0], rmultiple.r_of(money[pid][0], at_risk.get(pid))) for pid in plans if pid in money}
+
+    def group(read: Callable[[dict], Any]) -> dict[str, list[Optional[float]]]:
+        cells: dict[str, list[Optional[float]]] = {}
+        for pid, (_, r) in closed.items():
+            cells.setdefault(str(read(plans[pid]) or "not recorded"), []).append(r)
+        return cells
+
+    by_setup = group(lambda p: p.get("setup"))
+    lines = [f"PLANNER (ruling 2026-12-02) - trades opened by triggers" + (f" from {start}" if start else "")
+             + f": {len(closed)} closed, {len(plans) - len(closed)} open", " by setup (R = P&L / dollars at risk):"]
+    flags = []
+    for setup, rs in sorted(by_setup.items()):
+        lines.append(f"  {setup}: {len(rs)} closed, {rmultiple.summary(rs)}, won "
+                     f"{sum(1 for pid, (pnl, _) in closed.items() if plans[pid].get('setup') == setup and pnl > 0)}/"
+                     f"{len(rs)}")
+        known = [r for r in rs if r is not None]
+        if len(known) >= RETIRE_MIN_N and sum(known) / len(known) < 0:
+            flags.append(f"FLAG: setup {setup} has mean {sum(known) / len(known):+.2f}R over {len(known)} closed "
+                         f"trades: proposed for retirement (the human rules)")
+    lines.append(" by regime call (trend / risk at arming):")
+    for regime, rs in sorted(group(lambda p: f"{p.get('regime_trend')} / {p.get('regime_risk')}").items()):
+        lines.append(f"  {regime}: {len(rs)} closed, {rmultiple.summary(rs)}")
+    armed = [e for e in events if e.get("event") == "trigger_armed" and on_or_after(e)]
+    done: dict[str, int] = {}
+    for e in events:
+        if e.get("event") == "trigger_done" and on_or_after(e):
+            done[e.get("outcome", "?")] = done.get(e.get("outcome", "?"), 0) + 1
+    refused = sum(1 for e in events if e.get("event") == "trigger_refused" and on_or_after(e))
+    cost = sum(float(e.get("cost_usd") or 0) for e in passes)
+    lines.append(f" plan quality: {len(passes)} plan passes (${cost:.2f}); triggers armed {len(armed)}, refused at "
+                 f"the plan {refused}; " + ", ".join(f"{k} {v}" for k, v in sorted(done.items())))
+    lines += [f" {f}" for f in flags]
+    setups = "; ".join(f"{k} {rmultiple.summary(v).split(',')[0]} (n {len(v)})" for k, v in sorted(by_setup.items()))
+    card = (f"{len(armed)} triggers armed, {done.get('fired', 0)} fired, {done.get('expired', 0)} expired; "
+            + (f"by setup: {setups}" if setups else "no trigger trade closed yet"))
+    if flags:
+        card = "FLAG: " + "; ".join(f.replace("FLAG: ", "") for f in flags) + ". " + card
+    return lines, flags, card
 
 
 def day_trader_lines(events: list[dict]) -> list[str]:

@@ -272,8 +272,16 @@ class AiTrader:
         sectors: Optional[SectorMap] = None,
         catalyst_clock: Any = None,
         intraday: Any = None,
+        planner_data: Any = None,
     ) -> None:
         self.account = account
+        #: Planner mode (PLAN AHEAD, STRIKE FAST, human ruling 2026-12-02;
+        #: ``lab.planner_engine``): used only while ``config.planner.enabled``.
+        from lab.planner_engine import PlannerEngine
+
+        self.planner = PlannerEngine(self, planner_data)
+        #: tags a fired trigger puts on its plan (setup, regime, trigger, level)
+        self._planner_tags: dict = {}
         #: Intraday context (ruling 2026-11-16, items 1-3; ``lab.intraday``),
         #: read only while ``config.day_trader.enabled``. None there: every
         #: idea's extension is unknown, so nothing is entered (Constraint #6).
@@ -458,9 +466,36 @@ class AiTrader:
             if reason:
                 self.close(position, reason, now)
         self._counterfactual_expiries(now)
+        if self.config.planner.enabled:
+            # planner mode (ruling 2026-12-02): plans replace the scans; the
+            # triggers are watched by ``watch`` between ticks
+            due = self.planner.due(now)
+            if due is not None:
+                self.planner.plan(now, due)
+            self.planner.watch(now)
+            return self.notes
         due = self._due_scan(now)
         if due is not None:
             self.scan(now, label=due)
+        return self.notes
+
+    def watch(self, now: datetime) -> list[str]:
+        """Between ticks in planner mode: the armed triggers, once per newly
+        closed minute bar (``lab.planner_engine``). Exits stay on the tick."""
+        self.notes = []
+        if self.config.planner.enabled:
+            self.planner.watch(now)
+        return self.notes
+
+    def premarket(self, now: datetime) -> list[str]:
+        """Before the open in planner mode: the pre-market plan, once."""
+        self.notes = []
+        if not self.config.planner.enabled:
+            return self.notes
+        self.rebuild_gate(now.astimezone(NY).date())
+        due = self.planner.due(now)
+        if due == "premarket":
+            self.planner.plan(now, due)
         return self.notes
 
     def _leverage_watch(self) -> None:
@@ -850,7 +885,13 @@ class AiTrader:
         if idea.get("theme") not in cfg.concentration.themes:
             # the cap reads it (ruling 2026-11-12, item 2): no theme, no entry
             return Verdict(False, f"theme {idea.get('theme')!r} is not one of the configured themes")
-        if cfg.day_trader.enabled and idea.get("setup") not in SETUPS:
+        if cfg.planner.enabled:
+            # planner mode (ruling 2026-12-02): every entry is a fired trigger of the playbook
+            from lab.planner import PLAYBOOK
+
+            if idea.get("setup") not in PLAYBOOK:
+                return Verdict(False, f"setup {idea.get('setup')!r} is not in the planner's playbook")
+        elif cfg.day_trader.enabled and idea.get("setup") not in SETUPS:
             # measured by setup (ruling 2026-11-16, items 4-5): no setup, no entry
             return Verdict(False, f"setup {idea.get('setup')!r} is not one of the fixed setup types")
         if slots <= 0:
@@ -1039,7 +1080,7 @@ class AiTrader:
         stop_fraction = Decimal(str(idea["stop_pct"])) / 100
         target_fraction = Decimal(str(idea["target_pct"])) / 100
         plan, budget = self._base_plan(idea, label)
-        if cfg.day_trader.enabled:
+        if cfg.day_trader.enabled and not self._planner_tags:
             plan.update(entry_mode="at_market")
         # The levels come from the LIVE price at order time (ruling 2026-10-10),
         # never from a price the model cited - read by the quote rule (ruling
@@ -1119,6 +1160,8 @@ class AiTrader:
             plan.update(setup=str(idea.get("setup"))[:40])
         if symbol in self._scan_context:
             plan.update(context=self._scan_context[symbol])
+        if self._planner_tags:   # a fired planner trigger (ruling 2026-12-02): setup, regime, level
+            plan.update(self._planner_tags)
         return plan, budget
 
     # -- stop chasing (human ruling 2026-11-16) ----------------------------------------

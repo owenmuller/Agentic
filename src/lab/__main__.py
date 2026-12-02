@@ -27,6 +27,12 @@
   fund-shadow                  read-only (ruling 2026-12-02, C): fund ideas vs
                                single names, as traded and replayed, and the fund
                                book from 2026-12-02 (graded at 20 sessions).
+  planner-replay [--sessions N] [--out DIR]
+                               read-only (ruling 2026-12-02, item 7): the planner
+                               replayed over the last N sessions (no search), beside
+                               what the AI trader did; writes only to DIR (scratch).
+  planner-golden [--runs N]    the planner prompt's golden replay (production path,
+                               with search) on today's computed inputs.
   halt <account> --reason R    operator: write the account's halt marker; its
                                next run trips its own kill switch (frozen).
   resume <account> --ack A     operator, A HUMAN ONLY: clear the halt marker and
@@ -308,6 +314,20 @@ def _intraday(account: LabAccount, config: LabConfig, calendar):
     return IntradayData(config.ai_trader.day_trader, client, calendar=calendar)
 
 
+def _planner_data(account: LabAccount, calendar):
+    """The planner's data (ruling 2026-12-02): bars on Alpaca's data host with
+    this account's own keys, the broker's asset list, CBOE's VIX history."""
+    import httpx
+
+    from execution.market_data import DATA_BASE_URL
+    from execution.vix import vix_history
+    from lab.planner_data import PlannerData
+
+    client = httpx.Client(base_url=DATA_BASE_URL, timeout=30.0, headers={
+        "APCA-API-KEY-ID": account.api_key, "APCA-API-SECRET-KEY": account.api_secret})
+    return PlannerData(client, calendar=calendar, assets=account.adapter.active_us_equities, vix=vix_history)
+
+
 def brief_renderer(ai_config):
     """The research brief (ruling 2026-10-15): the main book's momentum files
     (read only) and the committed evidence library, re-read at every scan."""
@@ -366,8 +386,21 @@ def run_session(name: str) -> int:
                       leverage_alert=leverage_watch, brief=brief_renderer(config.ai_trader),
                       calendar=calendar, reader=_ai_reader(quotes, account),
                       catalyst_clock=_catalyst_clock(account, config, calendar),
-                      intraday=_intraday(account, config, calendar))
+                      intraday=_intraday(account, config, calendar),
+                      planner_data=_planner_data(account, calendar) if config.ai_trader.planner.enabled else None)
     holder["trader"] = trader
+    planning = config.ai_trader.planner.enabled
+
+    def guarded(step, what: str) -> None:
+        try:
+            for note in step(datetime.now(timezone.utc)):
+                print(f"LAB {name}: {note}", flush=True)
+        except Exception as error:  # noqa: BLE001 - one bad tick must not end the session
+            logging.getLogger("lab").exception("%s failed", what)
+            account.ledger.append("fault", message=f"{what} failed: {type(error).__name__}: {error}")
+            local = datetime.now(timezone.utc).astimezone(reports.NY)
+            alerter.card(f"lab-{name}-tick", cards.crash_card(
+                label, f"{local:%b} {local.day}, {local:%H:%M} ET", f"{type(error).__name__}: {error}"))
     try:
         clock = account.adapter.market_clock()
         now = datetime.now(timezone.utc)
@@ -376,26 +409,27 @@ def run_session(name: str) -> int:
             if (opens - now).total_seconds() > 8 * 3600:
                 print(f"LAB {name}: no session today (next open {opens.isoformat()})")
                 return 0
+            if planning:
+                # the pre-market plan (ruling 2026-12-02): written before the open
+                guarded(trader.premarket, "pre-market plan")
             print(f"LAB {name}: waiting for the open at {opens.isoformat()}")
-            _time.sleep(max(0.0, (opens - now).total_seconds()))
+            _time.sleep(max(0.0, (opens - datetime.now(timezone.utc)).total_seconds()))
             clock = account.adapter.market_clock()
         closes = datetime.fromisoformat(str(clock["next_close"]).replace("Z", "+00:00"))
-        print(f"LAB {name}: session open; ticking every {config.ai_trader.tick_seconds}s until {closes.isoformat()}")
+        print(f"LAB {name}: session open; ticking every {config.ai_trader.tick_seconds}s until {closes.isoformat()}"
+              + (f"; triggers watched every {config.ai_trader.planner.watch_seconds}s" if planning else ""))
         last_snapshot = 0.0
+        last_tick = None
         while datetime.now(timezone.utc) < closes:
-            try:
-                for note in trader.tick(datetime.now(timezone.utc)):
-                    print(f"LAB {name}: {note}", flush=True)
-            except Exception as error:  # noqa: BLE001 - one bad tick must not end the session
-                logging.getLogger("lab").exception("tick failed")
-                account.ledger.append("fault", message=f"tick failed: {type(error).__name__}: {error}")
-                local = datetime.now(timezone.utc).astimezone(reports.NY)
-                alerter.card(f"lab-{name}-tick", cards.crash_card(
-                    label, f"{local:%b} {local.day}, {local:%H:%M} ET", f"{type(error).__name__}: {error}"))
+            if last_tick is None or _time.monotonic() - last_tick >= config.ai_trader.tick_seconds:
+                last_tick = _time.monotonic()
+                guarded(trader.tick, "tick")
+            elif planning:
+                guarded(trader.watch, "trigger watch")
             if _time.monotonic() - last_snapshot > 900:
                 _ai_snapshot(account, trader)
                 last_snapshot = _time.monotonic()
-            _time.sleep(config.ai_trader.tick_seconds)
+            _time.sleep(config.ai_trader.planner.watch_seconds if planning else config.ai_trader.tick_seconds)
         _ai_snapshot(account, trader)
         print(f"LAB {name}: session closed")
         # End of day (#reports; red if the kill switch is on) - ruling 2026-10-12.
@@ -741,6 +775,8 @@ def scoreboard(email: bool) -> int:
             momentum=momentum, spmo=dict(sorted(spmo.items())),
             fund=board_mod.fund_lookup(broker.asset_name),
             regime_start=config.ai_trader.day_trader.regime_start if config.ai_trader else None,
+            planner_start=(config.ai_trader.planner.regime_start
+                           if config.ai_trader and config.ai_trader.planner.enabled else None),
         )
     if any(e.get("event") in ("anti_chase", "pullback_placed") for e in ai_events):
         # the chase shadow (ruling 2026-11-16, item 5): what chasing would have done
@@ -1147,6 +1183,148 @@ def fund_shadow() -> int:
     return 0
 
 
+def _planner_parts(label: str):
+    """Shared by the planner replay and its golden: the config, the data
+    source on the main book's data keys (read-only), the calendar, the
+    AI-trader ledger and a simulator on SIP minute bars."""
+    import os
+
+    import httpx
+
+    from execution.alpaca import AlpacaAdapter
+    from execution.market_data import DATA_BASE_URL, AlpacaMinuteBars
+    from execution.vix import vix_history
+    from lab import review_shadows as shadows
+    from lab import scoreboard as board_mod
+    from lab.planner_data import PlannerData
+
+    config = LabConfig.load()
+    minute = AlpacaMinuteBars()       # loads the environment: the main book's data keys
+    key, secret = os.environ.get("ALPACA_API_KEY", ""), os.environ.get("ALPACA_API_SECRET", "")
+    calendar = _calendar(key, secret, label)
+    client = httpx.Client(base_url=DATA_BASE_URL, timeout=60.0, headers={
+        "APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret})
+    broker = AlpacaAdapter()          # read-only here: the asset list
+    data = PlannerData(client, calendar=calendar, assets=broker.active_us_equities, vix=vix_history)
+    now = datetime.now(timezone.utc)
+    sim = shadows.Simulator(lambda symbol, start, end: minute.bars(symbol, start, end, "sip"), calendar,
+                            intraday_close=config.ai_trader.intraday_close,
+                            horizon_sessions=dict(config.ai_trader.horizon_sessions), now=now,
+                            report=datahealth.report)
+    path = datasafety.lab_production_dir("ai-trader") / "ledger.jsonl"
+    events = board_mod.read_jsonl(path) if path.exists() else []
+    return config, data, calendar, sim, events, (minute, client, broker)
+
+
+def _evidence_brief(config) -> str:
+    """The research brief's evidence library alone, fenced as in production
+    (the shortlist and scoreboard are today's files, not a past day's)."""
+    from lab import brief
+
+    path = Path(__file__).resolve().parents[2] / config.ai_trader.brief_evidence_path
+    lines, _ = brief.evidence_section(path)
+    return "\n".join([brief.BEGIN, "EVIDENCE LIBRARY", *lines, brief.END])
+
+
+def planner_replay(sessions: int, out_dir: Optional[str]) -> int:
+    """Read-only (human ruling 2026-12-02, item 7): the planner over the last
+    ``sessions`` completed sessions, beside the AI trader's own record."""
+    from lab import planner_replay as rp
+    from lab.llm import LabLLM
+    from risk_gate.sectors import SectorMap
+
+    config, data, calendar, sim, events, closers = _planner_parts("planner replay calendar")
+    today = datetime.now(timezone.utc).astimezone(rp.NY).date()
+    days: list = []
+    cursor = today - timedelta(days=1)
+    while len(days) < sessions and cursor > today - timedelta(days=sessions * 3):
+        if calendar.session(cursor) is not None:
+            days.append(cursor)
+        cursor -= timedelta(days=1)
+    days.sort()
+    sectors = SectorMap.load()
+    replay = rp.Replay(config.ai_trader, data, LabLLM(config.ai_trader), sim, sector_of=sectors.sector_of,
+                       evidence=_evidence_brief(config), calendar=calendar)
+    results = []
+    try:
+        for day in days:
+            result = replay.day(day, days)
+            results.append(result)
+            print(f"{day}: regime {result.regimes}; armed {result.armed}, entered {result.fired}, "
+                  f"skipped {result.skipped}; ${result.cost:.3f}", flush=True)
+        current = rp.current_trader(events, days, sim)
+        text = rp.report(results, current, days)
+    finally:
+        for closer in closers:
+            closer.close()
+    print("\n" + text)
+    directory = Path(out_dir or (Path.home() / "agentic-scratch" / "planner"))
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = f"{days[0]}_{days[-1]}"
+    (directory / f"replay-{stamp}.txt").write_text(text + "\n\nDETAIL\n" + rp.detail(results), encoding="utf-8")
+    rp.save(directory / f"replay-{stamp}.json", results)
+    print(f"(saved to {directory})")
+    return 0
+
+
+def planner_golden(runs: int, live: bool) -> int:
+    """The planner prompt's golden replay (CLAUDE.md § LLM Request-Path
+    Changes): each case is a real past session (``config/golden/lab_planner.yaml``)
+    replayed through its three plans with no search, graded structurally; with
+    ``--live``, also the production request path (one plan pass WITH search on
+    inputs computed now), validated item by item and arming nothing."""
+    import yaml
+
+    from lab import planner_replay as rp
+    from lab.llm import LabLLM
+    from risk_gate.sectors import SectorMap
+
+    config, data, calendar, sim, _events, closers = _planner_parts("planner golden calendar")
+    ai = config.ai_trader
+    llm = LabLLM(ai)
+    path = Path(__file__).resolve().parents[2] / "config" / "golden" / "lab_planner.yaml"
+    cases = yaml.safe_load(path.read_text(encoding="utf-8"))["cases"]
+    print(f"planner golden: {path} on {ai.model}, {runs} run(s) a case; prompt {rp.__file__}")
+    failed, spend = [], 0.0
+    sectors = SectorMap.load()
+    try:
+        for case in cases:
+            day = date_from(str(case["day"]))
+            # one universe fetch a case; each run starts with nothing open
+            replay = rp.Replay(ai, data, llm, sim, sector_of=sectors.sector_of, evidence=_evidence_brief(config),
+                               calendar=calendar)
+            for run in range(runs):
+                replay.open_trades = []
+                result = replay.day(day, [day])
+                spend += result.cost
+                ok, problems = rp.grade(result)
+                print(f"  {case['id']:22} run {run + 1} {'PASS' if ok else 'FAIL'}  regimes "
+                      f"{[f'{t}/{r}' for _, t, r in result.regimes]}; armed {result.armed}, entered {result.fired}, "
+                      f"refused at the plan {result.refused_at_plan}; ${result.cost:.3f}")
+                for line in [n for n in result.notes if " armed " in n][:8] + problems[:6]:
+                    print(f"      {line[:220]}")
+                if not ok:
+                    failed.append(f"{case['id']} run {run + 1}")
+        if live:
+            stocks = rp.Replay(ai, data, llm, sim, sector_of=sectors.sector_of, evidence=None,
+                               calendar=calendar).liquid(datetime.now(timezone.utc).astimezone(rp.NY).date(),
+                                                         [datetime.now(timezone.utc).astimezone(rp.NY).date()])
+            for run in range(runs):
+                ok, text, cost = rp.live_plan(ai, data, llm, datetime.now(timezone.utc), stocks)
+                spend += cost
+                print(f"  {'live (search)':22} run {run + 1} {'PASS' if ok else 'FAIL'}")
+                print("\n".join(f"      {line[:220]}" for line in text.splitlines()))
+                if not ok:
+                    failed.append(f"live run {run + 1}")
+    finally:
+        for closer in closers:
+            closer.close()
+    total = len(cases) * runs + (runs if live else 0)
+    print(f"planner golden: {total - len(failed)}/{total} runs pass; spend ${spend:.2f}"
+          + (f"; FAILED {failed}" if failed else ""))
+    return 1 if failed else 0
+
+
 def day_trader_dryrun(day_text: str, with_confirm: bool, golden_out: Optional[str]) -> int:
     """Read-only (human ruling 2026-11-16): the day-trader rules replayed on a
     day's REAL AI-trader ideas - which would have been refused, which turned
@@ -1238,6 +1416,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("live-mirror")
     sub.add_parser("review-shadows")
     sub.add_parser("fund-shadow")
+    p = sub.add_parser("planner-replay")
+    p.add_argument("--sessions", type=int, default=20)
+    p.add_argument("--out")
+    p = sub.add_parser("planner-golden")
+    p.add_argument("--runs", type=int, default=3)
+    p.add_argument("--live", action="store_true")
     p = sub.add_parser("day-trader-dryrun")
     p.add_argument("--day", required=True)
     p.add_argument("--confirm", action="store_true")
@@ -1255,6 +1439,10 @@ def main(argv: list[str] | None = None) -> int:
         return day_trader_dryrun(args.day, args.confirm, args.golden_out)
     if args.command == "fund-shadow":
         return fund_shadow()
+    if args.command == "planner-replay":
+        return planner_replay(args.sessions, args.out)
+    if args.command == "planner-golden":
+        return planner_golden(args.runs, args.live)
     if args.command == "review-shadows":
         return review_shadows()
     if args.command == "monthly-review":

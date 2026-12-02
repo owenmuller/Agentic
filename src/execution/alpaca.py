@@ -139,6 +139,19 @@ class AlpacaAdapter(BrokerAdapter):
             return None
         return str(name) if name else None
 
+    def active_us_equities(self) -> list[dict]:
+        """Every active US-equity asset record at the broker (symbol, name,
+        exchange, tradable, ...). Read-only; the AI trader's planner ranks its
+        liquid universe from it (human ruling 2026-12-02). Raises on failure:
+        the list is never legitimately empty, and the caller reports the gap."""
+        response = self._client.get("/v2/assets", params={"status": "active", "asset_class": "us_equity"})
+        if response.status_code != 200:
+            raise RuntimeError(f"asset list: HTTP {response.status_code}")
+        rows = response.json()
+        if not isinstance(rows, list) or not rows:
+            raise RuntimeError("asset list: empty")
+        return [r for r in rows if isinstance(r, dict)]
+
     def __init__(
         self,
         client: Optional[httpx.Client] = None,

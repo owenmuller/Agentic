@@ -1,0 +1,23 @@
+# The planner prompt's golden replay (PLAN AHEAD, STRIKE FAST, human ruling
+# 2026-12-02; CLAUDE.md § LLM Request-Path Changes). `python -m lab planner-golden`.
+#
+# Each case is a real past session replayed through its three plans
+# (pre-market 09:21, 12:00, 14:30) on the inputs computed as of each plan time,
+# with no search (search cannot be held to a past day). A run PASSES when every
+# plan answers with a valid regime call (trend and risk from the fixed lists)
+# and every trigger it proposes passes the engine's validation (the playbook and
+# its named levels, direction for the instrument, R:R at least 2, the stop
+# bounds, a trend pullback only with the regime, a catalyst still ahead, the
+# universe and its one justified exception a day, the plan's trigger limits).
+# Zero triggers with a reason is a pass. `--live` adds the production request
+# path: one plan pass WITH search on inputs computed at run time.
+cases:
+  - id: down_2026-11-06
+    day: 2026-11-06
+    why: A risk-off, trending-down session in the 20-session replay (the replay's own call trend_down / risk_off all day).
+  - id: turn_2026-11-04
+    day: 2026-11-04
+    why: A range morning that turned up by noon and back to range (the replay's calls range / trend_up / range) - re-plans must cancel and update armed triggers cleanly.
+  - id: up_2026-12-01
+    day: 2026-12-01
+    why: The smoke-test session - a range morning re-called trend_up at noon, with pullback triggers armed at the re-plans.

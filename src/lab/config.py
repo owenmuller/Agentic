@@ -191,6 +191,61 @@ class DayTraderConfig(_Strict):
     confirm_max_tokens: int = Field(default=1500, ge=300, le=4000)
 
 
+class PlannerConfig(_Strict):
+    """PLAN AHEAD, STRIKE FAST ("planner mode", human ruling 2026-12-02;
+    ``lab.planner``). Off: the AI trader runs its scans exactly as before.
+    On: a pre-market plan and two re-plans write a regime call and a
+    watchlist of armed triggers; the ENGINE evaluates every trigger on
+    one-minute bar closes, with no model call at trigger time, and enters
+    through the same rules, sizing and gate as every AI-trader entry."""
+
+    enabled: bool = False
+    #: The planner regime's first day: results are partitioned from it.
+    regime_start: Optional[date] = None
+    #: The pre-market plan (the unit starts at 09:20 ET, inside the ruling's
+    #: 09:00-09:25 window) and the two re-plans.
+    premarket_time: str = "09:21"
+    replan_times: tuple[str, ...] = ("12:00", "14:30")
+    max_watchlist: int = Field(default=8, ge=0, le=8)
+    max_new_on_replan: int = Field(default=3, ge=0, le=3)
+    #: Target at least this many times the stop (the ruling: R:R at least 2).
+    min_reward_risk: Decimal = Field(default=Decimal("2.0"), ge=Decimal("2.0"))
+    #: Instruments outside the universe: at most this many armed a day, each
+    #: with a written justification.
+    outside_universe_per_day: int = Field(default=1, ge=0, le=1)
+    #: The universe: these funds, options on them, and the most liquid US
+    #: stocks by median dollar volume, refreshed weekly.
+    universe_funds: tuple[str, ...] = (
+        "SPY", "QQQ", "IWM", "DIA", "XLB", "XLC", "XLE", "XLF", "XLI", "XLK", "XLP", "XLRE", "XLU", "XLV", "XLY",
+        "SMH", "TLT", "GLD")
+    liquid_stocks: int = Field(default=50, ge=10, le=100)
+    liquid_sessions: int = Field(default=20, ge=5, le=60)
+    universe_max_age_days: int = Field(default=7, ge=1, le=14)
+    # -- the triggers (each evaluated by code on one-minute bar closes) --------
+    #: Opening-range breakout: relative volume at the breakout bar at least this.
+    orb_min_relvol: Decimal = Field(default=Decimal("1.5"), ge=ONE)
+    #: VWAP reclaim/reject: the open must gap at least this far from the prior close.
+    gap_min: Decimal = Field(default=Decimal("0.005"), gt=ZERO)
+    #: Trend pullback: the bar must reach within this of the level.
+    touch_tolerance: Decimal = Field(default=Decimal("0.001"), ge=ZERO, le=Decimal("0.005"))
+    #: Failed breakout: a break of at least this beyond the level, failing back
+    #: through it within ``failed_window_minutes``.
+    break_min: Decimal = Field(default=Decimal("0.001"), ge=ZERO, le=Decimal("0.01"))
+    failed_window_minutes: int = Field(default=30, ge=5, le=120)
+    #: No trigger fires on a bar that closes before this (the opening range).
+    earliest_trigger: str = "09:45"
+    #: Anti-chase: a trigger whose price is more than this many ATRs beyond
+    #: the plan's level in the trade's direction is skipped.
+    anti_chase_atr: Decimal = Field(default=Decimal("1.0"), gt=ZERO, le=Decimal("1.0"))
+    #: A firing bar older than this when the engine sees it is a miss, never
+    #: a late entry (a restart, a slow feed).
+    stale_fire_minutes: int = Field(default=3, ge=1, le=10)
+    #: How often the engine looks for a newly closed minute bar.
+    watch_seconds: int = Field(default=5, ge=1, le=30)
+    #: The plan pass's output budget.
+    max_tokens: int = Field(default=6000, ge=1000, le=12000)
+
+
 class AiTraderConfig(_Strict):
     """2b, the AUTONOMOUS AI TRADER (PAPER PUSH 2026-10-09; built per ruling
     2026-10-10, item 5). The LLM decides what and why; these rules decide
@@ -263,6 +318,9 @@ class AiTraderConfig(_Strict):
     exit_shadow_until: Optional[date] = None
     #: Stop chasing (human ruling 2026-11-16); off until it ships.
     day_trader: DayTraderConfig = Field(default_factory=DayTraderConfig)
+    #: Plan ahead, strike fast (human ruling 2026-12-02); off until the human
+    #: rules on the switch after its history replay and golden replay.
+    planner: PlannerConfig = Field(default_factory=PlannerConfig)
 
     @model_validator(mode="after")
     def _sane(self) -> "AiTraderConfig":
