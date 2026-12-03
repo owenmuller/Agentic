@@ -1692,6 +1692,8 @@ class LiveMirror:
                                    style=order.execution.style, bound=order.execution.price_bound,
                                    **{k: v for k, v in meta.items() if k != "min_ticks"})
                 return
+            if meta.get("copy") == "inverse" and not self.e.get("inverse_first_carded"):
+                self._first_inverse_card(order, plan, meta)
             self._send(order, "entry", extra=extra)
             return
 
@@ -1805,6 +1807,27 @@ class LiveMirror:
             return None, f"{over}; as a proxy, {why}", {}
         return order, "", {"copy": "proxy", "underlying": underlying, "expiry": expiration.isoformat(),
                            "stop": str(stop), "target": str(target)}
+
+    def _first_inverse_card(self, order: Any, plan: dict, meta: dict) -> None:
+        """The FIRST stand-in order goes to #urgent with its translated levels
+        (human ruling 2026-12-02, later, second, item 3); later ones card as
+        any entry. The levels shown are at the order's price bound; the fill
+        sets the exact ones (the bought card follows)."""
+        bound = _d(order.execution.price_bound)
+        a, b = _d(meta.get("stop_fraction")), _d(meta.get("target_fraction"))
+        self._card(f"first inverse stand-in: buying {order.symbol}", cards.LOOK, [
+            f"The paper AI trader bought {plan.get('occ')}, a {meta.get('underlying')} put whose one contract does not "
+            f"fit the live premium cap; the mirror is buying {order.quantity} {order.symbol} (its 1x inverse fund) "
+            f"instead, up to {bound}.",
+            f"The put's {meta.get('underlying')} stop {meta.get('underlying_stop')} and target "
+            f"{meta.get('underlying_target')} are {a:.2%} above and {b:.2%} below {meta.get('underlying')} "
+            f"{meta.get('underlying_price')}; on {order.symbol} that is a stop {a:.2%} below the fill and a target "
+            f"{b:.2%} above it - at {bound}: stop {(bound * (1 - a)).quantize(CENTS, ROUND_UP)}, target "
+            f"{(bound * (1 + b)).quantize(CENTS, ROUND_DOWN)}.",
+            "The first stand-in under the 2026-12-02 amendment; later ones card as any entry."],
+            look_at="the first live inverse stand-in", urgent=True)
+        self.e["inverse_first_carded"] = self.clock().isoformat()
+        self._save()
 
     def _size_inverse(self, plan: dict, underlying: str, stand_in: str, expiration: date, over: str,
                       equity: Decimal, budget: Decimal):

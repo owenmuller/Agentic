@@ -1346,6 +1346,12 @@ def test_a_dear_index_put_is_bought_as_its_1x_inverse_fund_at_the_translated_lev
     order = mirror.broker.sent[-1]
     # 2% of 1100 = 22 at risk to a 2% stop on SH: 36.6 shares; the 18.75% cap binds: 6 whole shares
     assert type(order).__name__ == "EquityBuyOrder" and order.symbol == "SH" and order.quantity == D("6")
+    # the FIRST stand-in order cards #urgent with its translated levels (ruling 2026-12-02, later, second, item 3)
+    first = [c for c in seen if c.happened == "first inverse stand-in: buying SH"]
+    assert len(first) == 1 and first[0].channel == cards.URGENT
+    assert any("2.00% above and 4.00% below SPY" in line and "a stop 2.00% below the fill" in line
+               for line in first[0].lines)
+    assert mirror.e.get("inverse_first_carded")
     mirror.tick()
     position = mirror.e["positions"]["a"]
     price = D(position["entry_price"])
@@ -1363,7 +1369,8 @@ def test_a_dear_index_put_is_bought_as_its_1x_inverse_fund_at_the_translated_lev
     assert any(r.startswith("Inverse stand-ins for puts: 1 opened (SH), 1 closed") for r in rows), rows
 
 
-def test_the_inverse_stand_in_is_off_by_default_and_never_copies_a_paper_inverse_or_leveraged_fund(tmp_path, config):
+def test_the_inverse_stand_in_is_on_by_the_ruling_switches_off_and_never_copies_a_paper_inverse_fund(tmp_path, config):
+    assert LabConfig.load().live_mirror.inverse_proxy_enabled is True     # ruling 2026-12-02, later, second, item 3
     mirror, seen, clock, reader = mirroring(tmp_path, with_inverse(config, on=False))
     reader.add_contract("spyput", SPY_PUT, "11.90", "12.00")
     reader.book["SH"] = ("30.00", "30.02", "30.01")

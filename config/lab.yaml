@@ -349,8 +349,9 @@ live_mirror:
   # a put that does not fit is skipped.
   option_proxy_enabled: true   # approved by the human 2026-11-09 (later), from the next session start
   # A dear put on SPY/QQQ/IWM/DIA bought as SH/PSQ/RWM/DOG (human ruling 2026-12-02, later, item 4).
-  # OFF until the human has seen its dry run (python -m lab inverse-dryrun); real money.
-  inverse_proxy_enabled: false
+  # Dry run seen (python -m lab inverse-dryrun, 2026-12-02); ENABLED from the 2026-12-03 session
+  # (human ruling 2026-12-02, later, second, item 3). The first stand-in order cards #urgent.
+  inverse_proxy_enabled: true
   option_round_trip_enabled: true
   option_round_trip_symbol: SPY
   # One-time live path tests, approved by the human 2026-11-10: from 09:31 ET,

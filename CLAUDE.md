@@ -398,7 +398,7 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
         - leveraged (2x/3x) funds;
         - a paper entry made directly in an inverse fund (my reading: the funds are allowed only as stand-ins);
         - a put on any other underlying (skipped, as before).
-      - `live_mirror.inverse_proxy_enabled`, **OFF until the human has seen the dry run**.
+      - `live_mirror.inverse_proxy_enabled`: **ENABLED from the 2026-12-03 session (human ruling 2026-12-02, later, second, item 3)**, after the human saw the dry run. The FIRST stand-in order cards #urgent with the translated stop and target (at the order's price bound; the fill sets the exact levels); later ones card as any entry.
       - Dry run (`python -m lab inverse-dryrun`, 2026-12-02, equity $976):
         - the planner replay's two index puts became PSQ, and each stand-in's R matched the put's own R exactly (+0.32R, +2.50R; $+13.53 in all);
         - the replay's MRNA and SMH puts have no stand-in;
