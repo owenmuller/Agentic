@@ -4167,6 +4167,23 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-02 (night, ~20:30 ET) — Second rulings: trend-only contrarian tested and NOT shipped; inverse stand-ins enabled
+
+**Human rulings (2026-12-02, later, second):**
+1. The contrarian tag only against the TREND call, with the risk call logged on every trade; rerun the golden and deploy before 09:21 if it passes, else keep the stricter version and report.
+2. XLP/XLV/XLU are equity: confirmed.
+3. Enable the live inverse stand-ins, with the first stand-in order carded to #urgent with its translated levels.
+4. The monthly review's planner description before the January review.
+
+**Item 1, trend-only contrarian:**
+- Built and run through the golden replay: **5 of 12 runs pass** (live 3 of 3, $2.05), against the shipped stricter version's 7 of 12. I set the bar as at least the stricter version's result.
+- **NOT shipped:** the stricter version (a long needs the tag under trend_down OR risk_off) stays live from 12-03.
+- Every miss is again untagged longs under trend_down, or GLD pullbacks with own trend none, all refused by the engine. 7 vs 5 on 12 runs is within sampling noise.
+- The diff was 75 lines in `planner.against_regime`, the prompt's regime paragraph, the tool description, the "before you answer" line and the tests. It is easy to redo; it was not committed.
+- The risk call is already logged on every trigger entry (`regime_risk` on the position; the scoreboard groups by trend / risk). The replay now records and reports it too (`by risk call`), committed with this note.
+
+**Item 3:** `inverse_proxy_enabled: true`, deployed (508530d). The first stand-in order sends an #urgent card with the translated stop and target at the order's bound (`_first_inverse_card`, flag `inverse_first_carded`).
+
 ### 2026-12-02 (after midnight ET prep) — Rulings: planner ON from 12-03; own-trend pullbacks and the contrarian tag; inverse stand-ins built
 
 **Rulings (human, 2026-12-02, later):**

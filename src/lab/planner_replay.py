@@ -72,6 +72,7 @@ class Trade:
     theme: str = ""
     contrarian: bool = False
     target_frac: Optional[float] = None
+    risk: str = ""              # the risk call it was armed under (studied apart: ruling 2026-12-02)
 
 
 @dataclass
@@ -90,6 +91,7 @@ class DayResult:
     notes: list = field(default_factory=list)
     ended: set = field(default_factory=set)        # trigger ids that fired (entered, skipped or refused)
     regime_of: dict = field(default_factory=dict)  # trigger id -> the trend call it was armed under
+    risk_of: dict = field(default_factory=dict)    # trigger id -> the risk call it was armed under
 
 
 def _levels(instrument: str, anchor: float, stop: float, target: float) -> tuple[float, float]:
@@ -240,6 +242,7 @@ class Replay:
                 v.trigger.reasoning = v.trigger.reasoning or ""
                 armed[tid] = v.trigger
                 out.regime_of[tid] = str(reg.get("trend"))
+                out.risk_of[tid] = str(reg.get("risk"))
                 out.armed += 1
                 out.notes.append(f"{label} armed {tid} {symbol} {v.trigger.instrument} {v.trigger.setup}"
                                  f"{' at ' + v.trigger.level if v.trigger.level else ''} "
@@ -298,7 +301,7 @@ class Replay:
             stop, target = _levels(t.instrument, anchor, stop_f, target_f)
             trade = Trade(day, t.tid, t.symbol, t.instrument, t.setup, out.regime_of.get(t.tid, str(reg.get("trend"))),
                           t.horizon, at_, anchor, stop_f, theme=t.theme, contrarian=t.contrarian,
-                          target_frac=target_f)
+                          target_frac=target_f, risk=out.risk_of.get(t.tid, str(reg.get("risk"))))
             result = self.sim.run(t.symbol, t.instrument, t.horizon, at_, anchor, stop, target)
             trade.status, trade.reason = result.status, result.reason
             if result.status == "done":
@@ -366,7 +369,11 @@ def report(results: list[DayResult], current: dict, days: list[date]) -> str:
     for trend in sorted({t.regime for t in done}):
         sub = [t for t in done if t.regime == trend]
         lines.append(_line(trend, [t.r for t in sub], [t.pnl for t in sub]))
-    lines.append(" contrarian (against the market regime, tagged with a reason) vs aligned:")
+    lines.append(" by risk call:")
+    for risk in sorted({t.risk for t in done}):
+        sub = [t for t in done if t.risk == risk]
+        lines.append(_line(risk, [t.r for t in sub], [t.pnl for t in sub]))
+    lines.append(" contrarian (against the trend call, tagged with a reason) vs aligned:")
     for flag, name in ((True, "contrarian"), (False, "aligned")):
         sub = [t for t in done if t.contrarian is flag]
         lines.append(_line(name, [t.r for t in sub], [t.pnl for t in sub]))
@@ -419,7 +426,7 @@ def detail(results: list[DayResult]) -> str:
 def save(path: Path, results: list[DayResult]) -> None:
     rows = [dict(day=str(t.day), tid=t.tid, symbol=t.symbol, instrument=t.instrument, setup=t.setup, regime=t.regime,
                  horizon=t.horizon, opened=t.opened.isoformat(), anchor=t.anchor, stop_frac=t.stop_frac,
-                 target_frac=t.target_frac, contrarian=t.contrarian, status=t.status, reason=t.reason, r=t.r,
+                 target_frac=t.target_frac, contrarian=t.contrarian, risk=t.risk, status=t.status, reason=t.reason, r=t.r,
                  pnl=t.pnl) for r in results for t in r.trades]
     path.write_text(json.dumps(rows, indent=1), encoding="utf-8")
 
