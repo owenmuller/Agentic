@@ -132,7 +132,8 @@ class Row:
             return "n/a" if x is None else f"{x:+.1%}"
         parts = [f"{self.symbol}: 1d {p(self.change_1d)}, 5d {p(self.change_5d)}, 20d {p(self.change_20d)}",
                  f"vs 20-day avg {p(self.vs_sma20)}, vs 50-day {p(self.vs_sma50)}",
-                 "ATR n/a" if self.atr is None else f"ATR {self.atr:.1%}"]
+                 "ATR n/a" if self.atr is None else f"ATR {self.atr:.1%}",
+                 f"own trend {own_trend(self) or 'none'}"]
         if self.dollar_volume_m is not None:
             parts.append(f"${self.dollar_volume_m:,.0f}M a day")
         if self.gap is not None:
@@ -261,6 +262,9 @@ class Trigger:
     reference: Optional[Decimal] = None
     armed_at: str = ""
     plan: str = ""              # the plan label: premarket / 12:00 / 14:30
+    #: against the market regime, armed only with its stated reason (ruling 2026-12-02, later)
+    contrarian: bool = False
+    contrarian_reason: str = ""
 
     def as_dict(self) -> dict:
         out = {k: (str(v) if isinstance(v, (Decimal, date)) else v) for k, v in self.__dict__.items()}
@@ -302,7 +306,54 @@ def replaces(item: dict, armed: Iterable[Trigger]) -> Optional[Trigger]:
                  and t.setup != item.get("setup")), None)
 
 
-def validate(item: dict, *, tid: str, now: datetime, regime_trend: Optional[str], universe: set[str], cfg: Any,
+def own_trend(row: Optional[Row]) -> Optional[str]:
+    """An instrument's OWN trend (human ruling 2026-12-02, later, item 2):
+    "up" above both its 20- and 50-day averages, "down" below both, None
+    otherwise or without both averages (then no trend pullback)."""
+    if row is None or row.vs_sma20 is None or row.vs_sma50 is None:
+        return None
+    if row.vs_sma20 > 0 and row.vs_sma50 > 0:
+        return "up"
+    if row.vs_sma20 < 0 and row.vs_sma50 < 0:
+        return "down"
+    return None
+
+
+@dataclass
+class Market:
+    """What the regime rules read (human ruling 2026-12-02, later, item 2):
+    the model's market call, each instrument's own trend, the defensive
+    instruments (their own trend only) and which funds are inverse (a long in
+    one is a bearish position)."""
+    trend: Optional[str] = None
+    risk: Optional[str] = None
+    trends: dict = field(default_factory=dict)
+    defensive: frozenset = frozenset()
+    inverse: Any = None          # callable(symbol) -> bool
+
+    def is_inverse(self, symbol: str) -> bool:
+        return bool(self.inverse(symbol)) if self.inverse is not None else False
+
+
+def exposure(item_instrument: str, symbol: str, market: Market) -> str:
+    """'short' for a put or a long in an inverse fund; else 'long'."""
+    if item_instrument == "put" or (item_instrument in ("stock", "etf") and market.is_inverse(symbol)):
+        return "short"
+    return "long"
+
+
+def against_regime(side: str, market: Market) -> Optional[str]:
+    """Why a position is against the market regime, if it is: a long under
+    trend_down OR risk_off (either: the reading that asks more), a short
+    under trend_up."""
+    if side == "long" and (market.trend == "trend_down" or market.risk == "risk_off"):
+        return f"a long against the {market.trend}/{market.risk} regime"
+    if side == "short" and market.trend == "trend_up":
+        return f"a bearish position against the {market.trend} regime"
+    return None
+
+
+def validate(item: dict, *, tid: str, now: datetime, market: Market, universe: set[str], cfg: Any,
              ai: Any, outside_used: int, armed: Iterable[Trigger], plan: str,
              reference: Optional[Decimal] = None) -> Verdict:
     """The engine's verdict on one watchlist item. ``cfg``: PlannerConfig;
@@ -336,11 +387,24 @@ def validate(item: dict, *, tid: str, now: datetime, regime_trend: Optional[str]
         return no(f"a failed breakout {direction} must use a level {'above' if direction == 'down' else 'below'} "
                   f"the market ({', '.join(sorted(DOWN_LEVELS if direction == 'down' else UP_LEVELS))})")
     if setup == "trend_pullback":
-        wanted = {"trend_up": "up", "trend_down": "down"}.get(regime_trend or "")
-        if wanted is None:
-            return no(f"a trend pullback needs a trend: the regime call is {regime_trend!r}")
-        if direction != wanted:
-            return no(f"a trend pullback {direction} against the regime call {regime_trend}")
+        # the instrument's OWN trend (ruling 2026-12-02, later, item 2): price against its 20/50-day averages
+        own = market.trends.get(symbol)
+        if own is None:
+            return no(f"a trend pullback needs {symbol}'s own trend: it is neither above nor below both its 20- "
+                      f"and 50-day averages (or they are unknown)")
+        if direction != own:
+            return no(f"a trend pullback {direction} against {symbol}'s own trend ({own})")
+    # the market regime governs equity-beta instruments; defensive ones follow their own trend only
+    contrarian = bool(item.get("contrarian"))
+    contrarian_reason = str(item.get("contrarian_reason") or "").strip()
+    against = None if symbol in market.defensive else against_regime(exposure(instrument, symbol, market), market)
+    if against is not None:
+        if not contrarian:
+            return no(f"{against}: allowed only tagged contrarian with a stated reason")
+        if not contrarian_reason:
+            return no(f"{against}: tagged contrarian but no reason stated")
+    else:
+        contrarian, contrarian_reason = False, ""
     horizon = item.get("horizon")
     if horizon not in HORIZONS:
         return no(f"unknown horizon {horizon!r}")
@@ -400,7 +464,7 @@ def validate(item: dict, *, tid: str, now: datetime, regime_trend: Optional[str]
         theme=str(item.get("theme") or "other"), reasoning=str(item.get("reasoning") or "")[:300],
         invalidation=str(item.get("invalidation") or "")[:300], catalyst=str(item.get("catalyst") or "")[:300],
         catalyst_date=catalyst_date, entry_time=entry_time, outside_universe=outside[:300], reference=reference,
-        armed_at=now.isoformat(), plan=plan))
+        armed_at=now.isoformat(), plan=plan, contrarian=contrarian, contrarian_reason=contrarian_reason[:300]))
 
 
 # -- the triggers -----------------------------------------------------------------------

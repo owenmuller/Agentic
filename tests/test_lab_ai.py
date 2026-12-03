@@ -21,10 +21,12 @@ from lab.llm import PassResult
 
 D = Decimal
 # the rules engine under test; the research brief A/B has its own tests (and pins its mode), and
-# the day-trader rules theirs (tests/test_lab_day_trader.py, which switches them on from this base)
+# the day-trader rules theirs (tests/test_lab_day_trader.py, which switches them on from this base).
+# Scan mode: the planner (ON in the shipped config from 2026-12-03) has its own tests.
 _SHIPPED = LabConfig.load().ai_trader
 CFG = _SHIPPED.model_copy(update={"brief_mode": "off",
-                                  "day_trader": _SHIPPED.day_trader.model_copy(update={"enabled": False})})
+                                  "day_trader": _SHIPPED.day_trader.model_copy(update={"enabled": False}),
+                                  "planner": _SHIPPED.planner.model_copy(update={"enabled": False})})
 
 
 def et(day: int, hhmm: str, month: int = 10) -> datetime:

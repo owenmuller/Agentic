@@ -166,6 +166,8 @@ ai_trader:
     QLD: 2
     SH: -1
     PSQ: -1
+    RWM: -1                    # the live mirror's put stand-ins (ruling 2026-12-02, later, item 4)
+    DOG: -1
     TZA: -3
     TNA: 3
     LABD: -3
@@ -195,7 +197,9 @@ ai_trader:
   # each pass draws its arm at random, half with the brief, the arm logged;
   # the Friday scoreboard reports the arms. ON from 2026-10-16 (A/B start)
   # after the golden replay on production files passed 5/5 on 2026-10-15.
-  brief_mode: "ab"
+  # ENDED 2026-12-02 by the planner switch (human ruling 2026-12-02, later, item 1);
+  # final results in CLAUDE.md. The brief still feeds every plan (planner mode).
+  brief_mode: "off"
   brief_ab_share: 0.5
   brief_evidence_path: config/evidence_library.yaml
   min_confidence: 50           # my reading (Constraint #6): no token positions on weak ideas
@@ -296,8 +300,10 @@ ai_trader:
   # Switching on: enabled true AND regime_start set (results partition from it); the
   # brief A/B ends (brief_mode: off) - the brief still feeds every plan.
   planner:
-    enabled: false
-    regime_start: null
+    enabled: true                # ON from the 2026-12-03 session (human ruling 2026-12-02, later, item 1)
+    regime_start: 2026-12-03     # results partition from this session
+    # the instrument's own trend for pullbacks; the market regime governs the rest (same ruling, item 2)
+    defensive: [GLD, IAU, SLV, TLT, IEF, SHY, TIP, BIL, SGOV]
     premarket_time: "09:21"      # the unit starts at 09:20, inside the ruling's 09:00-09:25 window
     replan_times: ["12:00", "14:30"]
     max_watchlist: 8
@@ -342,6 +348,9 @@ live_mirror:
   # its underlying stock (the proxy, approved by the human 2026-11-09);
   # a put that does not fit is skipped.
   option_proxy_enabled: true   # approved by the human 2026-11-09 (later), from the next session start
+  # A dear put on SPY/QQQ/IWM/DIA bought as SH/PSQ/RWM/DOG (human ruling 2026-12-02, later, item 4).
+  # OFF until the human has seen its dry run (python -m lab inverse-dryrun); real money.
+  inverse_proxy_enabled: false
   option_round_trip_enabled: true
   option_round_trip_symbol: SPY
   # One-time live path tests, approved by the human 2026-11-10: from 09:31 ET,

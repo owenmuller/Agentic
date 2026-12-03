@@ -218,6 +218,10 @@ class PlannerConfig(_Strict):
     universe_funds: tuple[str, ...] = (
         "SPY", "QQQ", "IWM", "DIA", "XLB", "XLC", "XLE", "XLF", "XLI", "XLK", "XLP", "XLRE", "XLU", "XLV", "XLY",
         "SMH", "TLT", "GLD")
+    #: Defensive instruments: they follow their own trend only; the market
+    #: regime governs every other instrument (human ruling 2026-12-02, later,
+    #: item 2: "GLD, TLT and similar"; the list is my reading of "similar").
+    defensive: tuple[str, ...] = ("GLD", "IAU", "SLV", "TLT", "IEF", "SHY", "TIP", "BIL", "SGOV")
     liquid_stocks: int = Field(default=50, ge=10, le=100)
     liquid_sessions: int = Field(default=20, ge=5, le=60)
     universe_max_age_days: int = Field(default=7, ge=1, le=14)
@@ -376,6 +380,10 @@ class LiveMirrorConfig(_Strict):
     #: cap is copied as its underlying stock. Off until the human approves the
     #: proxy method; a put that does not fit is always skipped.
     option_proxy_enabled: bool = False
+    #: A put that does not fit the premium cap, on SPY, QQQ, IWM or DIA, bought
+    #: as the index's 1x inverse fund (human ruling 2026-12-02, later, item 4);
+    #: off until its dry run is reviewed.
+    inverse_proxy_enabled: bool = False
     #: The one live option round trip (same ruling, item 3): buy and sell one
     #: cheap, liquid call through the gate. Native option copies wait for it.
     option_round_trip_enabled: bool = False

@@ -29,10 +29,18 @@ def item(**over):
     return base
 
 
-def check(it, *, now=None, trend="trend_up", outside_used=0, armed=(), plan="premarket"):
-    return planner.validate(it, tid="T1", now=now or OPEN - timedelta(minutes=9), regime_trend=trend,
-                            universe=UNIVERSE, cfg=CFG, ai=AI, outside_used=outside_used, armed=armed, plan=plan,
-                            reference=D("100"))
+TRENDS = {"AAPL": "up", "SPY": "up", "QQQ": "up", "XLE": "up", "GLD": "up", "SH": "down"}
+
+
+def market(trend="range", risk="risk_on", trends=None):
+    return planner.Market(trend=trend, risk=risk, trends=TRENDS if trends is None else trends,
+                          defensive=frozenset(CFG.defensive), inverse=lambda s: s in {"SH", "PSQ"})
+
+
+def check(it, *, now=None, trend="range", risk="risk_on", trends=None, outside_used=0, armed=(), plan="premarket"):
+    return planner.validate(it, tid="T1", now=now or OPEN - timedelta(minutes=9), market=market(trend, risk, trends),
+                            universe=UNIVERSE | {"GLD", "SH"}, cfg=CFG, ai=AI, outside_used=outside_used,
+                            armed=armed, plan=plan, reference=D("100"))
 
 
 # -- the plan's validation ------------------------------------------------------------
@@ -45,8 +53,10 @@ def test_a_good_trigger_arms_and_each_rule_refuses_what_it_should():
     assert "playbook" in check(item(setup="news_reaction")).reason
     assert "level" in check(item(setup="trend_pullback")).reason           # needs sma20 or vwap
     assert check(item(setup="trend_pullback", level="sma20")).ok
-    assert "against the regime" in check(item(setup="trend_pullback", level="vwap"), trend="trend_down").reason
-    assert "needs a trend" in check(item(setup="trend_pullback", level="vwap"), trend="range").reason
+    # its OWN trend (ruling 2026-12-02, later, item 2), not the market call
+    assert "against AAPL's own trend (up)" in check(item(setup="trend_pullback", level="vwap", instrument="put",
+                                                         direction="down")).reason
+    assert "needs AAPL's own trend" in check(item(setup="trend_pullback", level="vwap"), trends={}).reason
     assert "above" in check(item(setup="failed_breakout", level="prior_low", instrument="put",
                                  direction="down")).reason                  # a failed breakout down uses a high
     assert check(item(setup="failed_breakout", level="or_low")).ok
@@ -55,6 +65,32 @@ def test_a_good_trigger_arms_and_each_rule_refuses_what_it_should():
     assert "confidence 40" in check(item(confidence=40)).reason
     assert "has passed" in check(item(expires="09:00")).reason
     assert check(item(horizon="intraday", expires="15:59")).trigger.expires == AI.no_intraday_entries_after
+
+
+def test_the_market_regime_governs_equity_beta_and_a_contrarian_trigger_needs_its_reason():
+    # ruling 2026-12-02, later, item 2
+    assert "a long against the trend_down/risk_on regime" in check(item(), trend="trend_down").reason
+    assert "a long against the range/risk_off regime" in check(item(), risk="risk_off").reason
+    tagged = check(item(contrarian=True, contrarian_reason="oversold into a dated catalyst"), trend="trend_down")
+    assert tagged.ok and tagged.trigger.contrarian and tagged.trigger.contrarian_reason.startswith("oversold")
+    assert "no reason stated" in check(item(contrarian=True), trend="trend_down").reason
+    assert "bearish position against the trend_up" in check(item(instrument="put", direction="down"),
+                                                            trend="trend_up").reason
+    assert "bearish position" in check(item(symbol="SH", instrument="etf"), trend="trend_up").reason    # inverse
+    assert check(item(symbol="SH", instrument="etf"), trend="trend_down", risk="risk_off").ok         # aligned
+    # defensive instruments follow their own trend only: a GLD pullback long under trend_down/risk_off
+    assert check(item(symbol="GLD", instrument="etf", setup="trend_pullback", level="sma20"),
+                 trend="trend_down", risk="risk_off").ok
+    # a contrarian tag on an aligned trigger is dropped: it is not counted as contrarian
+    assert check(item(contrarian=True, contrarian_reason="x"), trend="trend_up").trigger.contrarian is False
+
+
+def test_own_trend_reads_price_against_both_averages():
+    row = planner.Row("X", vs_sma20=D("0.01"), vs_sma50=D("0.02"))
+    assert planner.own_trend(row) == "up"
+    assert planner.own_trend(planner.Row("X", vs_sma20=D("-0.01"), vs_sma50=D("-0.02"))) == "down"
+    assert planner.own_trend(planner.Row("X", vs_sma20=D("0.01"), vs_sma50=D("-0.02"))) is None
+    assert planner.own_trend(planner.Row("X", vs_sma20=D("0.01"))) is None
 
 
 def test_catalyst_positioning_is_before_the_catalyst_never_after():
@@ -225,7 +261,7 @@ def test_a_plan_arms_validated_triggers_and_a_replan_cancels_updates_and_adds_at
     armed = eng.armed(DAY)
     aapl = next(t for t in armed if t.symbol == "AAPL")
     spy = next(t for t in armed if t.symbol == "SPY")
-    replan = {"regime": {"trend": "range", "risk": "risk_off", "reasoning": "r"},
+    replan = {"regime": {"trend": "range", "risk": "risk_on", "reasoning": "r"},
               "cancel": [spy.tid], "update": [{"id": aapl.tid, "expires": "13:00"}],
               "watchlist": [item(symbol="XLE", instrument="etf"), item(symbol="AAPL", instrument="put", direction="down"),
                             item(symbol="QQQ", instrument="etf", expires="15:00"),
@@ -269,8 +305,13 @@ def test_a_fire_seen_late_is_a_miss_and_an_unfired_trigger_expires(tmp_path):
     assert outcomes == {"AAPL": "missed", "SPY": "expired"}
 
 
-def test_planner_mode_is_off_by_default_and_the_config_bounds_hold():
-    assert LabConfig.load().ai_trader.planner.enabled is False
+def test_planner_mode_is_on_by_the_ruling_and_the_config_bounds_hold():
+    # human ruling 2026-12-02 (later, item 1): ON from the next session, partitioned, the brief A/B ended
+    shipped = LabConfig.load().ai_trader
+    assert shipped.planner.enabled is True and shipped.planner.regime_start == date(2026, 12, 3)
+    assert shipped.brief_mode == "off"
+    assert planner.PlannerConfig if hasattr(planner, "PlannerConfig") else True
+    assert AI.planner.__class__().enabled is False                   # off unless configured
     with pytest.raises(Exception):
         AI.planner.model_copy(update={}).__class__(min_reward_risk=D("1.5"))
     with pytest.raises(Exception):
@@ -319,7 +360,8 @@ def test_a_fired_trigger_passes_the_ai_traders_validation_in_planner_mode_and_a_
     now = OPEN + timedelta(minutes=30)
     assert AiTrader.validate(probe, idea, now, [], slots=3).ok
     assert "playbook" in AiTrader.validate(probe, dict(idea, setup="trend_pullback_x"), now, [], slots=3).reason
-    off = SimpleNamespace(config=AI, cut=probe.cut, _quotes=probe._quotes)
+    scan_mode = AI.model_copy(update={"planner": CFG.model_copy(update={"enabled": False})})
+    off = SimpleNamespace(config=scan_mode, cut=probe.cut, _quotes=probe._quotes)
     assert AI.day_trader.enabled and "fixed setup types" in AiTrader.validate(off, idea, now, [], slots=3).reason
     # a tripped kill switch: the trigger is refused, nothing entered
     clock = Clock(OPEN - timedelta(minutes=9))
@@ -365,11 +407,11 @@ def test_a_replan_trigger_with_a_different_setup_replaces_the_armed_one_only_whe
     clock.now = OPEN.replace(hour=12)
     bad = item(setup="trend_pullback", level="vwap", target_pct=3)              # fails R:R: the orb stays
     eng.apply({"regime": {"trend": "trend_up", "risk": "risk_on"}, "watchlist": [bad]}, clock.now, "12:00",
-              sorted(UNIVERSE), {}, eng.armed(DAY))
+              sorted(UNIVERSE), {}, eng.armed(DAY), trends=TRENDS)
     assert [t.setup for t in eng.armed(DAY)] == ["orb"]
     good = item(setup="trend_pullback", level="vwap")
     eng.apply({"regime": {"trend": "trend_up", "risk": "risk_on"}, "watchlist": [good]}, clock.now, "12:00",
-              sorted(UNIVERSE), {}, eng.armed(DAY))
+              sorted(UNIVERSE), {}, eng.armed(DAY), trends=TRENDS)
     assert [t.setup for t in eng.armed(DAY)] == ["trend_pullback"]
     done = trader.account.ledger.events(["trigger_done"])
     assert done[-1]["outcome"] == "cancelled" and "replaced by" in done[-1]["detail"]

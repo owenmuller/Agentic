@@ -1321,3 +1321,59 @@ def test_the_t2_above_market_hook_never_reaches_a_real_position(tmp_path, config
     mirror.tick()
     sell = mirror.broker.sent[-1]
     assert type(sell).__name__ == "EquitySellToCloseOrder" and sell.execution.limit_price == D("38.97")
+
+
+def with_inverse(config, on=True):
+    return config.model_copy(update={"live_mirror": config.live_mirror.model_copy(
+        update={"inverse_proxy_enabled": on})})
+
+
+SPY_PUT = "SPY261120P00770000"      # $1,200 a contract: over the $22 premium cap
+
+
+def test_a_dear_index_put_is_bought_as_its_1x_inverse_fund_at_the_translated_levels(tmp_path, config):
+    """Human ruling 2026-12-02 (later, item 4): SPY -> SH, the put's underlying
+    stop and target translated to the fund, the same 2% at risk, inside the cap."""
+    from decimal import ROUND_DOWN, ROUND_UP
+
+    mirror, seen, clock, reader = mirroring(tmp_path, with_inverse(config))
+    reader.add_contract("spyput", SPY_PUT, "11.90", "12.00")
+    reader.book["SH"] = ("30.00", "30.02", "30.01")
+    # SPY's mid is 770.00: the paper put's stop 785.40 is 2% above it, its target 739.20 4% below
+    paper(tmp_path, option_opened("a", "SPY", SPY_PUT, right="put", stop="785.40", target="739.20"),
+          filled("a", price="12.00", qty="1", mult=100))
+    mirror.tick()
+    order = mirror.broker.sent[-1]
+    # 2% of 1100 = 22 at risk to a 2% stop on SH: 36.6 shares; the 18.75% cap binds: 6 whole shares
+    assert type(order).__name__ == "EquityBuyOrder" and order.symbol == "SH" and order.quantity == D("6")
+    mirror.tick()
+    position = mirror.e["positions"]["a"]
+    price = D(position["entry_price"])
+    assert position["copy"] == "inverse" and position["underlying"] == "SPY" and position["paper_occ"] == SPY_PUT
+    assert D(position["stop"]) == (price * D("0.98")).quantize(D("0.01"), ROUND_UP)
+    assert D(position["target"]) == (price * D("1.04")).quantize(D("0.01"), ROUND_DOWN)
+    assert any("1x inverse stand-in" in line for c in seen for line in c.lines)
+    stop = D(position["stop"])
+    reader.book["SH"] = (str(stop - D("0.01")), str(stop + D("0.02")), str(stop))   # SPY rallied: SH at its stop
+    mirror.tick()
+    sell = mirror.broker.sent[-1]
+    assert type(sell).__name__ == "EquitySellToCloseOrder" and sell.symbol == "SH"
+    mirror.tick()
+    rows = mirror.daily_card().lines
+    assert any(r.startswith("Inverse stand-ins for puts: 1 opened (SH), 1 closed") for r in rows), rows
+
+
+def test_the_inverse_stand_in_is_off_by_default_and_never_copies_a_paper_inverse_or_leveraged_fund(tmp_path, config):
+    mirror, seen, clock, reader = mirroring(tmp_path, with_inverse(config, on=False))
+    reader.add_contract("spyput", SPY_PUT, "11.90", "12.00")
+    reader.book["SH"] = ("30.00", "30.02", "30.01")
+    paper(tmp_path, option_opened("a", "SPY", SPY_PUT, right="put", stop="785.40", target="739.20"),
+          filled("a", price="12.00", qty="1", mult=100))
+    mirror.tick()
+    assert "the inverse stand-in (SH) is off" in mirror.ledger.events(["skip"])[-1]["why"]
+    (tmp_path / "p").mkdir()
+    mirror, seen, clock, reader = mirroring(tmp_path / "p", with_inverse(config))
+    reader.book["SH"] = ("30.00", "30.02", "30.01")
+    paper(tmp_path / "p", opened("b", "SH", instrument="etf"), filled("b", price="30.02"))
+    mirror.tick()
+    assert "leveraged and inverse ETFs are not allowed" in mirror.ledger.events(["skip"])[-1]["why"]

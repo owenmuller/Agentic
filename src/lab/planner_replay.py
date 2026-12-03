@@ -70,6 +70,8 @@ class Trade:
     r: Optional[float] = None
     pnl: Optional[float] = None
     theme: str = ""
+    contrarian: bool = False
+    target_frac: Optional[float] = None
 
 
 @dataclass
@@ -105,6 +107,8 @@ class Replay:
         self.calendar = calendar
         self.log = log
         self.open_trades: list[Trade] = []
+        #: inverse funds by the AI trader's own leverage table (a long in one is bearish)
+        self.inverse = lambda s: (ai.leverage_factors.get(s.upper()) or 1) < 0
         self._liquid: dict[date, list[str]] = {}
         self._universe_bars: Optional[dict] = None
         self._assets: Optional[list] = None
@@ -161,6 +165,7 @@ class Replay:
                                                     session.open)
                 rows[s] = row
             regime = planner.regime_inputs(rows["SPY"], self.data.vix_rows(), day, rows.values())
+            trends = {s: planner.own_trend(r) for s, r in rows.items()}
             held = [t.symbol for t in self.open_trades if t.exit_at is None or t.exit_at > when]
             free = max(0, self.ai.max_positions - len(held))
             live = [t for t in armed.values() if t.tid not in cancelled_at]
@@ -179,6 +184,8 @@ class Replay:
             plan = result.structured or {}
             reg = plan.get("regime") or {}
             out.regimes.append((label, reg.get("trend"), reg.get("risk")))
+            market = planner.Market(trend=reg.get("trend"), risk=reg.get("risk"), trends=trends,
+                                    defensive=frozenset(self.cfg.defensive), inverse=self.inverse)
             if replan:
                 for tid in plan.get("cancel") or []:
                     if tid in armed and tid not in cancelled_at:
@@ -191,7 +198,7 @@ class Replay:
                     item = current.as_dict()
                     item.update({k: change[k] for k in ("stop_pct", "target_pct", "expires")
                                  if change.get(k) is not None})
-                    v = planner.validate(item, tid=current.tid, now=when, regime_trend=reg.get("trend"),
+                    v = planner.validate(item, tid=current.tid, now=when, market=market,
                                          universe=set(symbols) | {current.symbol}, cfg=self.cfg, ai=self.ai,
                                          outside_used=0, armed=[t for t in live if t.tid != current.tid],
                                          plan=current.plan, reference=current.reference)
@@ -216,7 +223,7 @@ class Replay:
                     continue
                 live_now = [t for t in armed.values() if t.tid not in cancelled_at and t.tid not in out.ended]
                 old = planner.replaces(item, live_now) if replan else None
-                v = planner.validate(item, tid=tid, now=when, regime_trend=reg.get("trend"), universe=set(symbols),
+                v = planner.validate(item, tid=tid, now=when, market=market, universe=set(symbols),
                                      cfg=self.cfg, ai=self.ai, outside_used=outside_used,
                                      armed=[t for t in live_now if old is None or t.tid != old.tid], plan=label,
                                      reference=prices.get(symbol))
@@ -290,7 +297,8 @@ class Replay:
             stop_f, target_f = float(t.stop_pct) / 100, float(t.target_pct) / 100
             stop, target = _levels(t.instrument, anchor, stop_f, target_f)
             trade = Trade(day, t.tid, t.symbol, t.instrument, t.setup, out.regime_of.get(t.tid, str(reg.get("trend"))),
-                          t.horizon, at_, anchor, stop_f, theme=t.theme)
+                          t.horizon, at_, anchor, stop_f, theme=t.theme, contrarian=t.contrarian,
+                          target_frac=target_f)
             result = self.sim.run(t.symbol, t.instrument, t.horizon, at_, anchor, stop, target)
             trade.status, trade.reason = result.status, result.reason
             if result.status == "done":
@@ -358,6 +366,10 @@ def report(results: list[DayResult], current: dict, days: list[date]) -> str:
     for trend in sorted({t.regime for t in done}):
         sub = [t for t in done if t.regime == trend]
         lines.append(_line(trend, [t.r for t in sub], [t.pnl for t in sub]))
+    lines.append(" contrarian (against the market regime, tagged with a reason) vs aligned:")
+    for flag, name in ((True, "contrarian"), (False, "aligned")):
+        sub = [t for t in done if t.contrarian is flag]
+        lines.append(_line(name, [t.r for t in sub], [t.pnl for t in sub]))
     lines.append(" by instrument:")
     for inst in sorted({t.instrument for t in done}):
         sub = [t for t in done if t.instrument == inst]
@@ -407,7 +419,8 @@ def detail(results: list[DayResult]) -> str:
 def save(path: Path, results: list[DayResult]) -> None:
     rows = [dict(day=str(t.day), tid=t.tid, symbol=t.symbol, instrument=t.instrument, setup=t.setup, regime=t.regime,
                  horizon=t.horizon, opened=t.opened.isoformat(), anchor=t.anchor, stop_frac=t.stop_frac,
-                 status=t.status, reason=t.reason, r=t.r, pnl=t.pnl) for r in results for t in r.trades]
+                 target_frac=t.target_frac, contrarian=t.contrarian, status=t.status, reason=t.reason, r=t.r,
+                 pnl=t.pnl) for r in results for t in r.trades]
     path.write_text(json.dumps(rows, indent=1), encoding="utf-8")
 
 
@@ -442,11 +455,15 @@ def live_plan(ai: Any, data: PlannerData, llm: Any, now: datetime, stocks: list[
     prices = {s: last_price_before(minutes.get(s, []), now) for s in symbols}
     rows = {s: planner.row_from_daily(s, daily.get(s, []), day, prices.get(s)) for s in symbols}
     regime = planner.regime_inputs(rows["SPY"], data.vix_rows(), day, rows.values())
+    trends = {s: planner.own_trend(r) for s, r in rows.items()}
     user = user_prompt(now, plan="premarket", regime=regime, funds=[rows[s] for s in funds if rows[s].close],
                        stocks=[rows[s] for s in stocks if rows[s].close], free_slots=ai.max_positions, search=True)
     result = llm.scan(system=system_prompt(ai), user=user, tool=tool(list(ai.concentration.themes), False))
     plan = result.structured or {}
     reg = plan.get("regime") or {}
+    market = planner.Market(trend=reg.get("trend"), risk=reg.get("risk"), trends=trends,
+                            defensive=frozenset(cfg.defensive),
+                            inverse=lambda s: (ai.leverage_factors.get(s.upper()) or 1) < 0)
     lines = [f"model {result.model}, {result.searches} search(es), ${float(result.cost_usd):.3f}; regime "
              f"{reg.get('trend')}/{reg.get('risk')}: {str(reg.get('reasoning'))[:300]}"]
     ok = result.structured is not None and reg.get("trend") in planner.TRENDS and reg.get("risk") in planner.RISKS
@@ -458,7 +475,7 @@ def live_plan(ai: Any, data: PlannerData, llm: Any, now: datetime, stocks: list[
     for n, item in enumerate(items[: cfg.max_watchlist]):
         # "now" may be after the close: expiries are checked against the plan as if before the open
         when = planner.at(day, cfg.premarket_time) if now.astimezone(NY).hour >= 16 else now
-        v = planner.validate(item, tid=f"L{n + 1}", now=when, regime_trend=reg.get("trend"), universe=set(symbols),
+        v = planner.validate(item, tid=f"L{n + 1}", now=when, market=market, universe=set(symbols),
                              cfg=cfg, ai=ai, outside_used=sum(1 for t in armed if t.outside_universe), armed=armed,
                              plan="premarket", reference=prices.get(str(item.get("symbol", "")).upper()))
         if v.ok:

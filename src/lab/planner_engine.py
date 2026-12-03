@@ -155,7 +155,8 @@ class PlannerEngine:
         if result.structured is None:
             trader._fault(f"plan {label}: the model returned no plan ({result.stop_reason}); nothing armed")
             return
-        self.apply(structured, now, label, funds + stocks, prices, armed)
+        trends = {r.symbol: planner.own_trend(r) for r in fund_rows + stock_rows}
+        self.apply(structured, now, label, funds + stocks, prices, armed, trends=trends)
 
     def brief_text(self) -> Optional[str]:
         """The research brief feeds every plan (human ruling 2026-12-02, item 8:
@@ -200,12 +201,21 @@ class PlannerEngine:
         return (regime, [rows[s] for s in funds if s in rows and rows[s].close is not None],
                 [rows[s] for s in stocks if rows[s].close is not None], prices)
 
+    def market(self, structured: dict, trends: dict) -> planner.Market:
+        """The regime rules' inputs (ruling 2026-12-02, later, item 2)."""
+        regime = structured.get("regime") or {}
+        factor = getattr(self.trader, "leverage_factor", None)
+        return planner.Market(trend=regime.get("trend"), risk=regime.get("risk"), trends=dict(trends),
+                              defensive=frozenset(self.cfg.defensive),
+                              inverse=(lambda s: factor(s, "etf") < 0) if factor is not None else None)
+
     def apply(self, structured: dict, now: datetime, label: str, universe: list[str], prices: dict,
-              armed: list[Trigger]) -> list[Trigger]:
+              armed: list[Trigger], trends: Optional[dict] = None) -> list[Trigger]:
         """Cancels, updates and new triggers from a plan; returns the newly armed."""
         trader, ai, cfg = self.trader, self.trader.config, self.cfg
         day = now.astimezone(NY).date()
         trend = (structured.get("regime") or {}).get("trend")
+        market = self.market(structured, trends or {})
         replan = label != "premarket"
         by_id = {t.tid: t for t in armed}
         for tid in structured.get("cancel") or []:
@@ -217,7 +227,7 @@ class PlannerEngine:
                 continue
             item = dict(current.as_dict())
             item.update({k: change[k] for k in ("stop_pct", "target_pct", "expires") if change.get(k) is not None})
-            verdict = planner.validate(item, tid=current.tid, now=now, regime_trend=trend,
+            verdict = planner.validate(item, tid=current.tid, now=now, market=market,
                                        universe=set(universe) | {current.symbol}, cfg=cfg, ai=ai,
                                        outside_used=0, armed=[t for t in by_id.values() if t.tid != current.tid],
                                        plan=current.plan, reference=current.reference)
@@ -253,7 +263,7 @@ class PlannerEngine:
                 continue
             # a different setup on an armed symbol and direction replaces it at a re-plan
             old = planner.replaces(item, list(by_id.values())) if replan else None
-            verdict = planner.validate(item, tid=tid, now=now, regime_trend=trend, universe=set(universe), cfg=cfg,
+            verdict = planner.validate(item, tid=tid, now=now, market=market, universe=set(universe), cfg=cfg,
                                        ai=ai, outside_used=outside,
                                        armed=[t for t in by_id.values() if old is None or t.tid != old.tid],
                                        plan=label, reference=prices.get(symbol))
@@ -365,7 +375,8 @@ class PlannerEngine:
         trader._planner_tags = dict(entry_mode="trigger", trigger_id=trigger.tid, plan=trigger.plan,
                                     regime_trend=regime.get("trend"), regime_risk=regime.get("risk"),
                                     trigger_level=str(fire.level), trigger_at=fire.at.isoformat(),
-                                    trigger_price=str(fire.price), trigger_detail=fire.detail)
+                                    trigger_price=str(fire.price), trigger_detail=fire.detail,
+                                    contrarian=trigger.contrarian, contrarian_reason=trigger.contrarian_reason)
         try:
             opened = trader._enter(idea, now, f"trigger {trigger.tid}")
         finally:

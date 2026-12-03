@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any, Optional, Sequence
 from zoneinfo import ZoneInfo
 
-from lab.planner import HORIZONS, INSTRUMENTS, LEVELS, PLAYBOOK, RISKS, TRENDS, Regime, Row, Trigger
+from lab.planner import HORIZONS, INSTRUMENTS, LEVELS, PLAYBOOK, RISKS, TRENDS, Regime, Row, Trigger, own_trend
 
 NY = ZoneInfo("America/New_York")
 TOOL_NAME = "submit_plan"
@@ -35,9 +35,11 @@ EACH TRIGGER
 THE PLAYBOOK - the engine evaluates each rule itself on one-minute bars that have closed, never before {earliest} ET:
 - orb: opening-range breakout. up: a bar closes above the high of the first {or_minutes} minutes with relative volume at least {orb_relvol}x its 20-day average for that time of day; down: below the low.
 - vwap_gap: after a gap of at least {gap_min} at the open. up (a gap DOWN that is reclaimed): a bar has closed below VWAP and a bar now closes above it. down (a gap UP that is rejected): the mirror.
-- trend_pullback: only in the direction of the regime call you make IN THIS PLAN (up in trend_up, down in trend_down). The regime is the MARKET's - your call from SPY, VIX and breadth - not the instrument's own trend: under trend_down there is no up pullback in anything, not even a defensive fund that trends up; under trend_up no down (put) pullback. If your call is range, propose no trend_pullback at all. level: sma20 or vwap. up: a bar dips to within {touch} of the level and a bar then closes back above it; down: the mirror.
+- trend_pullback: only in the direction of the INSTRUMENT'S OWN trend, shown on its row as "own trend": up means above both its 20- and 50-day averages, down below both. level: sma20 or vwap. up: a bar dips to within {touch} of the level and a bar then closes back above it; down (a put): the mirror. Check the row before proposing one: an up pullback only where the row reads "own trend up", a put pullback only where it reads "own trend down"; "own trend none" gets no trend_pullback. level: sma20 or vwap. up: a bar dips to within {touch} of the level and a bar then closes back above it; down: the mirror.
 - failed_breakout: down: price breaks at least {break_min} above the level (prior_high or or_high) and closes back below it within {failed_window} minutes. up: the mirror under prior_low or or_low.
 - catalyst_positioning: a SCHEDULED catalyst still ahead (earnings, a decision, a release) - positioning BEFORE it, never after. Give catalyst, catalyst_date (YYYY-MM-DD, today or later) and entry_time (HH:MM ET): the engine enters at the first bar closing at or after that time.
+- THE MARKET REGIME (your call in this plan) governs every instrument except the defensive ones ({defensive}), which follow their own trend only. Governed means every stock and every equity fund - index and sector funds alike, the staples, health-care and utilities funds (XLP, XLV, XLU) included: they are equity, not defensive here - and options on them.
+  Under trend_down OR risk_off, a long (stock, etf or call) in a governed instrument is allowed only tagged contrarian; under trend_up, a bearish position (a put, or an inverse ETF bought long) only tagged contrarian. If you want such a trigger, set contrarian: true and say why in contrarian_reason; otherwise leave it out. Contrarian trades are measured as their own group.
 - ANTI-CHASE: when a trigger fires more than {anti_chase}x ATR(14) beyond its level in the trade's direction, the engine skips it.
 
 THE UNIVERSE
@@ -76,6 +78,7 @@ def system_prompt(ai: Any) -> str:
         weeks_sessions=ai.horizon_sessions["weeks"], no_entries_after=ai.no_entries_after,
         no_intraday_after=ai.no_intraday_entries_after, min_confidence=ai.min_confidence,
         earliest=p.earliest_trigger, or_minutes=ai.day_trader.opening_range_minutes,
+        defensive=", ".join(p.defensive),
         orb_relvol=f"{p.orb_min_relvol:g}", gap_min=f"{p.gap_min:.1%}", touch=f"{p.touch_tolerance:.1%}",
         break_min=f"{p.break_min:.1%}", failed_window=p.failed_window_minutes, anti_chase=f"{p.anti_chase_atr:g}",
         liquid=p.liquid_stocks, outside=p.outside_universe_per_day, max_positions=ai.max_positions,
@@ -108,9 +111,16 @@ def tool(themes: Sequence[str], replan: bool) -> dict[str, Any]:
             "reasoning": {"type": "string", "description": "One line."},
             "outside_universe": {"type": "string",
                                  "description": "Only for an instrument outside the universe: why it belongs."},
+            "contrarian": {"type": "boolean",
+                           "description": "Decide for EVERY trigger. True when it goes against YOUR regime call in "
+                                          "this plan: a long (stock, etf, call) in a non-defensive instrument while "
+                                          "you call trend_down or risk_off, or a put / inverse fund while you call "
+                                          "trend_up - then contrarian_reason is required. False otherwise."},
+            "contrarian_reason": {"type": "string",
+                                  "description": "Required with contrarian: why this one goes against the regime."},
         },
         "required": ["symbol", "instrument", "direction", "setup", "stop_pct", "target_pct", "horizon", "expires",
-                     "confidence", "theme", "invalidation", "reasoning"],
+                     "confidence", "theme", "invalidation", "reasoning", "contrarian"],
     }
     properties: dict[str, Any] = {
         "regime": {"type": "object", "properties": {
@@ -155,6 +165,16 @@ def user_prompt(now: datetime, *, plan: str, regime: Regime, funds: Sequence[Row
         lines += ["", "HELD POSITIONS (no new trigger on these): " + ", ".join(sorted(set(held)))]
     if traded_today:
         lines += ["ALREADY TRADED TODAY (no new trigger on these): " + ", ".join(sorted(set(traded_today)))]
+    rows = list(funds) + list(stocks)
+    ups = [r.symbol for r in rows if own_trend(r) == "up"]
+    downs = [r.symbol for r in rows if own_trend(r) == "down"]
+    lines += ["", "OWN TRENDS (the only instruments a trend_pullback may use)",
+              f"- up (up pullbacks only): {', '.join(ups) or 'none'}",
+              f"- down (put pullbacks only): {', '.join(downs) or 'none'}",
+              "- every other instrument: no trend_pullback"]
+    lines += ["", "BEFORE YOU ANSWER: your regime call decides contrarian. If you call trend_down or risk_off, every "
+                  "long (stock, etf or call) outside the defensive list is contrarian: tag it with its reason, or "
+                  "leave it out. If you call trend_up, every put or inverse fund is contrarian the same way."]
     lines += ["", SEARCH_LINE if search else NO_SEARCH_LINE.format(as_of=f"{local:%Y-%m-%d %H:%M} ET")]
     if brief:
         lines += ["", brief]

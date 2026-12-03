@@ -276,7 +276,21 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
       - **R-multiples:** R = P&L ÷ dollars at risk at entry (`lab/rmultiple.py`): a stock's or ETF's shares x (fill - its stop), from the actual entry fills; an option's whole premium paid. Where the risk is undefined (no stop, a fill at or through it) R is left unmeasured and counted, never guessed.
       - R is reported on the scoreboard (an `avg R` column on every trade row, and a PER UNIT OF RISK section by instrument, options against stocks and ETFs, and funds against single names, each with its share of NAV at risk a trade and the measured ratio), on the Friday card, in the stop-chasing setup, entry and extension splits, in the fund shadow's as-traded split, and in the monthly review (every trade, every group, a risk-at-entry fact, and the sizing rule in its rules list, which says "several times" and leaves the measured ratio to the facts).
       - Options, stocks and funds are compared per unit of risk, not in dollars.
-  - **PLAN AHEAD, STRIKE FAST: planner mode (human ruling 2026-12-02, night). BUILT 2026-12-02 and OFF (`lab.yaml ai_trader.planner.enabled: false`) until the human rules on the switch, after its history replay and golden replay.** Paper AI trader first; the live mirror copies its entries as usual. Off, every scan, prompt and entry is as before. Modules: `lab/planner.py` (pure rules), `planner_prompts.py`, `planner_data.py`, `planner_engine.py`, `planner_replay.py`.
+  - **PLAN AHEAD, STRIKE FAST: planner mode (human ruling 2026-12-02, night). BUILT 2026-12-02; SWITCHED ON from the 2026-12-03 session (human ruling 2026-12-02, later, item 1): `planner.enabled: true`, `regime_start: 2026-12-03` (results partitioned from it).** Paper AI trader first; the live mirror copies its entries as usual. With the planner off, every scan, prompt and entry is as before.
+    - **The brief A/B ENDED at the switch** (`brief_mode: off`); the brief keeps feeding every plan. Final results, 2026-10-16 to the 2026-12-02 close:
+
+      | Arm | Passes | Ideas | Ideas a pass | Taken | Off the shortlist | Closed | Won | Mean on cost | Mean R | Net |
+      |---|---|---|---|---|---|---|---|---|---|---|
+      | Brief | 57 | 43 | 0.75 | 15 | 65% | 12 | 4 | +15.40% | −0.16 | +$212 |
+      | Control | 71 | 96 | 1.35 | 46 | 85% | 43 | 13 | −2.71% | −0.02 | −$5,110 |
+
+      The flag stood throughout: the brief arm proposed notably fewer ideas. Neither arm leads per unit of risk; the brief arm's mean on cost comes from a few options.
+    - **Trend direction and the market regime (same ruling, item 2):**
+      - A trend pullback follows the **instrument's own trend**: price against its 20- and 50-day averages, up above both, down below both, none otherwise (then no trend pullback).
+      - **The market regime governs equity-beta instruments** (stocks, equity index and sector ETFs, options on them). A long against a trend_down OR risk_off call, or a bearish position (a put, or an inverse fund) against a trend_up call, is allowed only tagged `contrarian` with a stated reason. Contrarian trades are reported as their own group (scoreboard, replay).
+      - **Defensive instruments follow their own trend only.** `planner.defensive`: GLD IAU SLV TLT IEF SHY TIP BIL SGOV (my reading of "GLD, TLT and similar").
+      - Reading: anything not on the defensive list is governed, the reading that asks more.
+    - Readings confirmed by the same ruling (item 3): every reading listed under this item. Modules: `lab/planner.py` (pure rules), `planner_prompts.py`, `planner_data.py`, `planner_engine.py`, `planner_replay.py`.
     1. **Pre-market plan at 09:21 ET.** The unit already starts at 09:20, inside the ruling's 09:00-09:25 window, so no new unit or timer is needed. One model pass, with search, writes two things:
        - a **regime call** (trend_up / trend_down / range; risk_on / risk_off) from computed inputs: SPY against its 20- and 50-day averages and its 5-day move; the VIX close and its change; SPY's price at plan time against the prior close; and breadth, meaning the share of this system's own universe that closed up, and that sits above its 20-day average, on the prior day (there is no market-wide breadth feed);
        - a **watchlist of at most 8 triggers.** Each names a setup, a direction, a named level where the setup takes one, stop and target as % distances with target at least 2x stop, an expiry, an invalidation, a theme, a confidence and one line of reasoning.
@@ -376,6 +390,20 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
   - An option only when one contract fits the premium cap; otherwise skip and log. **TEMPORARY, superseded while the account is too small for typical contracts (human ruling 2026-11-09; see "Options, temporary" below).**
   - Fractional shares where the venue supports them.
   - Leveraged and inverse ETFs are NOT allowed (skip and log).
+    - **AMENDMENT (human ruling 2026-12-02, later, item 4): 1x inverse index funds as put stand-ins.** A paper put on SPY, QQQ, IWM or DIA whose one contract does not fit the live premium cap may be bought as the index's 1x inverse fund: SPY → SH, QQQ → PSQ, IWM → RWM, DIA → DOG (`live_mirror.INVERSE_STAND_INS`, fixed in code).
+      - **Sizing:** the same 2% of live equity at risk, inside the 18.75% cap.
+      - **Levels:** the paper put's UNDERLYING stop and target become fractional moves of the underlying from its price at entry (stop a above, target b below). They are applied in mirror to the fund's fill: stop a below, target b above.
+      - **Exits:** on the paper put's close, that stop or target (the fund's bid, else the last trade), the intraday close, or past its horizon.
+      - **Still prohibited live:**
+        - leveraged (2x/3x) funds;
+        - a paper entry made directly in an inverse fund (my reading: the funds are allowed only as stand-ins);
+        - a put on any other underlying (skipped, as before).
+      - `live_mirror.inverse_proxy_enabled`, **OFF until the human has seen the dry run**.
+      - Dry run (`python -m lab inverse-dryrun`, 2026-12-02, equity $976):
+        - the planner replay's two index puts became PSQ, and each stand-in's R matched the put's own R exactly (+0.32R, +2.50R; $+13.53 in all);
+        - the replay's MRNA and SMH puts have no stand-in;
+        - the paper AI trader's own index puts became SH (+2.33R) and PSQ (−1.00R).
+        - The cap binds every time (about $170 a position), so a stand-in risks about 0.3-0.4% of equity, as the stock proxies do.
   - A 12% kill switch on starting equity, and a 4% daily loss limit.
   - **The daily loss limit's baseline is the PRIOR SESSION'S CLOSE equity** (human ruling 2026-11-12, item 5, the less-risk reading): the broker's cash plus each holding at its prior regular close (Robinhood's split-adjusted previous close when its date is the prior session, else that session's last regular trade, else the current price with a yellow card), plus today's flows. Before it, the baseline was the broker's equity read at 09:30, which on 2026-11-12 already held part of the overnight gap ($1,028.44 against a $1,037.60 close).
 - **Constraint #4 governs:** the live process trades real money only in its own unit, after the human has done what Constraint #4 requires there. Every other process stays paper. The agent sets nothing.

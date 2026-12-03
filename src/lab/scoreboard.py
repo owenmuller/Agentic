@@ -628,6 +628,10 @@ def planner_lines(events: list[dict], start: Optional[date] = None) -> tuple[lis
     lines.append(" by regime call (trend / risk at arming):")
     for regime, rs in sorted(group(lambda p: f"{p.get('regime_trend')} / {p.get('regime_risk')}").items()):
         lines.append(f"  {regime}: {len(rs)} closed, {rmultiple.summary(rs)}")
+    # contrarian trades, against the market regime with a stated reason, are their own group (ruling 2026-12-02, later)
+    lines.append(" contrarian (against the market regime) vs aligned:")
+    for name, rs in sorted(group(lambda p: "contrarian" if p.get("contrarian") else "aligned").items()):
+        lines.append(f"  {name}: {len(rs)} closed, {rmultiple.summary(rs)}")
     armed = [e for e in events if e.get("event") == "trigger_armed" and on_or_after(e)]
     done: dict[str, int] = {}
     for e in events:

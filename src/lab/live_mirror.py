@@ -64,6 +64,11 @@ NY = ZoneInfo("America/New_York")
 ZERO = Decimal("0")
 CENTS = Decimal("0.01")
 SHARE_STEP = Decimal("0.000001")
+#: The 1x inverse index funds that may stand in for a put on their own index
+#: that does not fit the premium cap (human ruling 2026-12-02, later, item 4).
+#: Fixed by the ruling: leveraged (2x/3x) funds stay prohibited live, and a
+#: paper entry IN one of these funds is still skipped (the stand-in reading).
+INVERSE_STAND_INS = {"SPY": "SH", "QQQ": "PSQ", "IWM": "RWM", "DIA": "DOG"}
 SLEEVE = Sleeve.AGGRESSIVE
 #: The live option round trip's position (temporary option ruling 2026-11-09).
 OPTION_RT_PID = "option-round-trip"
@@ -1366,6 +1371,10 @@ class LiveMirror:
             if copy in ("native", "proxy"):
                 # the paper option's own UNDERLYING levels (0 = none: the paper close and the backstops exit it)
                 stop, target = _d(extra.get("stop")), _d(extra.get("target"))
+            elif copy == "inverse":
+                # the put's underlying levels translated to the fund's fill (ruling 2026-12-02, later, item 4)
+                stop = (price * (1 - _d(extra.get("stop_fraction")))).quantize(CENTS, ROUND_UP)
+                target = (price * (1 + _d(extra.get("target_fraction")))).quantize(CENTS, ROUND_DOWN)
             else:
                 stop = (price * (1 - _d(plan.get("stop_pct")) / 100)).quantize(CENTS)
                 target = (price * (1 + _d(plan.get("target_pct")) / 100)).quantize(CENTS)
@@ -1373,9 +1382,12 @@ class LiveMirror:
                         "stop": str(stop), "target": str(target), "horizon": plan.get("horizon"),
                         "opened": self._today().isoformat(), "copy": copy, "entry_fees": str(done["fees"]),
                         "cost": str(done["filled"] * price * multiplier)}
-            if copy in ("native", "proxy"):
+            if copy in ("native", "proxy", "inverse"):
                 position.update(instrument=plan.get("instrument"), underlying=extra.get("underlying"),
                                 paper_occ=plan.get("occ"), expiry=extra.get("expiry"))
+            if copy == "inverse":
+                position.update(underlying_stop=extra.get("underlying_stop"),
+                                underlying_target=extra.get("underlying_target"))
             if copy == "native":
                 position.update(option_id=extra.get("option_id"), multiplier=multiplier,
                                 min_ticks=extra.get("min_ticks") or {}, quote_bid=extra.get("quote_bid"),
@@ -1387,8 +1399,13 @@ class LiveMirror:
             unit = "a contract" if copy == "native" else "a share"
             what = {"native": "the paper option itself",
                     "proxy": f"a proxy for the paper's {plan.get('occ')} call (the option does not fit the premium cap)",
+                    "inverse": (f"a 1x inverse stand-in for the paper's {plan.get('occ')} put (the option does not "
+                                f"fit the premium cap)"),
                     "stock": "the paper AI trader"}[copy]
-            levels = (f"underlying stop {stop}, target {target}" if copy in ("native", "proxy") and stop > 0
+            levels = (f"stop {stop}, target {target} (the put's {extra.get('underlying')} stop "
+                      f"{extra.get('underlying_stop')} and target {extra.get('underlying_target')}, translated)"
+                      if copy == "inverse" else
+                      f"underlying stop {stop}, target {target}" if copy in ("native", "proxy") and stop > 0
                       else "exits with the paper option" if copy == "native" else f"stop {stop}, target {target}")
             self._card(f"bought {working['symbol']}", cards.GOOD, [
                 f"Mirrored {what}: {done['filled']} {working['symbol']} at {price} {unit}"
@@ -1755,7 +1772,13 @@ class LiveMirror:
                                "quote_ask": str(live["ask"])}
         over = f"{cost}, above the {cards.usd(float(budget))} premium cap"
         if right == "put":
-            return None, f"{over}; a put that does not fit is skipped (no shorting, no inverse ETFs live)", {}
+            stand_in = INVERSE_STAND_INS.get(underlying.upper())
+            if stand_in is None:
+                return None, (f"{over}; a put that does not fit is skipped (no shorting; only puts on "
+                              f"{', '.join(INVERSE_STAND_INS)} have a 1x inverse stand-in)"), {}
+            if not self.config.inverse_proxy_enabled:
+                return None, f"{over}; the inverse stand-in ({stand_in}) is off until its dry run is reviewed", {}
+            return self._size_inverse(plan, underlying, stand_in, expiration, over, equity, budget)
         if not self.config.option_proxy_enabled:
             return None, f"{over}; the call proxy is off until its method is approved", {}
         return self._size_proxy(plan, underlying, expiration, over, equity, budget)
@@ -1782,6 +1805,37 @@ class LiveMirror:
             return None, f"{over}; as a proxy, {why}", {}
         return order, "", {"copy": "proxy", "underlying": underlying, "expiry": expiration.isoformat(),
                            "stop": str(stop), "target": str(target)}
+
+    def _size_inverse(self, plan: dict, underlying: str, stand_in: str, expiration: date, over: str,
+                      equity: Decimal, budget: Decimal):
+        """A put too dear for the account, bought as its index's 1x inverse
+        fund (human ruling 2026-12-02, later, item 4): the paper put's
+        UNDERLYING stop and target become fractional moves of the underlying
+        from its price now (stop a above, target b below), applied in mirror to
+        the fund (stop a below its fill, target b above); the same 2% of
+        equity at risk to that stop, inside the position cap. Out on the paper
+        put's close, that stop or target, the intraday close or past horizon."""
+        ubid, uask, ulast = self._quote(underlying)
+        tight = ubid > 0 and uask >= ubid and (uask - ubid) / ((uask + ubid) / 2) <= Decimal("0.02")
+        price = (ubid + uask) / 2 if tight else ulast
+        stop, target = _d(plan.get("stop")), _d(plan.get("target"))
+        if price <= 0 or stop <= 0 or target <= 0:
+            return None, f"{over}; no usable {underlying} price or paper levels to translate", {}
+        if price >= stop:
+            return None, f"{over}; {underlying} at {price} is already at or above the paper put's stop {stop}", {}
+        if price <= target:
+            return None, f"{over}; {underlying} at {price} is already at or below the paper put's target {target}", {}
+        adverse, favourable = stop / price - 1, 1 - target / price
+        bid, ask, _ = self._quote(stand_in)
+        if ask <= 0:
+            return None, f"{over}; no live quote for the stand-in {stand_in}", {}
+        order, why = self._equity_buy(stand_in, ask, budget / (ask * adverse), equity)
+        if order is None:
+            return None, f"{over}; as the inverse stand-in {stand_in}, {why}", {}
+        return order, "", {"copy": "inverse", "underlying": underlying, "expiry": expiration.isoformat(),
+                           "stop_fraction": str(adverse), "target_fraction": str(favourable),
+                           "underlying_price": str(price), "underlying_stop": str(stop),
+                           "underlying_target": str(target)}
 
     # -- the day's card (item 6) -----------------------------------------------------------
 
@@ -1813,7 +1867,8 @@ class LiveMirror:
         the skips with their reasons."""
         copies = self.e.get("copies_today", [])
         closed = self.e.get("closed_today", [])
-        labels = {"stock": "Stock and ETF copies", "native": "Native option copies", "proxy": "Call proxies"}
+        labels = {"stock": "Stock and ETF copies", "native": "Native option copies", "proxy": "Call proxies",
+                  "inverse": "Inverse stand-ins for puts"}
         rows = []
         for kind, label in labels.items():
             opened = [c["symbol"] for c in copies if c.get("copy") == kind]
@@ -1822,7 +1877,7 @@ class LiveMirror:
             rows.append(f"{label}: {len(opened)} opened" + (f" ({', '.join(opened)})" if opened else "")
                         + f", {len(shut)} closed" + (f" for {cards.usd(float(pnl), signed=True)}" if shut else "") + ".")
         for c in closed:
-            if c.get("copy") != "proxy":
+            if c.get("copy") not in ("proxy", "inverse"):
                 continue
             cost, proceeds, done = _paper_trade(self.paper_ledger, c["pid"])
             live_cost = _d(c.get("cost"))

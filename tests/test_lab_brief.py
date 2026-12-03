@@ -169,7 +169,9 @@ def test_the_core_prompt_stays_fenced_with_the_brief_appended(tmp_path):
     assert fenced.rstrip().endswith(brief.END)
 
 
-def test_the_shipped_brief_is_the_ruled_ab():
-    # human ruling 2026-10-15 (second): an A/B, half the passes, from 2026-10-16
+def test_the_shipped_brief_ab_has_ended_and_the_brief_feeds_the_planner():
+    # the A/B ran from 2026-10-16 (ruling 2026-10-15, second) and ENDED with the planner
+    # switch (human ruling 2026-12-02, later, item 1); the brief still feeds every plan
     shipped = LabConfig.load().ai_trader
-    assert shipped.brief_mode == "ab" and shipped.brief_ab_share == 0.5
+    assert shipped.brief_mode == "off" and shipped.planner.enabled
+    assert shipped.brief_ab_share == 0.5          # the share the A/B ran at, kept for the record

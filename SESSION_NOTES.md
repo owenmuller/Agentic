@@ -4167,6 +4167,38 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-02 (after midnight ET prep) — Rulings: planner ON from 12-03; own-trend pullbacks and the contrarian tag; inverse stand-ins built
+
+**Rulings (human, 2026-12-02, later):**
+1. Planner ON from the next session, results partitioned, the brief A/B ended with its results recorded; the brief keeps feeding every plan.
+2. A trend pullback follows the instrument's own trend. The market regime governs equity-beta instruments, with a contrarian tag and reason to go against it, and contrarian trades reported as their own group. Defensive instruments follow their own trend only.
+3. All other planner readings confirmed.
+4. The live mirror may use 1x inverse index funds as stand-ins for dear index puts. Leveraged funds stay prohibited. A dry run comes before enabling.
+
+**Done:**
+- Config: `planner.enabled: true`, `regime_start: 2026-12-03`, `brief_mode: off`, and `planner.defensive` (GLD IAU SLV TLT IEF SHY TIP BIL SGOV).
+- The brief A/B's final table is in CLAUDE.md. Brief arm: 12 closed, −0.16R, +$212. Control: 43 closed, −0.02R, −$5,110.
+- Own trend: above both the 20- and 50-day averages is up, below both is down, otherwise none. Each universe row shows it to the model.
+- `planner.Market` carries the regime rules. Contrarian rides on the trigger and the position, and is its own group on the scoreboard and in the replay.
+- Prompt: the regime paragraph names the equity sector funds (XLP, XLV, XLU) as governed, since round-4 golden runs treated them as defensive. It also says to check each row's own trend before proposing a pullback.
+- Live mirror: `INVERSE_STAND_INS`, `_size_inverse`, translated levels at the fill, and a daily-card row.
+- `inverse_proxy_enabled` stays **false** until the human has seen the dry run. Real money, and "before enabling" may mean the human reviews it.
+- Inverse dry run: see the CLAUDE.md amendment. Both replayed QQQ puts translated exactly (+0.32R, +2.50R).
+- Scan-mode tests pin `planner.enabled: false` in their base config (`tests/test_lab_ai.py CFG`).
+- **Golden replay on the item-2 prompt:**
+
+  | Round | Runs passed | Live, with search | Spend |
+  |---|---|---|---|
+  | 4 | stopped, prompt superseded | | |
+  | 5 | 3 of 12 | 3 of 3 | $1.95 |
+  | 6 | **7 of 12** | 2 of 3 | $1.93 |
+
+  - Round 5: the model never used the contrarian tag, and GLD pullbacks were proposed where its own trend reads none.
+  - Changes before round 6: `contrarian` is required on every trigger; the user prompt lists the OWN TRENDS (up / down) and ends with a "before you answer" regime reminder. Round 6 armed 13 contrarian-tagged triggers.
+  - All remaining failures are triggers the engine REFUSES, never armed: untagged longs on days the model calls trend_down/risk_on (my reading: "risk-off/trend-down" means EITHER one, the stricter); one GLD pullback with own trend none; one live run with three ~40% stops (premium-sized?) refused by the stop bound.
+  - Shipped on the human's switch ruling, with this reported.
+- **Not yet done:** the monthly review's rules list doesn't describe the planner. That's a prompt change with its own golden replay, due before the January review.
+
 ### 2026-12-02 (late night) — Planner mode built (OFF); golden 9/12; 20-session replay
 
 **Built** per the human's PLAN AHEAD, STRIKE FAST ruling (CLAUDE.md § AI trader, planner mode). OFF in config; deployed (ec98298) so the code is live but inert.

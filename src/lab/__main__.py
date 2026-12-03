@@ -1325,6 +1325,37 @@ def planner_golden(runs: int, live: bool) -> int:
     return 1 if failed else 0
 
 
+def inverse_dryrun(replay_path: str, equity_text: str) -> int:
+    """Read-only (human ruling 2026-12-02, later, item 4): the live mirror's
+    1x inverse stand-in applied to the planner replay's bearish trades, and
+    the paper AI trader's own index puts since 2026-10-13, at live equity."""
+    from decimal import Decimal
+
+    from execution.market_data import AlpacaMinuteBars
+    from lab import inverse_dryrun as dry
+
+    config, _data, _calendar, sim, events, closers = _planner_parts("inverse dry run calendar")
+    minute = closers[0] if isinstance(closers[0], AlpacaMinuteBars) else AlpacaMinuteBars()
+    path = Path(replay_path)
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    detail_path = path.with_suffix(".txt")
+    detail = detail_path.read_text(encoding="utf-8") if detail_path.exists() else ""
+    cases = dry.from_replay(rows, detail) + dry.from_paper(events, date_from("2026-10-13"))
+    equity = Decimal(equity_text)
+    try:
+        results = dry.run(cases, lambda s, a, b: minute.bars(s, a, b, "sip"), sim, equity)
+    finally:
+        for closer in closers:
+            closer.close()
+    text = dry.report(results, equity)
+    print(text)
+    out = Path.home() / "agentic-scratch" / "planner" / "inverse-dryrun.txt"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    print(f"(saved to {out})")
+    return 0
+
+
 def day_trader_dryrun(day_text: str, with_confirm: bool, golden_out: Optional[str]) -> int:
     """Read-only (human ruling 2026-11-16): the day-trader rules replayed on a
     day's REAL AI-trader ideas - which would have been refused, which turned
@@ -1419,6 +1450,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("planner-replay")
     p.add_argument("--sessions", type=int, default=20)
     p.add_argument("--out")
+    p = sub.add_parser("inverse-dryrun")
+    p.add_argument("--replay", required=True)
+    p.add_argument("--equity", default="976")
     p = sub.add_parser("planner-golden")
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--live", action="store_true")
@@ -1443,6 +1477,8 @@ def main(argv: list[str] | None = None) -> int:
         return planner_replay(args.sessions, args.out)
     if args.command == "planner-golden":
         return planner_golden(args.runs, args.live)
+    if args.command == "inverse-dryrun":
+        return inverse_dryrun(args.replay, args.equity)
     if args.command == "review-shadows":
         return review_shadows()
     if args.command == "monthly-review":
