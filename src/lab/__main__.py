@@ -410,7 +410,18 @@ def run_session(name: str) -> int:
                 print(f"LAB {name}: no session today (next open {opens.isoformat()})")
                 return 0
             if planning:
-                # the pre-market plan (ruling 2026-12-02): written before the open
+                # the pre-market plan (ruling 2026-12-02): written before the open, at its
+                # time (09:21) - the unit starts at 09:20, so it waits for it first
+                from lab.planner import premarket_wait
+
+                plan_at = datetime.combine(
+                    now.astimezone(reports.NY).date(),
+                    datetime.strptime(config.ai_trader.planner.premarket_time, "%H:%M").time(), tzinfo=reports.NY)
+                wait = premarket_wait(datetime.now(timezone.utc), plan_at, opens)
+                if wait > 0:
+                    print(f"LAB {name}: waiting {wait:.0f}s for the pre-market plan at "
+                          f"{config.ai_trader.planner.premarket_time} ET")
+                    _time.sleep(wait)
                 guarded(trader.premarket, "pre-market plan")
             print(f"LAB {name}: waiting for the open at {opens.isoformat()}")
             _time.sleep(max(0.0, (opens - datetime.now(timezone.utc)).total_seconds()))

@@ -33,7 +33,23 @@ for r in refused:
     print(f"  refused {(r.get('item') or {}).get('symbol')}: {r.get('reason')}")
 for f in faults:
     print(f"  FAULT: {f.get('message')}")
-if not passes or faults:
-    print("PROBLEM: " + ("no plan pass today" if not passes else f"{len(faults)} fault(s)"))
+problems = []
+if not passes:
+    problems.append("no plan pass today")
+if faults:
+    problems.append(f"{len(faults)} fault(s)")
+# --before HH:MM (2026-12-07): the pre-market plan must be written before that time ET
+if "--before" in sys.argv:
+    limit = sys.argv[sys.argv.index("--before") + 1]
+    pre = [p for p in passes if p.get("scan") == "premarket"]
+    if not pre:
+        problems.append("no pre-market plan today")
+    else:
+        written = datetime.fromisoformat(pre[0]["at"]).astimezone(NY)
+        print(f"pre-market plan written at {written:%H:%M:%S} ET (must be before {limit})")
+        if f"{written:%H:%M}" >= limit:
+            problems.append(f"the pre-market plan was written at {written:%H:%M:%S} ET, not before {limit}")
+if problems:
+    print("PROBLEM: " + "; ".join(problems))
     sys.exit(1)
 print(f"OK: {len(passes)} plan pass(es), {len(armed)} armed, {len(refused)} refused")

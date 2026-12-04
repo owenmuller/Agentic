@@ -94,6 +94,20 @@ def _text(element: Optional[ET.Element]) -> str:
     return (element.text or "").strip()
 
 
+def _iso_date(raw: str) -> str:
+    """A transaction date as YYYY-MM-DD, or "" when it is not one. Filers may
+    append a zone offset ("2026-12-01-05:00"), which ``date.fromisoformat``
+    refuses: the purchase then failed its own window test, its cluster came
+    back empty and the item builder raised IndexError (2026-11-03/06/16,
+    2026-12-03), blinding the source for that poll."""
+    head = (raw or "").strip()[:10]
+    try:
+        date.fromisoformat(head)
+    except ValueError:
+        return ""
+    return head
+
+
 def _find(root: ET.Element, name: str) -> Optional[ET.Element]:
     for element in root.iter():
         if _local(element.tag) == name:
@@ -239,7 +253,7 @@ def parse_ownership_document(xml_text: str) -> Optional[_ParsedFiling]:
             price = float(_text(_find(txn, "transactionPricePerShare")) or 0)
         except ValueError:
             price = 0.0  # footnoted price: contributes zero, fewer signals
-        when = _text(_find(txn, "transactionDate"))
+        when = _iso_date(_text(_find(txn, "transactionDate")))
         if is_purchase:
             shares_total += shares
             amount_total += shares * price
@@ -727,6 +741,9 @@ class Form4InsiderFetcher(EdgarFetcherBase):
         insiders: set[str],
         c_suite_single: bool = False,
     ) -> RawItem:
+        # the purchase is always in its own cluster, whatever the window test said
+        if purchase not in cluster:
+            cluster = [purchase, *cluster]
         ordered = sorted(cluster, key=lambda event: event.transaction_date)
         earliest = ordered[0].transaction_date
         lines = [

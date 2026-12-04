@@ -415,3 +415,14 @@ def test_a_replan_trigger_with_a_different_setup_replaces_the_armed_one_only_whe
     assert [t.setup for t in eng.armed(DAY)] == ["trend_pullback"]
     done = trader.account.ledger.events(["trigger_done"])
     assert done[-1]["outcome"] == "cancelled" and "replaced by" in done[-1]["detail"]
+
+
+def test_the_pre_open_step_waits_for_the_plan_time_and_never_past_the_open():
+    # 2026-12-03/04: the unit started at 09:20:00, found the 09:21 plan not yet due and
+    # wrote it at the first tick after the open (09:31)
+    opens, plan_at = OPEN, planner.at(DAY, "09:21")
+    assert planner.premarket_wait(planner.at(DAY, "09:20"), plan_at, opens) == 60
+    assert planner.premarket_wait(planner.at(DAY, "09:21"), plan_at, opens) == 0
+    assert planner.premarket_wait(planner.at(DAY, "09:25"), plan_at, opens) == 0
+    late_open = planner.at(DAY, "09:20") + timedelta(seconds=30)            # never waits past the open
+    assert planner.premarket_wait(planner.at(DAY, "09:20"), plan_at, late_open) == 30

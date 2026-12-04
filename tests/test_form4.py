@@ -675,3 +675,21 @@ def test_a_failed_document_fetch_stays_unseen_and_is_retried(source):
     assert any("could not be fetched" in message for _, message, _ in datahealth.held())
     items = fetcher(source)  # the next poll lists it again and reads it
     assert len(items) == 1 and items[0].fields["ticker"] == SYMBOL
+
+
+def test_a_transaction_date_with_a_zone_offset_is_read_as_its_date():
+    """2026-12-03 (and 11-03/06/16): a date like 2026-08-25-05:00 failed the
+    purchase's own window test, its cluster came back empty and the item
+    builder raised IndexError, failing the whole poll."""
+    zoned = form4_xml("0001111111", "Avery Cfo", txn_date="2026-08-25-05:00")
+    assert parse_ownership_document(zoned).purchase_date == "2026-08-25"
+    junk = form4_xml("0001111111", "Avery Cfo", txn_date="see footnote")
+    assert parse_ownership_document(junk).purchase_date is None
+
+
+def test_a_zoned_filing_emits_its_item_instead_of_failing_the_poll(source):
+    zoned = ("0001111111-26-000099", "0001111111", "2026-08-27",
+             form4_xml("0001111111", "Avery Cfo", txn_date="2026-08-25-05:00"))
+    fetcher, _ = fetcher_with([zoned])
+    items = fetcher(source)
+    assert len(items) == 1 and items[0].fields["transaction_date"] == "2026-08-25"

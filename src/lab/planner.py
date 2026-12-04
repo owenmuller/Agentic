@@ -97,6 +97,16 @@ def at(day: date, hhmm: str) -> datetime:
     return datetime.combine(day, dtime.fromisoformat(hhmm), NY)
 
 
+def premarket_wait(now: datetime, plan_at: datetime, opens: datetime) -> float:
+    """Seconds the pre-open step waits before the pre-market plan: until the
+    plan time, never past the open, none once the time has passed. The unit
+    starts at 09:20:00; before this (2026-12-03/04) it tried the plan at once,
+    found it not yet due, and the plan ran at the first tick after the open."""
+    if now >= plan_at:
+        return 0.0
+    return max(0.0, (min(plan_at, opens) - now).total_seconds())
+
+
 def direction_of(instrument: str) -> str:
     """The chart a trigger watches moves this way for the trade to win."""
     return "down" if instrument == "put" else "up"
