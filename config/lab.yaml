@@ -320,9 +320,9 @@ ai_trader:
     anti_chase_atr: 1.0          # the ruling: a trigger more than 1x ATR beyond its level is skipped
     stale_fire_minutes: 3
     watch_seconds: 5
-    # THE OVERNIGHT PREP CYCLE (human ruling 2026-12-04): OFF until its golden replay and dry run
-    # are reviewed and the human installs agentic-lab-ai-prep and the AI trader timer at 08:40.
-    prep_enabled: false
+    # THE OVERNIGHT PREP CYCLE (human ruling 2026-12-04): golden 4/4 and the dry run reviewed;
+    # the human installed agentic-lab-ai-prep and the AI trader timer at 08:40 (2026-12-04).
+    prep_enabled: true           # ON by reviewed commit 2026-12-04 (human ruling: units installed); first draft Fri 18:30 for Mon 12-07
     morning_time: "08:45"
     gap_band: 0.005              # an open 0.5% from the close is a gap
     max_scenarios: 12

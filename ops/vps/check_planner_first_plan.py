@@ -38,17 +38,37 @@ if not passes:
     problems.append("no plan pass today")
 if faults:
     problems.append(f"{len(faults)} fault(s)")
-# --before HH:MM (2026-12-07): the pre-market plan must be written before that time ET
+# --before HH:MM (2026-12-07): the day's first plan must be written before that time ET.
+# With the overnight prep cycle (ruling 2026-12-04) it must be the MORNING UPDATE when a
+# draft for today exists; the 09:21 plan is the right path only when there is none.
 if "--before" in sys.argv:
     limit = sys.argv[sys.argv.index("--before") + 1]
+    draft_path = Path.home() / "Agentic" / "data-lab" / "ai-prep" / f"draft-{today.isoformat()}.json"
+    draft = json.loads(draft_path.read_text(encoding="utf-8")) if draft_path.exists() else None
+    morning = [p for p in passes if p.get("scan") == "morning"]
     pre = [p for p in passes if p.get("scan") == "premarket"]
-    if not pre:
-        problems.append("no pre-market plan today")
+    if draft is not None:
+        print(f"draft for {today}: written {draft.get('written_at', '?')[:16]} UTC, "
+              f"{len(draft.get('scenarios') or [])} scenario(s); expected path: the morning update")
+        wanted, label = morning, "morning update"
+        if pre and not morning:
+            problems.append("a draft existed but the plan came from the 09:21 fallback: the morning update failed")
     else:
-        written = datetime.fromisoformat(pre[0]["at"]).astimezone(NY)
-        print(f"pre-market plan written at {written:%H:%M:%S} ET (must be before {limit})")
+        print(f"no draft for {today}: expected path: the 09:21 fallback plan")
+        wanted, label = pre, "09:21 fallback plan"
+    if not wanted:
+        problems.append(f"no {label} today")
+    else:
+        written = datetime.fromisoformat(wanted[0]["at"]).astimezone(NY)
+        print(f"{label} written at {written:%H:%M:%S} ET (must be before {limit}); "
+              f"live branches {wanted[0].get('live_branches') or '-'}")
         if f"{written:%H:%M}" >= limit:
-            problems.append(f"the pre-market plan was written at {written:%H:%M:%S} ET, not before {limit}")
+            problems.append(f"the {label} was written at {written:%H:%M:%S} ET, not before {limit}")
+    origins = {}
+    for a in armed:
+        origin = (a.get("trigger") or {}).get("origin") or "?"
+        origins[origin] = origins.get(origin, 0) + 1
+    print(f"armed by origin: {origins or 'none'}")
 if problems:
     print("PROBLEM: " + "; ".join(problems))
     sys.exit(1)

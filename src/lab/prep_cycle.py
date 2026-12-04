@@ -200,13 +200,15 @@ class PrepCycle:
 
     # -- the overnight watch --------------------------------------------------------------------
     def watch(self, now: datetime, session: Optional[date] = None, *, feed: str = "sip",
-              draft: Optional[dict] = None) -> prep.Watch:
-        """No model: moves since the last close, earnings results, headlines; flags."""
+              draft: Optional[dict] = None, universe: Optional[tuple[list[str], list[str]]] = None) -> prep.Watch:
+        """No model: moves since the last close, earnings results, headlines; flags.
+        ``universe``: given by the AI trader's morning update, which must never
+        write the prep unit's tree (its universe cache)."""
         session = session or target_session(self.calendar, now)
         draft = draft if draft is not None else (prep.load_draft(self.directory, session) or {})
         last = session_before(self.calendar, session)
         close = self.calendar.session(last).close
-        funds, stocks = self.universe(session)
+        funds, stocks = universe if universe is not None else self.universe(session)
         symbols = list(dict.fromkeys(funds + stocks))
         daily = self.data.daily(symbols, session)
         rows = {s: planner.row_from_daily(s, daily.get(s, []), session) for s in symbols}
@@ -232,10 +234,11 @@ class PrepCycle:
                                         "eps_estimate": r.get("epsEstimate")})
         except Exception as error:  # noqa: BLE001
             out.gaps.append(f"earnings results unavailable ({str(error)[:100]})")
-        try:
-            out.headlines = self.data.news(symbols, close, now)
-        except Exception as error:  # noqa: BLE001
-            out.gaps.append(f"headlines unavailable ({type(error).__name__})")
+        if now > close:   # before the close there is no overnight yet (smoke test 2026-12-04: HTTP 400)
+            try:
+                out.headlines = self.data.news(symbols, close, now)
+            except Exception as error:  # noqa: BLE001
+                out.gaps.append(f"headlines unavailable ({type(error).__name__})")
         out.flags = prep.flag_scenarios(out, draft.get("scenarios") or [], self.cfg.watch_flag_atr)
         for gap in out.gaps:
             self._report(SOURCE, f"overnight watch for {session}: {gap}")

@@ -326,7 +326,7 @@ class PlannerEngine:
             funds, stocks = self.universe(day)
             regime, fund_rows, stock_rows, prices = self.inputs(now, funds, stocks, intraday=False)
             cycle = PrepCycle(ai, self.data, trader.llm, trader.calendar, directory, ai_events=lambda: [])
-            watch = cycle.watch(now, day, feed="iex", draft=draft)
+            watch = cycle.watch(now, day, feed="iex", draft=draft, universe=(funds, stocks))
         except Exception as error:  # noqa: BLE001 - no inputs: the fallback plan, never a guess
             trader._fault(f"morning update: the inputs failed ({type(error).__name__}: {str(error)[:200]}); "
                           f"the 09:21 plan runs instead")

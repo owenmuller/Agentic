@@ -121,7 +121,7 @@ def test_the_one_cap_counts_plan_passes_and_the_evening_pass_for_the_session(tmp
     monkeypatch.setattr(datasafety, "lab_production_dir", lambda name: tmp_path / name)
     probe = SimpleNamespace(account=SimpleNamespace(ledger=ledger), config=AI.model_copy(update={"planner": PREP}))
     assert AiTrader.spent_today(probe, day) == D("0.95")
-    probe.config = AI.model_copy(update={"planner": CFG})
+    probe.config = AI.model_copy(update={"planner": CFG.model_copy(update={"prep_enabled": False})})
     assert AiTrader.spent_today(probe, day) == D("0.50")
 
 
@@ -133,4 +133,30 @@ def test_the_tools_carry_the_branch_the_scenario_id_and_the_opening_range():
     assert morning["name"] == prep.MORNING_TOOL
     assert "scenario_id" in morning["input_schema"]["properties"]["watchlist"]["items"]["properties"]
     assert "submit_prep" in prep.evening_system(AI.model_copy(update={"planner": PREP}))
-    assert LabConfig.load().ai_trader.planner.prep_enabled is False          # off until the human rules
+    assert LabConfig.load().ai_trader.planner.prep_enabled is True           # ON by reviewed commit 2026-12-04
+
+
+def test_sip_bars_are_never_asked_for_the_future_or_the_last_15_minutes():
+    """Smoke test 2026-12-04: the evening prep asked for daily bars "before
+    Monday" on a Friday and every SIP request came back HTTP 403."""
+    from datetime import timezone
+
+    from lab.planner_data import PlannerData
+
+    asked = []
+
+    class Client:
+        def get(self, path, params):
+            asked.append(params)
+            return SimpleNamespace(status_code=200, json=lambda: {"bars": {}})
+
+    data = PlannerData(Client())
+    now = datetime.now(timezone.utc)
+    data.bars_many(["SPY"], "1Day", now - timedelta(days=30), now + timedelta(days=3), "sip")
+    sent_end = datetime.fromisoformat(asked[-1]["end"].replace("Z", "+00:00"))
+    assert sent_end <= now - timedelta(minutes=15)
+    asked.clear()
+    data.bars_many(["SPY"], "1Min", now - timedelta(minutes=5), now, "sip")      # nothing old enough: no request
+    assert asked == []
+    data.bars_many(["SPY"], "1Min", now - timedelta(minutes=5), now, "iex")      # IEX is live: asked as is
+    assert len(asked) == 1

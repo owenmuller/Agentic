@@ -59,6 +59,12 @@ class PlannerData:
                   chunk: int = 100) -> dict[str, list[dict]]:
         out: dict[str, list[dict]] = {}
         wanted = [s for s in dict.fromkeys(symbols) if s]
+        if feed == "sip":
+            # the free feed refuses SIP's last 15 minutes and the future (HTTP 403): the evening
+            # prep asks for bars "before Monday" on a Friday (smoke test 2026-12-04)
+            end = min(end, datetime.now(timezone.utc) - timedelta(minutes=16))
+            if end <= start:
+                return out
         for index in range(0, len(wanted), chunk):
             batch = wanted[index:index + chunk]
             token = None
