@@ -1,0 +1,14 @@
+# The evening pass after the close (18:30 ET, weekdays; a holiday has no close,
+# so the run is a watch only) and the overnight watch at 21:00 and 06:30 ET.
+# The 06:30 Monday run covers the weekend.
+[Unit]
+Description=Agentic paper lab: AI trader overnight prep trigger (18:30, 21:00, 06:30 ET)
+
+[Timer]
+OnCalendar=Mon..Fri 18:30 America/New_York
+OnCalendar=Mon..Fri 21:00 America/New_York
+OnCalendar=Mon..Fri 06:30 America/New_York
+Persistent=true
+
+[Install]
+WantedBy=timers.target

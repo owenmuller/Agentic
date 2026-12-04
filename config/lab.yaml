@@ -320,6 +320,14 @@ ai_trader:
     anti_chase_atr: 1.0          # the ruling: a trigger more than 1x ATR beyond its level is skipped
     stale_fire_minutes: 3
     watch_seconds: 5
+    # THE OVERNIGHT PREP CYCLE (human ruling 2026-12-04): OFF until its golden replay and dry run
+    # are reviewed and the human installs agentic-lab-ai-prep and the AI trader timer at 08:40.
+    prep_enabled: false
+    morning_time: "08:45"
+    gap_band: 0.005              # an open 0.5% from the close is a gap
+    max_scenarios: 12
+    evening_cap_usd: 0.90        # charged to the session it prepares, inside the $3
+    watch_flag_atr: 1.0
 
 # THE LIVE MIRROR (GO LIVE, human ruling 2026-11-04; CLAUDE.md § Live Mirror).
 # REAL MONEY on the dedicated Robinhood Agentic account. It copies the paper AI

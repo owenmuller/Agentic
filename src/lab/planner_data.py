@@ -134,6 +134,60 @@ class PlannerData:
                                          "stocks": [(s, str(v)) for s, v in ranked]}, indent=1), encoding="utf-8")
         return [s for s, _ in ranked]
 
+    # -- the overnight prep cycle's sources (human ruling 2026-12-04) ------------------
+    def earnings(self, start: date, end: date) -> list[dict]:
+        """Finnhub's earnings calendar for [start, end]: one dict per print
+        (symbol, date, hour bmo/amc/'', eps and revenue estimate and actual).
+        Raises on a refusal or an empty answer: companies report every
+        business day, so empty is a failure, never "no earnings"."""
+        import os
+
+        import httpx
+
+        key = (os.environ.get("FINNHUB_API_KEY") or "").strip()
+        if not key:
+            raise RuntimeError("FINNHUB_API_KEY is not set: the earnings calendar cannot be read")
+        response = httpx.get("https://finnhub.io/api/v1/calendar/earnings", timeout=20.0,
+                             params={"from": start.isoformat(), "to": end.isoformat(), "token": key})
+        if response.status_code != 200:
+            raise RuntimeError(f"Finnhub earnings calendar: HTTP {response.status_code}")
+        rows = (response.json() or {}).get("earningsCalendar")
+        if not isinstance(rows, list) or (not rows and any((start + timedelta(days=k)).weekday() < 5
+                                                         for k in range((end - start).days + 1))):
+            raise RuntimeError(f"Finnhub earnings calendar returned nothing for {start}..{end}")
+        return [r for r in rows if isinstance(r, dict) and r.get("symbol")]
+
+    def news(self, symbols: list[str], start: datetime, end: datetime) -> dict[str, list[dict]]:
+        """Alpaca news headlines per symbol in [start, end] (newest first);
+        a failed page is a reported gap, its symbols left out."""
+        out: dict[str, list[dict]] = {}
+        for index in range(0, len(symbols), 50):
+            batch = symbols[index:index + 50]
+            token = None
+            for _ in range(10):
+                params = {"symbols": ",".join(batch), "start": _z(start), "end": _z(end), "limit": 50,
+                          "sort": "desc"}
+                if token:
+                    params["page_token"] = token
+                try:
+                    response = self._client.get("/v1beta1/news", params=params)
+                except Exception as error:  # noqa: BLE001
+                    self._report(SOURCE, f"news for {len(batch)} symbols failed ({type(error).__name__})")
+                    break
+                if response.status_code >= 400:
+                    self._report(SOURCE, f"news for {len(batch)} symbols: HTTP {response.status_code}")
+                    break
+                body = response.json() or {}
+                for item in body.get("news") or []:
+                    for symbol in item.get("symbols") or []:
+                        if symbol in batch and item.get("headline"):
+                            out.setdefault(symbol, []).append({"created_at": item.get("created_at"),
+                                                               "headline": str(item["headline"])[:200]})
+                token = body.get("next_page_token")
+                if not token:
+                    break
+        return out
+
     # -- VIX ------------------------------------------------------------------------
     def vix_rows(self) -> list[tuple[date, Decimal]]:
         if self._vix_cache is None:

@@ -1,9 +1,11 @@
-# Weekdays 09:20 ET; the session waits for the open and runs to the close.
+# Weekdays 08:40 ET (was 09:20; the overnight prep cycle's morning update at 08:45,
+# human ruling 2026-12-04). The session writes its plan before the open (08:45
+# morning update with prep on, else the 09:21 plan) and runs to the close.
 [Unit]
-Description=Agentic paper lab: AI trader session trigger (weekdays 9:20 ET)
+Description=Agentic paper lab: AI trader session trigger (weekdays 8:40 ET)
 
 [Timer]
-OnCalendar=Mon..Fri 09:20 America/New_York
+OnCalendar=Mon..Fri 08:40 America/New_York
 Persistent=true
 
 [Install]

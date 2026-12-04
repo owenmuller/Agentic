@@ -83,7 +83,16 @@ class PlannerEngine:
 
     # -- when ------------------------------------------------------------------------
     def schedule(self) -> list[tuple[str, str]]:
-        return [(self.cfg.premarket_time, "premarket")] + [(t, t) for t in self.cfg.replan_times]
+        morning = [(self.cfg.morning_time, "morning")] if self.cfg.prep_enabled else []
+        return morning + [(self.cfg.premarket_time, "premarket")] + [(t, t) for t in self.cfg.replan_times]
+
+    def plan_step(self, now: datetime, label: str) -> None:
+        """The morning update (prep cycle, ruling 2026-12-04) or a plan pass. A
+        morning update that arms nothing leaves the 09:21 plan as the fallback."""
+        if label == "morning":
+            self.morning(now)
+        else:
+            self.plan(now, label)
 
     def due(self, now: datetime) -> Optional[str]:
         """The latest plan time that has passed today and not yet run (a late
@@ -120,7 +129,7 @@ class PlannerEngine:
             self.ledger.append("spend_cap", spent=spent, cap=ai.daily_spend_cap_usd, scan=label)
             trader.notes.append(f"plan {label}: spend cap reached; no pass bought")
             return
-        replan = label != "premarket"
+        replan = label not in ("premarket", "morning")
         try:
             funds, stocks = self.universe(day)
             regime, fund_rows, stock_rows, prices = self.inputs(now, funds, stocks, intraday=replan)
@@ -216,7 +225,7 @@ class PlannerEngine:
         day = now.astimezone(NY).date()
         trend = (structured.get("regime") or {}).get("trend")
         market = self.market(structured, trends or {})
-        replan = label != "premarket"
+        replan = label not in ("premarket", "morning")
         by_id = {t.tid: t for t in armed}
         for tid in structured.get("cancel") or []:
             if tid in by_id:
@@ -257,6 +266,8 @@ class PlannerEngine:
                                    reason=f"over the plan's limit of {limit} new trigger(s)")
                 continue
             symbol = str(item.get("symbol", "")).upper().strip()
+            # where it came from (ruling 2026-12-04, item 5): the morning sets it per item
+            item = dict(item, origin=item.get("origin") or ("intraday_replan" if replan else label))
             if symbol in trader.traded_today(day) or symbol in {p.symbol for p in trader.positions().values()}:
                 self.ledger.append("trigger_refused", tid=tid, plan=label, item=item,
                                    reason=f"{symbol} is held or already traded today")
@@ -283,6 +294,81 @@ class PlannerEngine:
         trader.notes.append(f"plan {label}: regime {trend}/{(structured.get('regime') or {}).get('risk')}; "
                             f"armed {[t.symbol + ' ' + t.setup for t in new] or 'none'}")
         return new
+
+    # -- the morning update (the overnight prep cycle, ruling 2026-12-04) -----------------
+    def morning(self, now: datetime) -> bool:
+        """Read last evening's draft, the overnight watch and the pre-market
+        prices; one model pass (with search) finalizes the plan; the engine
+        validates and arms it. False (the 09:21 plan then runs as the
+        fallback) when there is no draft, no data or no answer."""
+        import datahealth
+        import datasafety
+        from lab import planner_prep as prep
+        from lab.prep_cycle import PrepCycle
+
+        trader, ai, cfg = self.trader, self.trader.config, self.cfg
+        day = now.astimezone(NY).date()
+        trader._mark_scan(now, "morning")
+        if self.data is None:
+            trader._fault("morning update: no planner data source; the 09:21 plan runs instead")
+            return False
+        directory = datasafety.lab_production_dir(prep.PREP_ACCOUNT)
+        draft = prep.load_draft(directory, day)
+        if draft is None:
+            datahealth.report("AI trader overnight prep", f"no evening draft for {day}: the 09:21 plan runs instead")
+            trader.notes.append(f"morning update: no draft for {day}; the 09:21 plan runs instead")
+            return False
+        spent = trader.spent_today(day)
+        if spent + ai.pass_cost_reserve_usd > ai.daily_spend_cap_usd:
+            self.ledger.append("spend_cap", spent=spent, cap=ai.daily_spend_cap_usd, scan="morning")
+            return False
+        try:
+            funds, stocks = self.universe(day)
+            regime, fund_rows, stock_rows, prices = self.inputs(now, funds, stocks, intraday=False)
+            cycle = PrepCycle(ai, self.data, trader.llm, trader.calendar, directory, ai_events=lambda: [])
+            watch = cycle.watch(now, day, feed="iex", draft=draft)
+        except Exception as error:  # noqa: BLE001 - no inputs: the fallback plan, never a guess
+            trader._fault(f"morning update: the inputs failed ({type(error).__name__}: {str(error)[:200]}); "
+                          f"the 09:21 plan runs instead")
+            return False
+        rows = {r.symbol: r for r in fund_rows + stock_rows}
+        live = {s: prep.branch_of(rows[s].gap, cfg.gap_band) if s in rows else None
+                for s in {sc["symbol"] for sc in draft.get("scenarios") or []}}
+        flags = dict(watch.flags)
+        held = [p.symbol for p in trader.positions().values()]
+        body = user_prompt(now, plan="MORNING UPDATE (final plan)", regime=regime, funds=fund_rows, stocks=stock_rows,
+                           held=held, traded_today=trader.traded_today(day),
+                           free_slots=max(0, ai.max_positions - len(held) - len(trader.pending())), search=True,
+                           brief=self.brief_text(), session_close=getattr(trader.calendar.session(day), "close", None))
+        user = "\n".join(["LAST EVENING'S DRAFT", *prep.draft_lines(draft, live, flags), "",
+                          "OVERNIGHT WATCH (computed)", *[f"- {line}" for line in watch.lines()], "", body])
+        try:
+            result = trader.llm.scan(system=prep.morning_system(ai), user=user,
+                                     tool=prep.morning_tool(list(ai.concentration.themes)))
+        except Exception as error:  # noqa: BLE001
+            trader._fault(f"morning update: the model pass failed ({type(error).__name__}: {str(error)[:200]}); "
+                          f"the 09:21 plan runs instead")
+            return False
+        structured = result.structured or {}
+        scenarios = {s["id"]: s for s in draft.get("scenarios") or []}
+        items = [dict(item, origin=prep.origin_of(item, scenarios)) for item in structured.get("watchlist") or []]
+        self.ledger.append(
+            "plan_pass", scan="morning", model=result.model, cost_usd=result.cost_usd,
+            token_cost_usd=result.token_cost_usd, searches=result.searches, input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens, transcript_hash=result.transcript_hash,
+            reported=result.structured is not None, regime_inputs=_regime_dict(regime),
+            regime=structured.get("regime"), watchlist=items, no_trade_reason=structured.get("no_trade_reason"),
+            universe=funds + stocks, draft_for=draft.get("for_session"), live_branches=live,
+            watch=watch.as_dict())
+        if result.structured is None:
+            trader._fault(f"morning update: the model returned no plan ({result.stop_reason}); "
+                          f"the 09:21 plan runs instead")
+            return False
+        trends = {r.symbol: planner.own_trend(r) for r in fund_rows + stock_rows}
+        self.apply(dict(structured, watchlist=items), now, "morning", funds + stocks, prices, self.armed(day),
+                   trends=trends)
+        trader._mark_scan(now, "premarket")      # the 09:21 fallback is not needed
+        return True
 
     # -- the watch -------------------------------------------------------------------
     def watch(self, now: datetime) -> None:
@@ -376,7 +462,8 @@ class PlannerEngine:
                                     regime_trend=regime.get("trend"), regime_risk=regime.get("risk"),
                                     trigger_level=str(fire.level), trigger_at=fire.at.isoformat(),
                                     trigger_price=str(fire.price), trigger_detail=fire.detail,
-                                    contrarian=trigger.contrarian, contrarian_reason=trigger.contrarian_reason)
+                                    contrarian=trigger.contrarian, contrarian_reason=trigger.contrarian_reason,
+                                    origin=trigger.origin or None)
         try:
             opened = trader._enter(idea, now, f"trigger {trigger.tid}")
         finally:

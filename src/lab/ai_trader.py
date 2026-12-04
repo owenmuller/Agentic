@@ -367,13 +367,20 @@ class AiTrader:
         return face, adjusted
 
     def spent_today(self, day: date) -> Decimal:
-        """Every model call today: the passes and (ruling 2026-11-16) the
-        day-trader confirm steps."""
-        return sum(
-            (Decimal(str(e["cost_usd"])) for e in self.account.ledger.events(["llm_pass", "context_pass"])
+        """Every model call today: the passes, (ruling 2026-11-16) the
+        day-trader confirm steps, (2026-12-02) the plan passes and (2026-12-04)
+        the evening pass that prepared this session - all under the one $3 cap."""
+        own = sum(
+            (Decimal(str(e["cost_usd"])) for e in self.account.ledger.events(["llm_pass", "context_pass", "plan_pass"])
              if datetime.fromisoformat(e["at"]).astimezone(NY).date() == day),
             ZERO,
         )
+        if self.config.planner.prep_enabled:
+            import datasafety
+            from lab import planner_prep
+
+            own += planner_prep.prep_spend(datasafety.lab_production_dir(planner_prep.PREP_ACCOUNT), day)
+        return own
 
     def traded_today(self, day: date) -> list[str]:
         """Symbols opened today, and (ruling 2026-11-16) symbols that had a
@@ -471,7 +478,7 @@ class AiTrader:
             # triggers are watched by ``watch`` between ticks
             due = self.planner.due(now)
             if due is not None:
-                self.planner.plan(now, due)
+                self.planner.plan_step(now, due)
             self.planner.watch(now)
             return self.notes
         due = self._due_scan(now)
@@ -494,8 +501,8 @@ class AiTrader:
             return self.notes
         self.rebuild_gate(now.astimezone(NY).date())
         due = self.planner.due(now)
-        if due == "premarket":
-            self.planner.plan(now, due)
+        if due in ("morning", "premarket"):
+            self.planner.plan_step(now, due)
         return self.notes
 
     def _leverage_watch(self) -> None:

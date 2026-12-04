@@ -628,6 +628,11 @@ def planner_lines(events: list[dict], start: Optional[date] = None) -> tuple[lis
     lines.append(" by regime call (trend / risk at arming):")
     for regime, rs in sorted(group(lambda p: f"{p.get('regime_trend')} / {p.get('regime_risk')}").items()):
         lines.append(f"  {regime}: {len(rs)} closed, {rmultiple.summary(rs)}")
+    # where each trade came from (the overnight prep cycle, ruling 2026-12-04, item 5)
+    by_origin = group(lambda p: p.get("origin") or "premarket")
+    lines.append(" by origin (evening_scenario / morning_change / intraday_replan / premarket):")
+    for name, rs in sorted(by_origin.items()):
+        lines.append(f"  {name}: {len(rs)} closed, {rmultiple.summary(rs)}")
     # contrarian trades, against the market regime with a stated reason, are their own group (ruling 2026-12-02, later)
     lines.append(" contrarian (against the market regime) vs aligned:")
     for name, rs in sorted(group(lambda p: "contrarian" if p.get("contrarian") else "aligned").items()):
@@ -643,8 +648,9 @@ def planner_lines(events: list[dict], start: Optional[date] = None) -> tuple[lis
                  f"the plan {refused}; " + ", ".join(f"{k} {v}" for k, v in sorted(done.items())))
     lines += [f" {f}" for f in flags]
     setups = "; ".join(f"{k} {rmultiple.summary(v).split(',')[0]} (n {len(v)})" for k, v in sorted(by_setup.items()))
+    origins = "; ".join(f"{k} {rmultiple.summary(v).split(',')[0]} (n {len(v)})" for k, v in sorted(by_origin.items()))
     card = (f"{len(armed)} triggers armed, {done.get('fired', 0)} fired, {done.get('expired', 0)} expired; "
-            + (f"by setup: {setups}" if setups else "no trigger trade closed yet"))
+            + (f"by setup: {setups}; by origin: {origins}" if setups else "no trigger trade closed yet"))
     if flags:
         card = "FLAG: " + "; ".join(f.replace("FLAG: ", "") for f in flags) + ". " + card
     return lines, flags, card

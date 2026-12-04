@@ -248,6 +248,23 @@ class PlannerConfig(_Strict):
     watch_seconds: int = Field(default=5, ge=1, le=30)
     #: The plan pass's output budget.
     max_tokens: int = Field(default=6000, ge=1000, le=12000)
+    # -- the overnight prep cycle (human ruling 2026-12-04; lab.planner_prep) ------
+    #: Off: the 09:21 pre-market plan as before. On: an evening draft (unit
+    #: agentic-lab-ai-prep, 18:30 ET), an overnight watch (no model) and the
+    #: morning update in the AI trader's own unit at ``morning_time``; the 09:21
+    #: plan runs only as the fallback when the morning update did not arm a plan.
+    prep_enabled: bool = False
+    morning_time: str = "08:45"
+    #: An open this far from the prior close is a gap up / gap down; inside it, flat.
+    gap_band: Decimal = Field(default=Decimal("0.005"), gt=ZERO, le=Decimal("0.03"))
+    #: Scenarios in a draft, across all instruments and branches.
+    max_scenarios: int = Field(default=12, ge=1, le=24)
+    #: The evening pass's hard cap; its spend counts against the next session's $3.
+    evening_cap_usd: Decimal = Field(default=Decimal("0.90"), gt=ZERO, le=Decimal("1.50"))
+    evening_max_tokens: int = Field(default=8000, ge=2000, le=12000)
+    #: The overnight watch flags a scenario when its instrument moved this many
+    #: ATRs since the close (either way).
+    watch_flag_atr: Decimal = Field(default=Decimal("1.0"), gt=ZERO)
 
 
 class AiTraderConfig(_Strict):

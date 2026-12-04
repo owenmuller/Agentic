@@ -75,6 +75,7 @@ OWN_LEVELS = {"orb": {"up": "or_high", "down": "or_low"}, "vwap_gap": {"up": "vw
 UP_LEVELS = {"prior_low", "or_low"}           # a failed breakdown under these is an up trigger
 DOWN_LEVELS = {"prior_high", "or_high"}
 TRENDS = ("trend_up", "trend_down", "range")
+OR_MINUTES = (5, 15, 30)
 RISKS = ("risk_on", "risk_off")
 INSTRUMENTS = ("stock", "etf", "call", "put")
 HORIZONS = ("intraday", "days", "weeks")
@@ -275,6 +276,12 @@ class Trigger:
     #: against the market regime, armed only with its stated reason (ruling 2026-12-02, later)
     contrarian: bool = False
     contrarian_reason: str = ""
+    #: where the trigger came from (human ruling 2026-12-04, item 5): evening_scenario /
+    #: morning_change / intraday_replan / premarket (the 09:21 plan, the fallback)
+    origin: str = ""
+    #: an orb's own opening range (5, 15 or 30 minutes): it may fire from the open
+    #: plus this, before 09:45 (same ruling, item 3); None = the configured range
+    or_minutes: Optional[int] = None
 
     def as_dict(self) -> dict:
         out = {k: (str(v) if isinstance(v, (Decimal, date)) else v) for k, v in self.__dict__.items()}
@@ -458,6 +465,16 @@ def validate(item: dict, *, tid: str, now: datetime, market: Market, universe: s
             return no("a catalyst position needs catalyst_date YYYY-MM-DD")
         if catalyst_date < local.date():
             return no(f"the catalyst ({catalyst_date}) has passed: positioning is before, never after")
+    or_minutes = item.get("or_minutes")
+    if or_minutes not in (None, ""):
+        try:
+            or_minutes = int(or_minutes)
+        except (TypeError, ValueError):
+            return no(f"or_minutes {or_minutes!r} is not a number")
+        if setup != "orb" or or_minutes not in OR_MINUTES:
+            return no(f"or_minutes is only for orb, and only {', '.join(map(str, OR_MINUTES))}")
+    else:
+        or_minutes = None
     if any(t.symbol == symbol and t.direction == direction for t in armed):
         return no(f"{symbol} {direction} already has an armed trigger")
     outside = str(item.get("outside_universe") or "").strip()
@@ -474,7 +491,8 @@ def validate(item: dict, *, tid: str, now: datetime, market: Market, universe: s
         theme=str(item.get("theme") or "other"), reasoning=str(item.get("reasoning") or "")[:300],
         invalidation=str(item.get("invalidation") or "")[:300], catalyst=str(item.get("catalyst") or "")[:300],
         catalyst_date=catalyst_date, entry_time=entry_time, outside_universe=outside[:300], reference=reference,
-        armed_at=now.isoformat(), plan=plan, contrarian=contrarian, contrarian_reason=contrarian_reason[:300]))
+        armed_at=now.isoformat(), plan=plan, contrarian=contrarian, contrarian_reason=contrarian_reason[:300],
+        origin=str(item.get("origin") or ""), or_minutes=or_minutes))
 
 
 # -- the triggers -----------------------------------------------------------------------
@@ -512,11 +530,13 @@ def evaluate(trigger: Trigger, s: Session, cfg: Any, *, since: datetime, until: 
     """The first bar closing in [since, until) on which the trigger's rule
     holds - or None. Pure: the same bars always give the same answer."""
     day = s.open.astimezone(NY).date()
-    earliest = max(at(day, cfg.earliest_trigger), since)
+    or_end = s.open + timedelta(minutes=trigger.or_minutes or s.or_minutes)
+    # an orb with its own opening range fires from the end of that range (ruling 2026-12-04, item 3)
+    floor = or_end if trigger.setup == "orb" and trigger.or_minutes else at(day, cfg.earliest_trigger)
+    earliest = max(floor, since)
     end = min(at(day, trigger.expires), until)
     up = trigger.direction == "up"
     bars = s.bars
-    or_end = s.open + timedelta(minutes=s.or_minutes)
     first = [b for b in bars if _ts(b["t"]) < or_end]
     or_high = max((_d(b["h"]) for b in first), default=None) if first else None
     or_low = min((_d(b["l"]) for b in first), default=None) if first else None

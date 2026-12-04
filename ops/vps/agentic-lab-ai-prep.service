@@ -1,0 +1,25 @@
+# THE OVERNIGHT PREP CYCLE for the AI trader's planner (human ruling 2026-12-04).
+# One run per trigger: after a session's close, the EVENING pass (one model call
+# with search; tomorrow's draft of if-then scenarios, carded to #reports) and a
+# watch; at the other times the OVERNIGHT WATCH only (no model: extended-hours
+# moves, earnings results, headlines; flagged scenarios carded). Never places an
+# order. Writes only data-lab/ai-prep/ (datasafety owner marker); the AI trader
+# READS the draft at its 08:45 morning update. Runs nothing while
+# config/lab.yaml planner.prep_enabled is false. Install (root):
+#   sudo cp ops/vps/agentic-lab-ai-prep.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now agentic-lab-ai-prep.timer
+[Unit]
+Description=Agentic paper lab: AI trader overnight prep (evening draft and watch)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=agentic
+WorkingDirectory=/home/agentic/Agentic
+Environment=PYTHONIOENCODING=utf-8
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/agentic/Agentic/.venv/bin/python -m lab ai-prep
+TimeoutStartSec=20min
+MemoryMax=768M

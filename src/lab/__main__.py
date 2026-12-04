@@ -414,15 +414,18 @@ def run_session(name: str) -> int:
                 # time (09:21) - the unit starts at 09:20, so it waits for it first
                 from lab.planner import premarket_wait
 
-                plan_at = datetime.combine(
-                    now.astimezone(reports.NY).date(),
-                    datetime.strptime(config.ai_trader.planner.premarket_time, "%H:%M").time(), tzinfo=reports.NY)
-                wait = premarket_wait(datetime.now(timezone.utc), plan_at, opens)
-                if wait > 0:
-                    print(f"LAB {name}: waiting {wait:.0f}s for the pre-market plan at "
-                          f"{config.ai_trader.planner.premarket_time} ET")
-                    _time.sleep(wait)
-                guarded(trader.premarket, "pre-market plan")
+                p = config.ai_trader.planner
+                # the morning update first when the prep cycle is on (ruling 2026-12-04; the unit then
+                # starts at 08:40), then the 09:21 plan - a no-op when the morning armed a plan
+                steps = ([p.morning_time] if p.prep_enabled else []) + [p.premarket_time]
+                for hhmm in steps:
+                    plan_at = datetime.combine(now.astimezone(reports.NY).date(),
+                                               datetime.strptime(hhmm, "%H:%M").time(), tzinfo=reports.NY)
+                    wait = premarket_wait(datetime.now(timezone.utc), plan_at, opens)
+                    if wait > 0:
+                        print(f"LAB {name}: waiting {wait:.0f}s for the {hhmm} ET plan step")
+                        _time.sleep(wait)
+                    guarded(trader.premarket, f"pre-market plan step {hhmm}")
             print(f"LAB {name}: waiting for the open at {opens.isoformat()}")
             _time.sleep(max(0.0, (opens - datetime.now(timezone.utc)).total_seconds()))
             clock = account.adapter.market_clock()
@@ -1336,6 +1339,114 @@ def planner_golden(runs: int, live: bool) -> int:
     return 1 if failed else 0
 
 
+def _prep_cycle(config, data, calendar, directory, *, card=None, ledger=None):
+    """The overnight prep cycle (ruling 2026-12-04) over the AI trader's ledger (read-only)."""
+    from lab import scoreboard as board_mod
+    from lab.llm import LabLLM
+    from lab.prep_cycle import PrepCycle
+
+    path = datasafety.lab_production_dir("ai-trader") / "ledger.jsonl"
+    renderer = brief_renderer(config.ai_trader)
+
+    def brief_text():
+        try:
+            return renderer().text
+        except Exception:  # noqa: BLE001 - reference data never stops the prep
+            return None
+    return PrepCycle(config.ai_trader, data, LabLLM(config.ai_trader), calendar, directory,
+                     ai_events=lambda: board_mod.read_jsonl(path) if path.exists() else [], ledger=ledger,
+                     card=card, brief=brief_text)
+
+
+def ai_prep(step: Optional[str]) -> int:
+    """The overnight prep cycle's evening pass and watch (ruling 2026-12-04),
+    in unit agentic-lab-ai-prep: it writes data-lab/ai-prep (its own tree);
+    anywhere else every write lands in scratch."""
+    from lab import planner_prep as prep
+    from lab.account import Ledger
+    from lab.prep_cycle import target_session
+
+    config, data, calendar, _sim, _events, closers = _planner_parts("ai prep calendar")
+    if not config.ai_trader.planner.prep_enabled:
+        print("the overnight prep cycle is off (planner.prep_enabled: false); nothing run")
+        return 0
+    directory = datasafety.resolve_lab_data_dir(prep.PREP_ACCOUNT)
+    alerter = Alerter(status_path=directory / "alerts_status.json")
+    datahealth.set_sink(data_sink("AI trader prep"))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M")
+
+    def card(happened: str, lines: list) -> None:
+        alerter.card(f"ai-prep-{stamp}-{happened[:20]}", cards.Card("AI trader prep", happened, cards.GOOD,
+                                                                    tuple(lines)))
+    cycle = _prep_cycle(config, data, calendar, directory, card=card,
+                        ledger=Ledger(directory / "ledger.jsonl", lambda: datetime.now(timezone.utc)))
+    now = datetime.now(timezone.utc)
+    local = now.astimezone(reports.NY)
+    try:
+        if step is None:
+            session = calendar.session(local.date())
+            after_close = session is not None and now >= session.close
+            due = after_close and prep.load_draft(directory, target_session(calendar, now)) is None
+            step = "evening" if due else "watch"
+        if step == "evening":
+            result = cycle.evening(now)
+            if result is not None:
+                print(f"draft for {result.session}: {len(result.draft['scenarios'])} scenario(s), "
+                      f"{len(result.refused)} refused; ${result.cost:.3f}")
+        session = target_session(calendar, now)
+        watch = cycle.watch(now, session)
+        cycle.record_watch(watch, session)
+        print(f"watch for {session}: {len(watch.moves)} moves, {len(watch.results)} results, "
+              f"{len(watch.flags)} flag(s)")
+    finally:
+        alerter.close()
+        for closer in closers:
+            closer.close()
+    return 0
+
+
+def prep_dryrun(evenings_text: str, runs: int = 1, golden: bool = False) -> int:
+    """Read-only (ruling 2026-12-04): the prep cycle on past evenings, the
+    morning update and the session's triggers; ``golden`` grades it."""
+    from lab import planner_prep as prep
+    from lab import prep_dryrun as dry
+    from lab.planner_replay import Replay
+    from risk_gate.sectors import SectorMap
+
+    config, data, calendar, sim, _events, closers = _planner_parts("prep dry run calendar")
+    ai = config.ai_trader
+    directory = datasafety.scratch_data_dir().parent / "lab" / "ai-prep-dryrun"
+    cycle = _prep_cycle(config, data, calendar, directory)
+    replay = Replay(ai, data, cycle.llm, sim, sector_of=SectorMap.load().sector_of, evidence=None, calendar=calendar)
+    evenings = [date_from(d.strip()) for d in evenings_text.split(",") if d.strip()]
+    all_runs, failed = [], []
+    try:
+        for evening in evenings:
+            for n in range(runs):
+                run = dry.run_day(evening, cycle, ai, data, cycle.llm, calendar, replay, cycle._brief())
+                all_runs.append(run)
+                ok, problems = dry.grade(run)
+                print(f"{evening} run {n + 1}: {'PASS' if ok else 'FAIL'}; draft {run.scenarios}, armed "
+                      f"{len(run.armed)}, ${run.evening_cost + run.morning_cost:.2f}", flush=True)
+                for p in problems[:6]:
+                    print(f"    {p[:200]}")
+                if not ok:
+                    failed.append(f"{evening} run {n + 1}")
+    finally:
+        for closer in closers:
+            closer.close()
+    text = dry.report(all_runs)
+    print("\n" + text)
+    if golden:
+        total = len(all_runs)
+        print(f"prep golden: {total - len(failed)}/{total} runs pass" + (f"; FAILED {failed}" if failed else ""))
+    out = Path.home() / "agentic-scratch" / "planner" / ("prep-golden.txt" if golden else "prep-dryrun.txt")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
+    print(f"(saved to {out})")
+    return 1 if golden and failed else 0
+
+
 def inverse_dryrun(replay_path: str, equity_text: str) -> int:
     """Read-only (human ruling 2026-12-02, later, item 4): the live mirror's
     1x inverse stand-in applied to the planner replay's bearish trades, and
@@ -1461,6 +1572,14 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("planner-replay")
     p.add_argument("--sessions", type=int, default=20)
     p.add_argument("--out")
+    p = sub.add_parser("ai-prep")
+    p.add_argument("--evening", dest="step", action="store_const", const="evening")
+    p.add_argument("--watch", dest="step", action="store_const", const="watch")
+    p = sub.add_parser("prep-dryrun")
+    p.add_argument("--evenings", required=True)
+    p = sub.add_parser("prep-golden")
+    p.add_argument("--evenings", default="2026-12-01,2026-12-03")
+    p.add_argument("--runs", type=int, default=2)
     p = sub.add_parser("inverse-dryrun")
     p.add_argument("--replay", required=True)
     p.add_argument("--equity", default="976")
@@ -1490,6 +1609,12 @@ def main(argv: list[str] | None = None) -> int:
         return planner_golden(args.runs, args.live)
     if args.command == "inverse-dryrun":
         return inverse_dryrun(args.replay, args.equity)
+    if args.command == "ai-prep":
+        return ai_prep(args.step)
+    if args.command == "prep-dryrun":
+        return prep_dryrun(args.evenings)
+    if args.command == "prep-golden":
+        return prep_dryrun(args.evenings, runs=args.runs, golden=True)
     if args.command == "review-shadows":
         return review_shadows()
     if args.command == "monthly-review":

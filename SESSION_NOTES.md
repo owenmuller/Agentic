@@ -4167,6 +4167,25 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-04 — Friday fixes; the overnight prep cycle built (OFF)
+
+**Fixes (approved, deployed 0e0834d):**
+- The planner's pre-open step now waits until 09:21 and writes the plan before the open (12-03/04 plans were written at 09:31). Monday's 09:35 check (`planner-plan-before-open`) fails unless the pre-market plan was written before 09:30.
+- Form 4: a transaction date with a zone suffix ("2026-08-25-05:00") emptied the purchase's own cluster, so the item builder raised IndexError and the poll failed (11-03, 11-06, 11-16, 12-03). Dates are now normalised to YYYY-MM-DD, and a purchase is always in its own cluster.
+
+**Found while building:** `AiTrader.spent_today` did not count `plan_pass` rows, so the planner's passes (about $0.85 a day since 12-03) were outside the $3 cap. Fixed with the prep cycle, whose evening pass is charged to the session it prepares.
+
+**The overnight prep cycle (human ruling 2026-12-04), built, `prep_enabled: false`:** see CLAUDE.md.
+- **Dry run** on Mon-Thu evenings (sessions 12-01 to 12-04): 3 of 4 passed. The failure was the model naming a branch `gap_flat` three times on 12-02, now normalised to `flat`.
+  - Scenarios per evening: 5 / 7 / 6 / 8. Morning plans armed 1 / 3 / 4 / 3 triggers.
+  - Closed trades: evening_scenario 1 (−0.67R), morning_change 1 (+0.43R); the rest pending.
+  - Spend $2.41: evening $0.30 and morning $0.30 a day.
+- **Golden** (`prep-golden`, 12-01 and 12-02 evenings, 2 runs each): **4 of 4 pass**; 8-12 scenarios a draft, none refused; 3 armed each morning; $2.40.
+- **Added daily spend:** about **+$0.30** (the evening pass; the morning pass replaces the 09:21 one). The day totals about $1.15 against the $3 cap.
+- **To enable:**
+  - the human installs `ops/vps/agentic-lab-ai-prep.{service,timer}` and re-installs `agentic-lab-ai-trader.timer` (now 08:40);
+  - then `planner.prep_enabled: true` by a reviewed commit, which runs from the evening that follows.
+
 ### 2026-12-02 (night, ~20:30 ET) — Second rulings: trend-only contrarian tested and NOT shipped; inverse stand-ins enabled
 
 **Human rulings (2026-12-02, later, second):**

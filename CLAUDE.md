@@ -335,6 +335,28 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
       - breadth across the system's own universe;
       - one new option a minute of fires;
       - the replay without search, entering at the trigger bar's close with no stop slippage.
+    - **Fixes (2026-12-04, human-approved):**
+      - The pre-open step waits until 09:21 to write the plan before the open. On 12-03/04 it ran at the first tick after the open, about 09:31.
+      - `spent_today` now counts `plan_pass` rows. Before, the planner's own passes were not counted against the $3 cap; spend was about $0.85 a day, so the cap was never at risk.
+  - **THE OVERNIGHT PREP CYCLE (human ruling 2026-12-04). BUILT, OFF (`planner.prep_enabled: false`) until its golden replay and dry run are reviewed and the human installs the units.** `lab/planner_prep.py` (rules, prompts), `lab/prep_cycle.py` (evening and watch), `planner_engine.morning`.
+    1. **Evening, 18:30 ET** (new unit `agentic-lab-ai-prep`, its own tree `data-lab/ai-prep`; the AI trader's tree is its unit's alone). One model pass, with search, writes:
+       - a review from computed facts: triggers armed and their outcomes; where each universe instrument traded against its prior high and low and closed against its 20-day average; open positions with no prices;
+       - tomorrow's catalyst map: Finnhub earnings for the universe (tonight after the close, before the open, after the next close), and the economic releases with times and company events from its search;
+       - a draft of if-then scenarios: per instrument, gap_up / gap_down / flat (`gap_band` 0.5% from the close), each a complete trigger checked by the engine's rules; at most 12.
+       - The draft is saved for the next session and carded to #reports.
+    2. **Overnight watch** (same unit, 21:00 and 06:30 ET, and again inside the morning update; no model). It reads extended-hours moves, Finnhub results and Alpaca headlines since the close. A scenario is FLAGGED when its instrument moved 1 ATR or more, reported earnings it did not name, or has a headline and moved 0.5 ATR or more. Flags card to #reports. No order outside regular hours: the live rule stands.
+    3. **Morning update, 08:45 ET**, in the AI trader's OWN unit (only it may arm triggers; its timer moves 09:20 → 08:40).
+       - One model pass, with search, reads the draft, the watch and the pre-market prices. Code marks each instrument's LIVE branch from its gap.
+       - The model keeps, adjusts or drops scenarios and may add triggers. The engine validates and arms them before 09:25.
+       - Firing still starts at 09:45, except an orb that names its own opening range (`or_minutes` 5 / 15 / 30), which fires from the open plus that.
+       - With no draft, no data or no answer, the 09:21 plan runs as the fallback.
+    4. **Data:** Finnhub's earnings calendar (verified 2026-12-04: 200, 58 rows for Dec 7-8); the economic calendar by the model's search; Alpaca extended-hours bars for pre-market. Every missing source is carded through `datahealth`.
+    5. **Measurement:** every trigger and position carries `origin`: `evening_scenario` (armed as drafted), `morning_change` (adjusted or added), `intraday_replan`, or `premarket` (the fallback). R by origin is on the scoreboard and the Friday card.
+    6. **Cost:** the evening pass is charged to the session it prepares, under the same $3 cap, with its own $0.90 hard cap. The morning pass replaces the 09:21 pass. The watch costs nothing.
+    7. **Before enabling:**
+       - `python -m lab prep-golden` and `python -m lab prep-dryrun --evenings ...` (read-only, scratch). Their search is live, so they prove the plumbing and the plans' shape, not their edge.
+       - The human installs `ops/vps/agentic-lab-ai-prep.{service,timer}` and re-installs the AI trader timer at 08:40.
+       - `planner.prep_enabled: true` by a reviewed commit.
   - **STOP CHASING, TRADE LIKE A DAY TRADER (human ruling 2026-11-16).** Built 2026-11-16 and OFF until its golden replay and live round trip had passed. **Switched ON by reviewed commit 2026-11-17** (`lab.yaml ai_trader.day_trader.enabled: true`), after the live pullback round trip passed that morning; the AI trader reads it at its next session start, so the rules run from the 2026-11-18 session (human ruling 2026-11-17: Wednesday switch-on). Switched off, every prompt, tool and entry is byte-identical to before. Unchanged: 2% risk per trade, the stops, the concentration cap, the 7-DTE minimum, the kill switch, Constraint #6.
     1. **Anti-chase (live):** no at-market entry when the move in the idea's direction since the prior close, or since its catalyst went public (the move-since-public row), passes `extended_atr` (1.0) x ATR(14).
        - Either measure passing counts (the reading that refuses more).
