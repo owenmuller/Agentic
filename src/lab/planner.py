@@ -282,6 +282,9 @@ class Trigger:
     #: an orb's own opening range (5, 15 or 30 minutes): it may fire from the open
     #: plus this, before 09:45 (same ruling, item 3); None = the configured range
     or_minutes: Optional[int] = None
+    #: a call whose one contract did not fit the premium budget at arming, armed as the
+    #: stock (human ruling 2026-12-07, item 2): "stock_for_call"; "" otherwise
+    expressed_as: str = ""
 
     def as_dict(self) -> dict:
         out = {k: (str(v) if isinstance(v, (Decimal, date)) else v) for k, v in self.__dict__.items()}

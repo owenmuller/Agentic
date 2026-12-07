@@ -39,6 +39,18 @@ def _h(secret: str) -> str:
 
 
 def main() -> int:
+    # RETIRED 2026-12-07 (human ruling, item 3): the live mirror's TokenStore
+    # (execution/robinhood.py) is the grant's single holder on the droplet, and
+    # this script refreshes the same rotating grant in the same file
+    # (~/.config/agentic/rh_oauth.json), non-atomically. A run racing the
+    # mirror would strand one of them, and a stranded mirror halts. It refuses
+    # unless a human passes --i-hold-no-live-grant, for a credential no live
+    # process uses.
+    if "--i-hold-no-live-grant" not in sys.argv:
+        print("REFUSED: retired 2026-12-07. The live mirror holds the Robinhood grant and refreshes it itself; "
+              "a second refresher strands one holder. Pass --i-hold-no-live-grant only for a credential no live "
+              "process uses.")
+        return 2
     # Two homes for the credential: Claude Code's store on the laptop (default),
     # or a standalone JSON file named by AGENTIC_RH_CRED on the VPS — flat dict
     # with accessToken / refreshToken / clientId / expiresAt. Exactly ONE host

@@ -1504,7 +1504,10 @@ class AiTrader:
         low, high = cfg.dte[plan["horizon"]]
         chain = self.chain.chain_for(plan["symbol"], min_expiry=today + timedelta(days=low),
                                      max_expiry=today + timedelta(days=high))
-        pick, why = select_contract(chain, "call" if plan["instrument"] == "call" else "put", today, cfg)
+        # a fired planner trigger picks the contract that fits, as its arming checked (ruling 2026-12-07, item 2)
+        fit = budget if self._planner_tags.get("entry_mode") == "trigger" else None
+        pick, why = select_contract(chain, "call" if plan["instrument"] == "call" else "put", today, cfg,
+                                    budget=fit, buffer=self.config.limit_buffer)
         if pick is None:
             self._reject(plan, f"no contract: {why}")
             return None
@@ -1732,14 +1735,27 @@ class AiTrader:
         datahealth.report("AI trader", message)
 
 
-def select_contract(chain: Optional[list], right: str, today: date, cfg: Any) -> tuple[Optional[Any], str]:
+def contract_cost(quote: Any, buffer: Decimal) -> Decimal:
+    """One contract at the entry's limit (the ask plus the buffer, a cent up)."""
+    return (quote.ask * (1 + buffer)).quantize(CENTS, rounding=ROUND_UP) * quote.multiplier
+
+
+def select_contract(chain: Optional[list], right: str, today: date, cfg: Any, *,
+                    budget: Optional[Decimal] = None, buffer: Decimal = ZERO) -> tuple[Optional[Any], str]:
     """The deterministic contract pick for a long call/put: nearest expiry in
     the window that has a qualifying contract; |delta| in [min, max] closest
-    to the target; open-interest and spread floors; IV-percentile ceiling."""
+    to the target; open-interest and spread floors; IV-percentile ceiling.
+
+    ``budget`` (a planner trigger, human ruling 2026-12-07, item 2): only a
+    contract whose one-contract cost fits the premium budget qualifies, so the
+    pick moves to the nearest strike, then the nearest expiry, that fits,
+    inside the same floors and the same DTE window (the 7-day rule). Without
+    a budget the pick is unchanged."""
     if not chain:
         return None, "no chain data"
     pool = [q for q in chain if q.right == right]
     population = [q.implied_volatility for q in chain if q.implied_volatility is not None]
+    over_budget = False
     for expiry in sorted({q.expiration for q in pool}):
         candidates = [
             q for q in pool
@@ -1749,6 +1765,10 @@ def select_contract(chain: Optional[list], right: str, today: date, cfg: Any) ->
             and q.ask is not None and q.ask > ZERO
             and q.spread_pct is not None and q.spread_pct <= cfg.max_spread_pct_of_mid
         ]
+        if candidates and budget is not None:
+            fitting = [q for q in candidates if contract_cost(q, buffer) <= budget]
+            over_budget = over_budget or len(fitting) < len(candidates)
+            candidates = fitting
         if not candidates:
             continue
         pick = min(candidates, key=lambda q: (abs(abs(q.delta) - cfg.target_delta), -q.open_interest, q.strike))
@@ -1758,6 +1778,8 @@ def select_contract(chain: Optional[list], right: str, today: date, cfg: Any) ->
         if percentile > cfg.max_iv_percentile:
             return None, f"{pick.occ_symbol} IV at the {percentile:.0%} percentile of its chain"
         return pick, ""
+    if over_budget:
+        return None, f"no {right} in the window that clears the floors fits the {budget} premium budget"
     return None, f"no {right} in the window clears delta, open-interest and spread floors"
 
 

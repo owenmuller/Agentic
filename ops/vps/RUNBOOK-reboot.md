@@ -33,7 +33,13 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swappiness.conf && sudo sysctl --system >/dev/null
 ```
 
-c. **A one-shot timer left over from August**: `sudo systemctl disable --now agentic-rh-refresh.timer`
+c. **A one-shot timer left over from August** (skip if already done on 2026-12-07). Its script refreshes the live mirror's Robinhood grant, so a run would race the mirror. It fired once on 2026-08-27, has no next run, and its script now refuses to run, but remove it:
+
+```
+sudo systemctl disable --now agentic-rh-refresh.timer
+sudo rm /etc/systemd/system/agentic-rh-refresh.timer /etc/systemd/system/agentic-rh-refresh.service
+sudo systemctl daemon-reload
+```
 
 ## 3. Key rotation (best done now, before the reboot, so every service starts on the new keys)
 

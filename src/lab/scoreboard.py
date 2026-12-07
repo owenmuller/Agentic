@@ -646,11 +646,22 @@ def planner_lines(events: list[dict], start: Optional[date] = None) -> tuple[lis
     cost = sum(float(e.get("cost_usd") or 0) for e in passes)
     lines.append(f" plan quality: {len(passes)} plan passes (${cost:.2f}); triggers armed {len(armed)}, refused at "
                  f"the plan {refused}; " + ", ".join(f"{k} {v}" for k, v in sorted(done.items())))
+    # one contract against the premium budget at arming (human ruling 2026-12-07, item 2): how often
+    checks: dict[str, int] = {}
+    for e in events:
+        if e.get("event") == "option_affordability" and on_or_after(e):
+            checks[e.get("outcome", "?")] = checks.get(e.get("outcome", "?"), 0) + 1
+    if checks:
+        lines.append(f" option premium at arming: {sum(checks.values())} checked; "
+                     + ", ".join(f"{k} {checks[k]}" for k in ("fits", "alternative", "stock", "refused", "unchecked")
+                                 if k in checks))
     lines += [f" {f}" for f in flags]
     setups = "; ".join(f"{k} {rmultiple.summary(v).split(',')[0]} (n {len(v)})" for k, v in sorted(by_setup.items()))
     origins = "; ".join(f"{k} {rmultiple.summary(v).split(',')[0]} (n {len(v)})" for k, v in sorted(by_origin.items()))
     card = (f"{len(armed)} triggers armed, {done.get('fired', 0)} fired, {done.get('expired', 0)} expired; "
-            + (f"by setup: {setups}; by origin: {origins}" if setups else "no trigger trade closed yet"))
+            + (f"by setup: {setups}; by origin: {origins}" if setups else "no trigger trade closed yet")
+            + (f"; option premium at arming: {checks.get('alternative', 0)} re-struck, {checks.get('stock', 0)} as "
+               f"stock, {checks.get('refused', 0)} refused of {sum(checks.values())}" if checks else ""))
     if flags:
         card = "FLAG: " + "; ".join(f.replace("FLAG: ", "") for f in flags) + ". " + card
     return lines, flags, card

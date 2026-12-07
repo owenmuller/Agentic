@@ -281,6 +281,16 @@ class PlannerEngine:
             if not verdict.ok:
                 self.ledger.append("trigger_refused", tid=tid, plan=label, item=item, reason=verdict.reason)
                 continue
+            if verdict.trigger.instrument in OPTIONS:
+                # one contract against the premium budget, at arming (human ruling 2026-12-07, item 2)
+                armable, why = self.affordable(
+                    verdict.trigger, item, now=now, label=label, market=market, universe=set(universe),
+                    outside_used=outside, armed=[t for t in by_id.values() if old is None or t.tid != old.tid],
+                    reference=prices.get(symbol))
+                if armable is None:
+                    self.ledger.append("trigger_refused", tid=tid, plan=label, item=item, reason=why)
+                    continue
+                verdict.trigger = armable
             if old is not None:
                 self.done(by_id.pop(old.tid), "cancelled", f"replaced by {tid} ({verdict.trigger.setup}) at the "
                                                            f"{label} re-plan")
@@ -294,6 +304,80 @@ class PlannerEngine:
         trader.notes.append(f"plan {label}: regime {trend}/{(structured.get('regime') or {}).get('risk')}; "
                             f"armed {[t.symbol + ' ' + t.setup for t in new] or 'none'}")
         return new
+
+    def affordable(self, trigger: Trigger, item: dict, *, now: datetime, label: str, market: planner.Market,
+                   universe: set[str], outside_used: int, armed: list[Trigger],
+                   reference: Optional[Decimal]) -> tuple[Optional[Trigger], str]:
+        """An option trigger's one contract against the premium budget at
+        arming (human ruling 2026-12-07, item 2). In order: the contract the
+        fire would pick fits, armed as it is; else the nearest strike, then
+        expiry, that fits inside the same floors and DTE window (the fire picks
+        by the same rule); else, a call only, the stock, if it passes every
+        planner rule as a stock; else refused here with the reason. Every
+        check is one ``option_affordability`` row. With no chain to read the
+        trigger is armed unchecked and carded: the fire still refuses a
+        contract over the budget, so this adds no risk."""
+        import datahealth
+        from decimal import ROUND_DOWN
+
+        from lab.ai_trader import CENTS, contract_cost, select_contract
+
+        trader, ai = self.trader, self.trader.config
+        day = now.astimezone(NY).date()
+        right = trigger.instrument
+        buffer = ai.limit_buffer
+        row = dict(tid=trigger.tid, symbol=trigger.symbol, instrument=right, horizon=trigger.horizon, plan=label,
+                   origin=trigger.origin or None)
+
+        def log(outcome: str, **extra: Any) -> None:
+            self.ledger.append("option_affordability", outcome=outcome, **row, **extra)
+
+        try:
+            trader.rebuild_gate(day)
+            budget = (trader.gate.state.nav * ai.risk_fraction).quantize(CENTS, rounding=ROUND_DOWN)
+            low, high = ai.options.dte[trigger.horizon]
+            chain = trader.chain.chain_for(trigger.symbol, min_expiry=day + timedelta(days=low),
+                                           max_expiry=day + timedelta(days=high))
+        except Exception as error:  # noqa: BLE001 - unchecked, never refused on a failed read
+            log("unchecked", detail=f"{type(error).__name__}: {str(error)[:200]}")
+            datahealth.report("AI trader planner", f"{trigger.tid} {trigger.symbol} {right}: the premium check at "
+                                                   f"arming could not run ({type(error).__name__}); armed unchecked")
+            return trigger, ""
+        row["budget"] = str(budget)
+        native, why = select_contract(chain, right, day, ai.options)
+        if native is None:
+            # no contract clears the floors now (or no chain): the fire re-checks the pick and the budget
+            log("unchecked", detail=why)
+            datahealth.report("AI trader planner", f"{trigger.tid} {trigger.symbol} {right}: no contract to price "
+                                                   f"at arming ({why}); armed unchecked, the fire re-checks")
+            return trigger, ""
+        native_cost = contract_cost(native, buffer)
+        row.update(native=native.occ_symbol, native_cost=str(native_cost))
+        if native_cost <= budget:
+            log("fits")
+            return trigger, ""
+        alternative, alt_why = select_contract(chain, right, day, ai.options, budget=budget, buffer=buffer)
+        if alternative is not None:
+            log("alternative", contract=alternative.occ_symbol, cost=str(contract_cost(alternative, buffer)),
+                strike=str(alternative.strike), expiry=alternative.expiration.isoformat(),
+                delta=str(alternative.delta))
+            return trigger, ""
+        reason = (f"premium at arming: one {native.occ_symbol} costs {native_cost}, above the {budget} premium "
+                  f"budget, and {alt_why}")
+        if right == "call":
+            as_stock = dict(item, instrument="etf" if trigger.symbol in self.cfg.universe_funds else "stock")
+            verdict = planner.validate(as_stock, tid=trigger.tid, now=now, market=market, universe=universe,
+                                       cfg=self.cfg, ai=ai, outside_used=outside_used, armed=armed, plan=label,
+                                       reference=reference)
+            if verdict.ok:
+                verdict.trigger.expressed_as = "stock_for_call"
+                log("stock", detail=reason, as_instrument=verdict.trigger.instrument)
+                return verdict.trigger, ""
+            reason += f"; as {as_stock['instrument']}: {verdict.reason}"
+        else:
+            reason += "; a put has no stock expression (no short sales)"
+        log("refused", detail=reason)
+        return None, reason
 
     # -- the morning update (the overnight prep cycle, ruling 2026-12-04) -----------------
     def morning(self, now: datetime) -> bool:
@@ -332,8 +416,14 @@ class PlannerEngine:
                           f"the 09:21 plan runs instead")
             return False
         rows = {r.symbol: r for r in fund_rows + stock_rows}
-        live = {s: prep.branch_of(rows[s].gap, cfg.gap_band) if s in rows else None
-                for s in {sc["symbol"] for sc in draft.get("scenarios") or []}}
+        drafted = sorted({sc["symbol"] for sc in draft.get("scenarios") or []})
+        sources = self.premarket_fallback(now, rows, drafted)
+        live = {s: prep.branch_of(rows[s].gap, cfg.gap_band) if s in rows else None for s in drafted}
+        unknown = sorted(s for s in drafted if live[s] is None)
+        if unknown:
+            datahealth.report("AI trader overnight prep",
+                              f"no pre-market trade on IEX or SIP for {', '.join(unknown)} by {now.astimezone(NY):%H:%M} "
+                              f"ET: branch unknown; the morning update arms none of their scenarios")
         flags = dict(watch.flags)
         held = [p.symbol for p in trader.positions().values()]
         body = user_prompt(now, plan="MORNING UPDATE (final plan)", regime=regime, funds=fund_rows, stocks=stock_rows,
@@ -359,16 +449,71 @@ class PlannerEngine:
             reported=result.structured is not None, regime_inputs=_regime_dict(regime),
             regime=structured.get("regime"), watchlist=items, no_trade_reason=structured.get("no_trade_reason"),
             universe=funds + stocks, draft_for=draft.get("for_session"), live_branches=live,
-            watch=watch.as_dict())
+            branch_sources=sources, branch_unknown=unknown, watch=watch.as_dict())
         if result.structured is None:
             trader._fault(f"morning update: the model returned no plan ({result.stop_reason}); "
                           f"the 09:21 plan runs instead")
             return False
+        items = self.without_unknown_branches(items, unknown, day)
         trends = {r.symbol: planner.own_trend(r) for r in fund_rows + stock_rows}
         self.apply(dict(structured, watchlist=items), now, "morning", funds + stocks, prices, self.armed(day),
                    trends=trends)
         trader._mark_scan(now, "premarket")      # the 09:21 fallback is not needed
         return True
+
+    def without_unknown_branches(self, items: list[dict], unknown: list[str], day: date) -> list[dict]:
+        """Branch unknown (human ruling 2026-12-07, item 1): nothing on that
+        instrument is armed by the morning update, neither its drafted
+        scenarios nor a trigger the morning adds on it (the reading that arms
+        less; every drafted scenario hangs on a branch). A re-plan after the
+        open may arm it. Each refusal is a ``trigger_refused`` row."""
+        kept = []
+        for item in items:
+            symbol = str(item.get("symbol", "")).upper().strip()
+            if symbol in unknown:
+                self.ledger.append("trigger_refused", tid=self._next_tid(day), plan="morning", item=item,
+                                   reason=f"pre-market branch unknown for {symbol} (no pre-market trade on IEX or "
+                                          f"SIP): its gap-dependent scenarios are not armed this morning")
+            else:
+                kept.append(item)
+        return kept
+
+    def premarket_fallback(self, now: datetime, rows: dict, symbols: list[str]) -> dict[str, str]:
+        """The pre-market price behind each drafted instrument's live branch
+        (human ruling 2026-12-07, item 1): IEX first (the inputs already read
+        it); where IEX has no pre-market trade, SIP's pre-market minute bars
+        (the free feed ends 16 minutes ago, so its last trade is that old);
+        else none, and the branch is unknown. Sets ``row.gap`` in place and
+        returns the source per symbol."""
+        import datahealth
+
+        sources: dict[str, str] = {}
+        need = []
+        for s in symbols:
+            row = rows.get(s)
+            if row is None or row.close is None:
+                sources[s] = "no daily bars"
+            elif row.gap is not None:
+                sources[s] = "iex"
+            else:
+                need.append(s)
+        if not need:
+            return sources
+        start = datetime.combine(now.astimezone(NY).date(), datetime.min.time(), NY).replace(hour=4)
+        try:
+            minutes = self.data.minutes(need, start, now, "sip")
+        except Exception as error:  # noqa: BLE001 - a failed read leaves the branch unknown, carded
+            datahealth.report("AI trader overnight prep", f"SIP pre-market bars for {', '.join(need)} failed "
+                                                          f"({type(error).__name__}); their branch is unknown")
+            minutes = {}
+        for s in need:
+            price = last_price_before(minutes.get(s, []), now)
+            if price is not None and rows[s].close:
+                rows[s].gap = price / rows[s].close - 1
+                sources[s] = "sip"
+            else:
+                sources[s] = "none"
+        return sources
 
     # -- the watch -------------------------------------------------------------------
     def watch(self, now: datetime) -> None:
@@ -463,7 +608,7 @@ class PlannerEngine:
                                     trigger_level=str(fire.level), trigger_at=fire.at.isoformat(),
                                     trigger_price=str(fire.price), trigger_detail=fire.detail,
                                     contrarian=trigger.contrarian, contrarian_reason=trigger.contrarian_reason,
-                                    origin=trigger.origin or None)
+                                    origin=trigger.origin or None, expressed_as=trigger.expressed_as or None)
         try:
             opened = trader._enter(idea, now, f"trigger {trigger.tid}")
         finally:

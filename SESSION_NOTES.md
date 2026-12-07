@@ -4167,6 +4167,18 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-07 — First overnight cycle; pre-market branch fallback; option premium at arming; the August refresh timer
+
+**First run of the overnight cycle (Mon 12-07):** the Friday 18:30 draft was written ($0.33, 8 scenarios, none refused) and the 18:50 check passed. The 21:00 and 06:30 watches ran with no flags. The morning update wrote the plan at 08:46:14 ($0.28) and armed 2 evening scenarios (a QQQ put and an AMZN put, both orb). The 09:35 check passed on the morning path. QQQ and XLI had no live branch: IEX had no pre-market trade for either before 08:46 (checked against the raw bars), and the QQQ scenario was armed anyway. The 12:00 re-plan armed SMH, GS and LLY (call, contrarian); LLY fired at 12:20 and was refused at the fire (one contract $4,250 against a $1,933 budget). The MRVL call opened 12-01 stopped out at 09:38 (9.90 to 2.79, −0.72R).
+
+**Rulings (human, 2026-12-07), built:**
+1. Pre-market branch: IEX, then SIP pre-market bars, else unknown, carded, and the morning arms nothing on that instrument (`PlannerEngine.premarket_fallback`, `without_unknown_branches`). Prompt unchanged.
+2. Option premium at arming: fits / nearest strike or expiry that fits / the stock for a call / refused, each an `option_affordability` row (`PlannerEngine.affordable`; `select_contract(..., budget=)`, used at the fire for planner triggers only). Counted on the scoreboard and the Friday card.
+3. `agentic-rh-refresh.timer` (root unit, a one-shot for 2026-08-27 10:03 ET): it fired once that day, `NEXT` is empty, the stamp is present, so it does not fire again, even at a reboot. But its script refreshes the same rotating grant in the same file as the mirror, non-atomically, so a run would race the mirror's refresh and could strand it (the mirror then halts). The script now refuses without `--i-hold-no-live-grant`; the unit files are out of the repo; the installed units need root to remove (runbook 2c, updated). `agentic` has no passwordless sudo. The mirror's `TokenStore` refreshes on every call within its margin before expiry and stores the rotated pair atomically before use (it refreshed at 09:30 today).
+4. The weekend runbook runs Saturday (human).
+
+**My readings, flagged:** an unknown branch blocks every morning trigger on that instrument, not only those naming a scenario; "if the plan allows" means the stock passes every planner rule; a missing chain, or no contract clearing the floors at arming, arms unchecked (the fire still checks the budget); a fund's call becomes the ETF (configured funds list).
+
 ### 2026-12-04 — Friday fixes; the overnight prep cycle built (OFF)
 
 **Fixes (approved, deployed 0e0834d):**

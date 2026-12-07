@@ -61,7 +61,9 @@ if "--before" in sys.argv:
     else:
         written = datetime.fromisoformat(wanted[0]["at"]).astimezone(NY)
         print(f"{label} written at {written:%H:%M:%S} ET (must be before {limit}); "
-              f"live branches {wanted[0].get('live_branches') or '-'}")
+              f"live branches {wanted[0].get('live_branches') or '-'}; "
+              f"price source {wanted[0].get('branch_sources') or '-'}; "
+              f"unknown (nothing armed on them) {wanted[0].get('branch_unknown') or 'none'}")
         if f"{written:%H:%M}" >= limit:
             problems.append(f"the {label} was written at {written:%H:%M:%S} ET, not before {limit}")
     origins = {}
