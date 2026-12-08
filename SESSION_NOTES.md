@@ -4167,6 +4167,48 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-08 — Standards in the AI trader's prompts (built, OFF: drift for review); the goals scorecard
+
+**Part 1, the standards (human ruling 2026-12-08).** A static section, `lab.ai_prompts.STANDARDS_SYSTEM`, added before the closing line of every AI-trader proposal prompt: the scans, the planner's plan and re-plans, and the evening draft and morning update, which are built on the plan's prompt. Behind `lab.yaml ai_trader.standards`; off, every prompt is byte-identical (tested). No rule moved.
+
+Golden replays, same code, same cases, on and off (production request path; the planner's `--live` is the search round trip):
+
+| Replay | Standards ON | Standards OFF |
+|---|---|---|
+| planner-golden, 3 sessions x 2, no search | 3/6 | 2/6 |
+| planner-golden --live, with search | 1/2 (GLD up pullback against its own trend) | not run |
+| prep-golden, evenings 12-01 and 12-03 | 0/2 | 2/2 (4/4 on 12-04, other evenings) |
+| golden ai-trader --day-trader (scans) | 5/5 proposal cases, confirm 7/7 | 5/5 on 11-16 |
+
+- Planner: the same failure kind on both sides (longs untagged under the model's own trend_down call), so noise.
+- With the standards ON only:
+  - GLD and TLT up pullbacks against their own downtrend (both prep failures, and the one live failure);
+  - SQQQ and SPXS proposed outside the universe in the 11-06 down case.
+- The plausible mechanism is "enter before the move" pulling toward anticipatory entries. The engine refused every one, so nothing invalid would arm; it is drift, not a breach.
+- The scans' empty-book case proposed no ideas with the standards on.
+- **Shipped OFF** (`standards: false`). Four more standards-on prep runs were started to see whether the 0/2 holds; their result is recorded below when in.
+- Spend on the replays: about $6.
+
+**Part 2, the goals scorecard (human ruling 2026-12-08).** `lab/goals.py`; on the Friday card (month to date and the rolling three months) and on the monthly review's report and card (the month and the three months ending it). The paper AI trader and the live mirror, each goal met / missed with its number. Imported only by `lab/__main__.py`; it imports no prompt builder (`tests/test_lab_goals.py`, both directions); the monthly review renders it after the model's call. The live mirror now writes an `equity_close` row at its daily card (from the 2026-12-09 session; the unit loads code at its start).
+
+My readings (flagged):
+- **Return:** daily closes; for the live mirror, its session-start prior-close equity (the 09:30 equity before 2026-11-12), chained with Modified Dietz around deposits. The corrected $126 is not a deposit.
+- **Chasing:** the move from the prior close to the entry price (the underlying at order time) in ATR(14), or the measure recorded at entry if larger. A live stock copy is measured on its own fill; a native option copy on the paper plan's underlying.
+- **R:** a live stock copy's stop is the paper plan's (its order row carries none).
+- **Breaches:** the fixed list in `goals.PAPER_CHECKS` / `LIVE_CHECKS`, each from its rule's date: concentration and 7 DTE from 2026-11-13; no live orders outside regular hours from 2026-12-03. With no entries the goal reads n/a, never met.
+- **Rolling three months:** the month and the two before it; the same 8% drawdown.
+
+First read on the production ledgers (read-only, 2026-12-08 ~16:00 ET; the rolling three months start at each account's own start):
+
+| Account, window | Met | vs SPY | Mean R | Chasing | Breaches | Max DD |
+|---|---|---|---|---|---|---|
+| AI trader, November | 1/5 | -2.87 pts | -0.12R (38) | 32% | 0 of 37 | 13.74% |
+| Live mirror, November (from 11-05) | 1/5 | -6.87 pts | -0.62R (10) | 55% | 0 of 14 | 8.44% |
+| AI trader, Dec to date | 4/5 | +0.98 pts | -0.17R (7) | 0% | 0 of 5 | 2.57% |
+| Live mirror, Dec to date | 4/5 | +1.51 pts | -0.52R (2) | 0% | 0 of 1 | 0.00% |
+| AI trader, 3 months (from 10-13) | 2/5 | +4.51 pts | -0.02R (70) | 32% | 0 of 72 | 13.74% |
+| Live mirror, 3 months (from 11-05) | 1/5 | -5.37 pts | -0.60R (12) | 50% | 0 of 15 | 8.44% |
+
 ### 2026-12-07 — First overnight cycle; pre-market branch fallback; option premium at arming; the August refresh timer
 
 **First run of the overnight cycle (Mon 12-07):** the Friday 18:30 draft was written ($0.33, 8 scenarios, none refused) and the 18:50 check passed. The 21:00 and 06:30 watches ran with no flags. The morning update wrote the plan at 08:46:14 ($0.28) and armed 2 evening scenarios (a QQQ put and an AMZN put, both orb). The 09:35 check passed on the morning path. QQQ and XLI had no live branch: IEX had no pre-market trade for either before 08:46 (checked against the raw bars), and the QQQ scenario was armed anyway. The 12:00 re-plan armed SMH, GS and LLY (call, contrarian); LLY fired at 12:20 and was refused at the fire (one contract $4,250 against a $1,933 budget). The MRVL call opened 12-01 stopped out at 09:38 (9.90 to 2.79, −0.72R).

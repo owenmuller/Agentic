@@ -202,6 +202,12 @@ ai_trader:
   brief_mode: "off"
   brief_ab_share: 0.5
   brief_evidence_path: config/evidence_library.yaml
+  # STANDARDS TO STRIVE FOR (human ruling 2026-12-08, part 1): a static section
+  # in every proposal prompt (scans, plan and re-plans, evening draft, morning
+  # update). Never rendered from results (Constraint #6). OFF: the 2026-12-08
+  # golden replays showed drift for the human to review (SESSION_NOTES); a
+  # reviewed commit switches it on.
+  standards: false
   min_confidence: 50           # my reading (Constraint #6): no token positions on weak ideas
   min_reward_risk: 1.0         # target distance >= stop distance; my reading, flagged
   # Human ruling 2026-10-10 (second): 1% (was 0.3%) UNTIL the execution test

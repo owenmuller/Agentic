@@ -461,7 +461,7 @@ def learning_card(new_entries: int, total: int, spend: float, flagged: Sequence[
 
 
 def monthly_review_card(month: str, trades_line: str, diagnosis: str, proposals: Sequence[str], spend: Optional[float],
-                        detail: str, dropped: int = 0, sample: bool = False) -> Card:
+                        detail: str, dropped: int = 0, sample: bool = False, goals: Sequence[str] = ()) -> Card:
     """The AI trader's monthly review (human ruling 2026-11-13, item 1), in
     #reports. Red while it carries proposals: each waits for a ruling and
     nothing applies on its own."""
@@ -472,6 +472,8 @@ def monthly_review_card(month: str, trades_line: str, diagnosis: str, proposals:
     if dropped:
         lines.append(f"{count(dropped, 'proposal')} dropped for citing no existing fact.")
     lines.append(f"Model spend: {cents(spend) if spend is not None else 'none (facts only)'}.")
+    # the goals scorecard (human ruling 2026-12-08, part 2): the human's lines, never the model's facts
+    lines.extend(plain(g) for g in goals)
     if proposals:
         return Card("AI trader", f"monthly review: {month}", ACTION, tuple(lines),
                     what_to_do=_ask(f"Read the {month} review and rule on each proposal; nothing changes until you "

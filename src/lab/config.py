@@ -320,6 +320,11 @@ class AiTraderConfig(_Strict):
     #: The brief arm's share of passes under "ab".
     brief_ab_share: float = Field(default=0.5, gt=0, lt=1)
     brief_evidence_path: str = "config/evidence_library.yaml"
+    #: The STANDARDS TO STRIVE FOR section (human ruling 2026-12-08, part 1):
+    #: static text in every AI-trader proposal prompt (the scans, the plan and
+    #: re-plans, the evening draft and the morning update). Never a function
+    #: of results (Constraint #6). Off: every prompt is byte-identical to before.
+    standards: bool = False
     min_confidence: int = Field(ge=0, le=100)
     min_reward_risk: Decimal = Field(ge=ZERO)
     min_stop_fraction: Decimal = Field(gt=ZERO, lt=ONE)

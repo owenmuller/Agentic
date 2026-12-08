@@ -165,6 +165,9 @@ def scoreboard_report(board: Any, as_of: date, table: str, grade_at: int, verdic
         if getattr(board, "planner_card", ""):
             # planner mode (ruling 2026-12-02, item 6): R by setup and the retirement flags, on a shown line
             lines.append(cards.BoardLine("AI trader planner", None, None, None, board.planner_card))
+    for label, line in getattr(board, "goal_cards", None) or []:
+        # the goals scorecard (human ruling 2026-12-08, part 2): month to date, and the rolling three months
+        lines.append(cards.BoardLine(f"Goals, {label}", None, None, None, line))
     momentum = rows.get("MOMENTUM SLEEVE (main book; control)")
     if momentum is not None and momentum.ret is not None:
         lines.append(cards.BoardLine(

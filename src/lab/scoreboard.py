@@ -100,6 +100,11 @@ class Board:
     planner_lines: list[str] = field(default_factory=list)
     planner_flags: list[str] = field(default_factory=list)
     planner_card: str = ""
+    #: the goals scorecard (human ruling 2026-12-08, part 2), set by the
+    #: command (``lab.goals``; for the human only): the table's lines and the
+    #: card's (label, one line) pairs
+    goal_lines: list[str] = field(default_factory=list)
+    goal_cards: list = field(default_factory=list)
 
 
 def _day(stamp: str) -> date:
@@ -528,6 +533,8 @@ def render(board: Board, as_of: date) -> str:
         lines.extend(board.planner_lines + [""])
     if board.r_lines:
         lines.extend(board.r_lines + [""])
+    if board.goal_lines:
+        lines.extend(["GOALS (for the human only; human ruling 2026-12-08)"] + board.goal_lines + [""])
     lines.extend(board.notes)
     return "\n".join(lines)
 

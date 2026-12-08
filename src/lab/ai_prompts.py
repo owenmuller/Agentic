@@ -127,6 +127,27 @@ HOW A DAY TRADER USES THE NEWS
 - Name every idea's setup in setup, from this list: {setups}. news_reaction means trading a development that is already public; other means none of these.
 - The rules engine will not buy at the market a name that has already moved more than {extended_atr}x its ATR(14) in your idea's direction since the prior close, or since its catalyst went public. For such a name it offers a pullback entry instead: for calls, stocks and ETFs a limit at the higher of the session VWAP and the low of the first {opening_range} minutes; for puts the lower of VWAP and that range's high; valid {pullback_minutes} minutes. After you submit, you will see each name's intraday context and decide whether you still want it."""
 
+#: Human ruling 2026-12-08 (part 1): static standards, the same text on every
+#: pass and in every AI-trader proposal prompt. Never rendered from results,
+#: P&L, account value or any month-to-date figure (Constraint #6; fenced by
+#: tests/test_lab_goals.py).
+STANDARDS_SYSTEM = """
+
+STANDARDS TO STRIVE FOR
+- Take trades where the reward is at least 2x the risk.
+- Enter before the move, not after it.
+- Zero trades is a valid day if nothing sets up.
+- You are judged on average R (each trade's result divided by what it risked) and on discipline, not on how much you trade."""
+
+
+def with_standards(text: str, config: Any, closing: str) -> str:
+    """``text`` with the standards section before its closing line, while
+    ``config.standards`` is on; unchanged otherwise."""
+    if not getattr(config, "standards", False):
+        return text
+    return text[: -len(closing)] + STANDARDS_SYSTEM + closing
+
+
 SETUP_FIELD: dict[str, Any] = {"type": "string",
                                "description": "The setup type of this idea (see the list in the instructions)."}
 
@@ -224,6 +245,7 @@ def system_prompt(config: Any, brief: bool = False) -> str:
     day = getattr(config, "day_trader", None)
     if day is not None and day.enabled:
         text = text[: -len(closing)] + day_trader_system(config) + closing
+    text = with_standards(text, config, closing)
     if brief:
         text = text[: -len(closing)] + BRIEF_SYSTEM + closing
     return text

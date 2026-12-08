@@ -1956,6 +1956,9 @@ class LiveMirror:
             lines.insert(0, f"The live kill switch is TRIPPED (since {str(self.state.tripped_at or '?')[:10]}: "
                             f"{self.state.trip_reason or 'no reason recorded'}). No live entries are copied until a "
                             f"human resets it; exits keep running.")
+        # the day's close for the goals scorecard (human ruling 2026-12-08, part 2): read by lab.goals only
+        self.ledger.append("equity_close", day=today, equity=str(snap.equity), flows_today=str(flows),
+                           day_return=None if rate is None else str(rate))
         self.e["closed_today"], self.e["skipped_today"] = [], []
         self.e["copies_today"], self.e["skips_today"] = [], []
         self._save()

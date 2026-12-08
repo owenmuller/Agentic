@@ -810,6 +810,15 @@ def scoreboard(email: bool) -> int:
             board.day_lines = (board.day_lines or ["STOP CHASING (ruling 2026-11-16)"]) + shadows.chase(ai_events, sim)
         finally:
             minute.close()
+    # the goals scorecard (human ruling 2026-12-08, part 2): the human's card only
+    try:
+        scorecards = _goal_scorecards(config, ai_events, [("month to date", today.replace(day=1), today),
+                                                          ("3 months", None, today)])
+        board.goal_lines = [line for card in scorecards for line in card.lines()]
+        board.goal_cards = [(card.label, card.short()) for card in scorecards]
+    except Exception as error:  # noqa: BLE001 - the goals are a report line; the board still goes
+        datahealth.report("lab scoreboard", f"the goals scorecard failed ({type(error).__name__}: {error}); the "
+                                            f"card goes without it")
     text = board_mod.render(board, today)
     print(text)
     if email:
@@ -820,6 +829,55 @@ def scoreboard(email: bool) -> int:
             board, today, text, board_mod.GRADE_AT, board_mod.VERDICT_AT))
         alerter.close()
     return 0
+
+
+def _goal_scorecards(config, ai_events: list[dict], windows: list[tuple], now: Optional[datetime] = None) -> list:
+    """The goals scorecard (human ruling 2026-12-08, part 2) for the paper AI
+    trader and the live mirror over each window ``(label, start, end)``; a
+    start of None is the rolling three months ending ``end``. Read-only: the
+    ledgers as files, daily bars, the calendar. FOR THE HUMAN ONLY - the
+    result goes to report text and cards, never to a prompt or sizing input."""
+    import os
+
+    from execution.market_data import AlpacaDailyBars
+    from lab import goals
+    from lab.account import corrected
+    from risk_gate.sectors import SectorMap
+
+    ai = config.ai_trader
+    live_events = corrected(_read_ledger(datasafety.lab_production_dir(LIVE) / "ledger.jsonl"))
+    windows = [(label, start or goals.rolling_start(end), end) for label, start, end in windows]
+    first = min(start for _, start, _ in windows)
+    names = sorted(set(goals.symbols(ai_events, live_events)) | {"SPY"})
+    now = now or datetime.now(timezone.utc)
+    raw = AlpacaDailyBars().bars_many(names, datetime.combine(first - timedelta(days=60), datetime.min.time(),
+                                                              timezone.utc), now)
+    if not raw.get("SPY"):
+        datahealth.report("goals scorecard", "no SPY daily bars: return against SPY reads n/a")
+    spy = {date_from(str(b["t"])): float(b["c"]) for b in raw.get("SPY", [])}
+    calendar = _calendar(os.environ.get("ALPACA_API_KEY", ""), os.environ.get("ALPACA_API_SECRET", ""),
+                         "goals scorecard calendar")
+    sector_of = SectorMap.load().sector_of
+    live_cfg = config.live_mirror
+    out = []
+    for label, start, end in windows:
+        out.append(goals.paper(ai_events, start, end, label, spy=spy, bars=lambda s: raw.get(s, []), cfg=ai,
+                               sector_of=sector_of, session=calendar.session, now=now))
+        if live_events:
+            out.append(goals.live(live_events, ai_events, start, end, label, spy=spy, bars=lambda s: raw.get(s, []),
+                                  cfg=ai, session=calendar.session,
+                                  risk_fraction=float(live_cfg.risk_fraction) if live_cfg else 0.02,
+                                  position_fraction=float(live_cfg.max_position_fraction) if live_cfg else 0.1875))
+    if not live_events:
+        datahealth.report("goals scorecard", "the live mirror's ledger is missing or empty; its goals are left out")
+    return out
+
+
+def _read_ledger(path: Path) -> list[dict]:
+    try:
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except FileNotFoundError:
+        return []
 
 
 # -- the LIVE mirror (GO LIVE, human ruling 2026-11-04) --------------------------------
@@ -1049,12 +1107,25 @@ def monthly_review(month: Optional[str], scheduled: bool, post: bool, facts_only
     diagnosis, proposals, dropped, cost, model = review.run(month, facts, done, review.rules_in_force(ai), call)
     text = review.render(month, facts, done, diagnosis, proposals, dropped, shadow_text, cost, model)
     label = date_from(month + "-01").strftime("%B %Y")
+    # the goals scorecard (human ruling 2026-12-08, part 2): rendered AFTER the
+    # model's call, into the human's report and card only - never the facts
+    goal_lines: list[str] = []
+    try:
+        from lab import goals
+
+        scorecards = _goal_scorecards(config, events, [(label, start, end), ("3 months", None, end)], now=now)
+        text += "\n\n" + goals.render(scorecards)
+        goal_lines = [f"Goals, {card.label}: {card.short()}" for card in scorecards]
+    except Exception as error:  # noqa: BLE001 - the review still goes without them
+        datahealth.report("AI trader monthly review", f"the goals scorecard failed ({type(error).__name__}: "
+                                                      f"{error}); the review goes without it")
     won = sum(1 for t in done if t.pnl > 0)
     excess = [t.excess for t in done if t.excess is not None]
     trades_line = (f"Round trips closed: {len(done)}, {won} won, net {cards.usd(sum(t.pnl for t in done), signed=True)}"
                    + (f", {sum(excess) / len(excess) * 100:+.1f} points a trade against SPY" if excess else "") + ".")
     card = cards.monthly_review_card(label, trades_line, review.short(diagnosis), [p.title for p in proposals],
-                                     cost, text, dropped=len([d for d in dropped if not d.startswith("facts only")]))
+                                     cost, text, dropped=len([d for d in dropped if not d.startswith("facts only")]),
+                                     goals=goal_lines)
     reviews.mkdir(parents=True, exist_ok=True)
     # a facts-only run has its own file (2026-12-02): it once overwrote the scheduled
     # review's report, diagnosis and proposals included

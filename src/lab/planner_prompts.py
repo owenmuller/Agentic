@@ -68,6 +68,14 @@ NO_SEARCH_LINE = ("Write the plan from the inputs in this message alone; you hav
 
 
 def system_prompt(ai: Any) -> str:
+    """The plan's system prompt; the evening draft and the morning update are
+    built on it, so the standards section (ruling 2026-12-08) reaches all three."""
+    from lab.ai_prompts import with_standards
+
+    return with_standards(_template(ai), ai, "\n\nAnswer by calling submit_plan.")
+
+
+def _template(ai: Any) -> str:
     p = ai.planner
     return SYSTEM_TEMPLATE.format(
         replans=" and ".join(p.replan_times), trends=", ".join(TRENDS), risks=", ".join(RISKS),
