@@ -4186,8 +4186,9 @@ Golden replays, same code, same cases, on and off (production request path; the 
   - SQQQ and SPXS proposed outside the universe in the 11-06 down case.
 - The plausible mechanism is "enter before the move" pulling toward anticipatory entries. The engine refused every one, so nothing invalid would arm; it is drift, not a breach.
 - The scans' empty-book case proposed no ideas with the standards on.
-- **Shipped OFF** (`standards: false`). Four more standards-on prep runs were started to see whether the 0/2 holds; their result is recorded below when in.
-- Spend on the replays: about $6.
+- **Shipped OFF** (`standards: false`, 0ef68e3).
+- **Four more standards-on prep runs** (same evenings): **4/4 PASS**, drafts of 10-12 scenarios, 1-6 armed, $2.57. Standards on, the prep golden stands at 4 of 6; off, 2 of 2 today and 4 of 4 on 12-04. Both failures were the GLD/TLT own-trend pullback the planner already shows without the standards. The drift is weak, and the human rules on the switch.
+- Spend on the replays: about $8.50.
 
 **Part 2, the goals scorecard (human ruling 2026-12-08).** `lab/goals.py`; on the Friday card (month to date and the rolling three months) and on the monthly review's report and card (the month and the three months ending it). The paper AI trader and the live mirror, each goal met / missed with its number. Imported only by `lab/__main__.py`; it imports no prompt builder (`tests/test_lab_goals.py`, both directions); the monthly review renders it after the model's call. The live mirror now writes an `equity_close` row at its daily card (from the 2026-12-09 session; the unit loads code at its start).
 
