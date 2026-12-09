@@ -66,7 +66,10 @@ def _imports(path: Path) -> set[str]:
 
 
 def test_nothing_but_the_report_commands_imports_the_goals():
-    allowed = {SRC / "lab" / "__main__.py", SRC / "lab" / "goals.py"}
+    # the report commands, the Friday board's shared runner, and the read-only
+    # dashboard's feed (human ruling 2026-12-09): all reports for the human
+    allowed = {SRC / "lab" / "__main__.py", SRC / "lab" / "goals.py", SRC / "lab" / "scoreboard_run.py",
+               SRC / "dashboard" / "feed.py"}
     users = [p.relative_to(SRC).as_posix() for p in SRC.rglob("*.py")
              if p not in allowed and any(m == "lab.goals" or m.startswith("lab.goals.") for m in _imports(p))]
     assert users == []

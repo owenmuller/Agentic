@@ -1,0 +1,531 @@
+"""The dashboard's feed (human ruling 2026-12-09): everything the read-only
+web process shows that needs the broker keys or another account's files,
+computed with the code the reports already run, scrubbed of secrets and
+written to ONE file in the feed's own (unmarked) directory.
+
+Runs as the agentic account in a user timer (``ops/vps/dashboard-feed.*``):
+never an ``agentic-*`` system unit, so the data guard refuses any write into
+a marked tree. Read-only toward everything else: the ledgers as files, the
+scoreboard's own sources (Alpaca daily bars, the main book's history and
+positions, the broker's asset names), ``systemctl`` status.
+
+Each section is computed apart; a section that fails is an ``errors`` line in
+the feed and a yellow card (No Silent Data Gaps), never a missing number
+passed off as zero.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from dataclasses import asdict
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Optional
+from zoneinfo import ZoneInfo
+
+import datahealth
+import datasafety
+
+NY = ZoneInfo("America/New_York")
+SOURCE = "dashboard feed"
+FEED_NAME = "feed.json"
+ASSET_CACHE = "asset_names.json"
+#: units the health page shows (system units; the user timers are listed whole)
+UNIT_PREFIX = "agentic-"
+#: environment names whose values are secrets: every one is scrubbed from the feed
+_SECRET_NAME = re.compile(r"(KEY|SECRET|TOKEN|WEBHOOK|PASSWORD|TOPIC|PASS|AUTH|CREDENTIAL|DSN|URL)", re.I)
+_SECRET_PATTERNS = (
+    re.compile(r"https://(?:discord(?:app)?\.com|canary\.discord\.com)/api/webhooks/\S+"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"\b[PA]K[A-Z0-9]{16,}\b"),                     # Alpaca key ids
+)
+
+
+def feed_dir() -> Path:
+    return Path(os.environ.get("DASHBOARD_FEED_DIR") or (Path.home() / "dashboard-feed"))
+
+
+# -- secrets ------------------------------------------------------------------------------
+
+def secret_values(environ: Optional[dict] = None, dotenv: Optional[Path] = None) -> list[str]:
+    """Every value the feed must never carry: secret-named environment values
+    and every value in the ``.env`` file (all of it, whatever its name)."""
+    env = dict(os.environ if environ is None else environ)
+    values = {v for k, v in env.items() if _SECRET_NAME.search(k) and v and len(v) >= 8}
+    path = dotenv if dotenv is not None else Path(__file__).resolve().parents[2] / ".env"
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                value = line.split("=", 1)[1].strip().strip("'\"")
+                if len(value) >= 8:
+                    values.add(value)
+    except OSError:
+        pass
+    return sorted(values, key=len, reverse=True)
+
+
+def scrub(text: str, secrets: list[str]) -> str:
+    from execution.logredact import redact
+
+    for value in secrets:
+        text = text.replace(value, "<redacted>")
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub("<redacted>", text)
+    return redact(text)
+
+
+# -- helpers ------------------------------------------------------------------------------
+
+def _series(d: dict) -> dict[str, float]:
+    return {k.isoformat() if isinstance(k, date) else str(k): float(v) for k, v in sorted(d.items())}
+
+
+def _row(row: Any) -> dict:
+    out = {}
+    for k, v in asdict(row).items():
+        out[k] = v.isoformat() if isinstance(v, date) else v
+    return out
+
+
+def _card(card: Any) -> dict:
+    return {"account": card.account, "label": card.label, "start": card.start.isoformat(),
+            "end": card.end.isoformat(), "since": card.since.isoformat() if card.since else None,
+            "goals": [{"name": g.name, "met": g.met, "value": g.value} for g in card.goals],
+            "breaches": list(card.breaches), "notes": list(card.notes), "line": card.line(), "short": card.short()}
+
+
+def cached_asset_name(directory: Path, lookup: Callable[[str], Optional[str]]) -> Callable[[str], Optional[str]]:
+    """The broker's asset names, cached in the feed's own directory (a fund
+    stays a fund): the board needs one per traded symbol, every run."""
+    path = directory / ASSET_CACHE
+    try:
+        cache = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+
+    def name(symbol: str) -> Optional[str]:
+        if symbol not in cache:
+            value = lookup(symbol)
+            if value is None:
+                return None              # a failure is never cached as an answer
+            cache[symbol] = value
+            directory.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cache, sort_keys=True), encoding="utf-8")
+            os.replace(tmp, path)
+        return cache[symbol]
+
+    return name
+
+
+def market_open(now: datetime) -> bool:
+    local = now.astimezone(NY)
+    return local.weekday() < 5 and (9, 25) <= (local.hour, local.minute) <= (16, 15)
+
+
+# -- sections -----------------------------------------------------------------------------
+
+def board_section(feed: dict, directory: Path) -> Any:
+    """The Friday board, through the Friday command's own code."""
+    from execution import AlpacaAdapter, AlpacaDailyBars
+    from execution.market_data import UnservedSymbols
+    from lab import goals, scoreboard as board_mod, scoreboard_run
+    from lab.account import corrected
+
+    broker = AlpacaAdapter()
+    try:
+        src = scoreboard_run.inputs(asset_name=cached_asset_name(directory, broker.asset_name))
+        today = src.today
+        last_month_end = today.replace(day=1) - timedelta(days=1)
+        windows = [("month to date", today.replace(day=1), today),
+                   (last_month_end.strftime("%B %Y"), last_month_end.replace(day=1), last_month_end),
+                   ("3 months", None, today)]
+        b = scoreboard_run.board(src, chase=False)
+        try:
+            cards = scoreboard_run.goal_scorecards(src.config, src.ai_events, windows)
+            feed["goals"] = [_card(c) for c in cards]
+        except Exception as error:  # noqa: BLE001
+            _fail(feed, "goals", error)
+        feed["today"] = today.isoformat()
+        feed["board"] = {"rows": [_row(r) for r in b.rows], "text": board_mod.render(b, today),
+                         "goal_cards": [list(x) for x in b.goal_cards], "twin_cards": [list(x) for x in b.twin_cards],
+                         "twin_lines": list(b.twin_lines), "refusal_lines": list(b.refusal_lines),
+                         "refusal_card": b.refusal_card, "planner_lines": list(b.planner_lines),
+                         "r_lines": list(b.r_lines)}
+        qqq: dict = {}
+        start = src.extra.get("start") or (today - timedelta(days=120))
+        for bar in AlpacaDailyBars(unserved=UnservedSymbols()).bars(
+                "QQQ", datetime.combine(start - timedelta(days=14), datetime.min.time(), timezone.utc),
+                datetime.now(timezone.utc)):
+            qqq[date.fromisoformat(str(bar["t"])[:10])] = float(bar["c"])
+        live_events = corrected(scoreboard_run.read_ledger(datasafety.lab_production_dir("live-mirror")
+                                                           / "ledger.jsonl"))
+        closes, flows = goals.live_closes(live_events, sorted(src.spy))
+        feed["series"] = {
+            "ai": _series(board_mod.daily_last(src.ai_events, "equity")),
+            "ladder": _series(board_mod.daily_last(src.ladder_events, "equity")),
+            "main": _series(src.main_equity),
+            "momentum": _series(src.momentum),
+            "live_index": _series(goals.index(closes, flows)),
+            "live_close": _series(closes),
+            "spy": _series(src.spy), "spmo": _series(src.spmo), "qqq": _series(qqq),
+        }
+        feed["live_flows"] = _series(flows)
+        try:
+            feed["main_positions"] = [{"symbol": p.symbol, "quantity": str(p.quantity),
+                                       "market_value": str(p.market_value), "cost_basis": str(p.cost_basis),
+                                       "asset_class": p.asset_class} for p in broker.get_positions()]
+        except Exception as error:  # noqa: BLE001
+            _fail(feed, "main book positions", error)
+        return b
+    finally:
+        broker.close()
+
+
+def learning_section(feed: dict) -> None:
+    """The learning loop's figures, READ-ONLY (the Friday step opens
+    hypotheses and re-checks the playbook; this never does)."""
+    from learning import hypotheses, mining, playbook, scorecard
+    from learning.journal import Journal
+
+    data = datasafety.production_data_dir()
+    if data is None:
+        raise RuntimeError("no production data directory")
+    today = datetime.now(timezone.utc).astimezone(NY).date()
+    entries = Journal(data / "learning" / "journal.jsonl").entries()
+    grades_path = data / "learning" / "idea_grades.jsonl"
+    grades = [json.loads(l) for l in grades_path.read_text(encoding="utf-8").splitlines() if l.strip()] \
+        if grades_path.exists() else []
+    ledger = datasafety.lab_production_dir("ai-trader") / "ledger.jsonl"
+    moves = [r for r in (json.loads(l) for l in ledger.read_text(encoding="utf-8").splitlines() if l.strip())
+             if r.get("event") == "move_since_public"] if ledger.exists() else []
+    score_lines, score_detail = scorecard.lines(grades, entries, moves, today)
+    hyps = hypotheses.load(data / "learning" / "hypotheses.json")
+    shadows = {h.id: hypotheses.evaluate(h, entries) for h in hyps}
+    book = playbook.load(data / "learning" / "playbook.json")
+    by_kind = mining.tally_by_kind(entries)
+    feed["learning"] = {
+        "journal": len(entries), "grades": len(grades),
+        "scorecard": list(score_lines), "scorecard_detail": list(score_detail),
+        "flagged": [f"{kind}s where {c.label.replace('=', ' ').replace('_', ' ')}: {c.mean:+.1f} points a case "
+                    f"(n {c.n})" for kind, cells in by_kind.items() for c in cells if c.flagged],
+        "mining": mining.render(entries),
+        "hypotheses": [{"id": h.id, "proposed_at": str(h.proposed_at), "account": h.account, "kind": h.kind,
+                        "filter": str(h.filter), "rule": h.rule, "n": shadows[h.id].n,
+                        "advantage": shadows[h.id].advantage, "ahead": shadows[h.id].ahead,
+                        "eligible": shadows[h.id].eligible()} for h in hyps],
+        "playbook": [{"id": l.get("id"), "account": l.get("account"), "lesson": l.get("lesson"),
+                      "evidence": l.get("evidence"), "rule_proposal": playbook.is_rule_proposal(l)}
+                     for l in playbook.active(book)],
+    }
+
+
+def reviews_section(feed: dict) -> None:
+    """The monthly AI trader reviews (the reports, not their facts files)."""
+    directory = Path.home() / "agentic-scratch" / "reviews"
+    out = []
+    for path in sorted(directory.glob("ai-trader-*.txt")):
+        if path.name.endswith(".facts.txt"):
+            continue
+        out.append({"month": path.stem.replace("ai-trader-", ""), "text": path.read_text(encoding="utf-8")[:60000]})
+    feed["reviews"] = out
+
+
+def _systemctl(*args: str) -> str:
+    return subprocess.run(["systemctl", *args], capture_output=True, text=True, timeout=20, check=False).stdout
+
+
+def units_section(feed: dict) -> None:
+    """The units and timers: last run, result, next run (``systemctl``,
+    read-only queries)."""
+    props = "Id,Description,ActiveState,SubState,Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp," \
+            "LastTriggerUSec,NextElapseUSecRealtime,UnitFileState,LoadState"
+    out = {}
+    for scope, flag in (("system", ()), ("user", ("--user",))):
+        names = []
+        for line in _systemctl(*flag, "list-units", "--all", "--plain", "--no-legend", "--type=service,timer").splitlines():
+            name = line.split()[0] if line.split() else ""
+            if scope == "system" and name.startswith(UNIT_PREFIX) or \
+                    scope == "user" and (name.startswith("check-") or name.startswith("dashboard-")):
+                names.append(name)
+        if scope == "system":
+            names.append("trading-dashboard.service")
+        units = []
+        if names:
+            block: dict = {}
+            for line in _systemctl(*flag, "show", "-p", props, *sorted(set(names))).splitlines() + [""]:
+                if not line.strip():
+                    if block:
+                        units.append(block)
+                    block = {}
+                    continue
+                key, _, value = line.partition("=")
+                block[key] = value
+        out[scope] = units
+    feed["units"] = out
+
+
+#: Home's accounts: (key, label, the Friday board's row name or None, feed series)
+ACCOUNTS = (
+    ("ai", "AI trader (paper)", "AI TRADER", "ai"),
+    ("live", "Live mirror (Robinhood)", None, "live_index"),
+    ("main", "Main book (paper)", "MAIN BOOK (account)", "main"),
+    ("momentum", "Momentum sleeve (main book)", "MOMENTUM SLEEVE (main book; control)", "momentum"),
+    ("ladder", "Leverage ladder (paper)", "LEVERAGE LADDER (benchmark)", "ladder"),
+)
+
+
+def _parse_series(series: dict) -> dict[date, float]:
+    return {date.fromisoformat(k): float(v) for k, v in sorted(series.items())}
+
+
+def home_rows(series: dict[str, dict], rows: list[dict]) -> list[dict]:
+    """Each account's return today, month to date and since start, with
+    SPY's over the same days. Since start (and against SPY, and max drawdown)
+    is the Friday board's own row, unchanged, so Home and the board can never
+    differ; today and month to date use the goals scorecard's own window
+    functions on the same series (its month-to-date card). The live mirror
+    has no board row: its index is the goals scorecard's (Modified Dietz
+    around deposits)."""
+    from lab import goals
+    from lab import scoreboard as board_mod
+
+    by_name = {r["name"]: r for r in rows}
+    spy = _parse_series(series.get("spy") or {})
+    out = []
+    for key, label, row_name, series_key in ACCOUNTS:
+        s = _parse_series(series.get(series_key) or {})
+        entry: dict = {"key": key, "label": label, "as_of": max(s).isoformat() if s else None}
+        if s:
+            last = max(s)
+            # the goals scorecard's own window rule (from the close before the
+            # window's first day), so month to date matches its card
+            for name, first_day in (("today", last), ("mtd", last.replace(day=1))):
+                ret, a, b = goals.window_return(s, first_day, last)
+                entry[name] = ret
+                entry[f"{name}_spy"] = None if a is None else goals._spy_between(spy, a, b)
+                entry[f"{name}_from"] = None if a is None else a.isoformat()
+        row = by_name.get(row_name) if row_name else None
+        if row is not None:
+            entry.update(since=row.get("ret"), since_vs_spy=row.get("vs_spy"), max_dd=row.get("max_dd"),
+                         start=row.get("start"), sessions=row.get("sessions"))
+            entry["since_spy"] = (None if row.get("ret") is None or row.get("vs_spy") is None
+                                  else row["ret"] - row["vs_spy"])
+        elif key == "live" and len(s) >= 2:
+            first, last = min(s), max(s)
+            ret, _, _ = goals.window_return(s, first, last)
+            spy_ret = goals._spy_between(spy, first, last)
+            entry.update(since=ret, since_spy=spy_ret, start=first.isoformat(), sessions=len(s),
+                         since_vs_spy=None if ret is None or spy_ret is None else ret - spy_ret,
+                         max_dd=board_mod.max_drawdown(s))
+        out.append(entry)
+    return out
+
+
+def _state(account: str) -> dict:
+    path = datasafety.lab_production_dir(account) / "state.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _level(label: str, equity: Optional[float], trip: Optional[float], tripped: bool, basis: str) -> dict:
+    distance = None if equity is None or trip is None or equity <= 0 else equity / trip - 1
+    return {"label": label, "equity": equity, "trip": trip, "distance": distance, "tripped": tripped, "basis": basis}
+
+
+def kill_section(feed: dict) -> None:
+    """Every kill switch's trip level and the distance to it, from the
+    accounts' own state files and cap tables (read-only)."""
+    from lab.config import LabConfig, account_limits
+    from risk_gate.limits import RiskLimits
+
+    config = LabConfig.load()
+    series = feed.get("series") or {}
+
+    def last(key: str) -> Optional[float]:
+        s = series.get(key) or {}
+        return float(s[max(s)]) if s else None
+
+    out = []
+    for name in ("ai-trader", "ladder"):
+        account = config.accounts.get(name)
+        if account is None:
+            continue
+        state = _state(name)
+        hwm = float(state.get("high_water_mark") or 0) or None
+        snaps = [e for e in scoreboard_events(name) if e.get("event") == "snapshot"]
+        equity = float(snaps[-1]["equity"]) if snaps else None
+        halted = (datasafety.lab_production_dir(name) / "HALT").exists()
+        if account.kill_switch:
+            fraction = float(account_limits(account).kill_switch.drawdown_from_high_water_mark)
+            level = _level(f"{account.label}: kill switch", equity, None if hwm is None else hwm * (1 - fraction),
+                           bool(state.get("kill_switch_tripped")), f"{fraction:.0%} below the high-water mark {hwm:,.2f}"
+                           if hwm else "no high-water mark yet")
+        else:
+            alert = float(account.drawdown_alert) if account.drawdown_alert else None
+            level = _level(f"{account.label}: no kill switch (the benchmark); urgent alert", equity,
+                           None if hwm is None or alert is None else hwm * (1 - alert), False,
+                           f"alert {alert:.0%} below the high-water mark {hwm:,.2f}" if hwm and alert else "")
+        level["halted"] = halted
+        out.append(level)
+    live = config.live_mirror
+    if live is not None:
+        state = _state("live-mirror")
+        engine = state.get("engine") or {}
+        equity = last("live_close")
+        start = float(engine.get("starting_equity") or 0) or None
+        hwm = float(state.get("high_water_mark") or 0) or None
+        tripped = bool(state.get("kill_switch_tripped"))
+        halted = (datasafety.lab_production_dir("live-mirror") / "HALT").exists()
+        for label, trip, basis in (
+                ("Live mirror: kill switch on starting equity", None if start is None
+                 else start * (1 - float(live.kill_fraction)),
+                 f"{float(live.kill_fraction):.0%} below starting equity {start:,.2f} (deposits included)"
+                 if start else "no starting equity yet"),
+                ("Live mirror: the gate's kill switch", None if hwm is None else hwm * 0.88,
+                 f"12% below the high-water mark {hwm:,.2f}" if hwm else "no high-water mark yet"),
+                ("Live mirror: daily loss limit", None if not engine.get("day_start_equity")
+                 else float(engine["day_start_equity"]) * (1 - float(live.daily_loss_fraction)),
+                 f"{float(live.daily_loss_fraction):.0%} below the prior close {float(engine['day_start_equity']):,.2f}"
+                 f" (day {engine.get('day')})" if engine.get("day_start_equity") else "")):
+            level = _level(label, equity, trip, tripped if "daily" not in label else False, basis)
+            level["halted"] = halted
+            out.append(level)
+    data = datasafety.production_data_dir()
+    if data is not None and (data / "session_state.json").exists():
+        state = json.loads((data / "session_state.json").read_text(encoding="utf-8"))
+        hwm = float(state.get("high_water_mark") or 0) or None
+        fraction = float(RiskLimits.load().kill_switch.drawdown_from_high_water_mark)
+        out.append(_level("Main book: kill switch (covers every sleeve, momentum included)", last("main"),
+                          None if hwm is None else hwm * (1 - fraction), bool(state.get("kill_switch_tripped")),
+                          f"{fraction:.0%} below the high-water mark {hwm:,.2f}" if hwm else ""))
+        mech = float(state.get("mechanical_high_water_mark") or 0) or None
+        out.append({"label": "Main book: mechanical sleeve breaker", "equity": None, "trip": None, "distance": None,
+                    "tripped": bool(state.get("mechanical_halted")),
+                    "basis": f"25% below the sleeve's own high-water mark {mech:,.2f}" if mech else ""})
+    feed["kill"] = out
+
+
+def momentum_section(feed: dict) -> None:
+    """The momentum sleeve: holdings (net momentum fills from the audit log,
+    read raw line by line - the log's own ``trails()`` re-reads the file per
+    decision - valued at the broker's price for the name), the month's plan,
+    and the daily line of every book (v1.1 live, modelled, each shadow,
+    SPMO) as the momentum prep writes it."""
+    data = datasafety.production_data_dir()
+    if data is None:
+        raise RuntimeError("no production data directory")
+    directory = data / "momentum"
+    ids: dict[str, str] = {}
+    fills: list[dict] = []
+    with open(data / "audit.jsonl", "r", encoding="utf-8") as handle:
+        for line in handle:
+            # cheap substring tests first (the log is ~50 MB); the fields decide
+            if "momentum" in line and "decision" in line:
+                record = json.loads(line)
+                if record.get("kind") == "decision" and (record.get("sizing") or {}).get("strategy") == "momentum":
+                    ids[record["decision_id"]] = str(((record.get("gate") or {}).get("order") or {}).get("symbol", ""))
+            elif '"fill"' in line:
+                record = json.loads(line)
+                if record.get("kind") == "fill":
+                    fills.append(record)
+    held: dict[str, dict] = {}
+    for f in fills:
+        symbol = ids.get(f.get("decision_id"))
+        if not symbol:
+            continue
+        sign = 1 if f.get("side") == "buy" else -1
+        h = held.setdefault(symbol, {"symbol": symbol, "quantity": 0.0, "cost": 0.0, "first": f["recorded_at"][:10]})
+        h["quantity"] += sign * float(f["filled_quantity"])
+        h["cost"] += sign * float(f["filled_value"])
+    prices = {p["symbol"]: float(p["market_value"]) / float(p["quantity"])
+              for p in feed.get("main_positions") or [] if float(p.get("quantity") or 0)}
+    holdings = []
+    for h in held.values():
+        if h["quantity"] <= 1e-6:
+            continue
+        price = prices.get(h["symbol"])
+        h["value"] = None if price is None else h["quantity"] * price
+        holdings.append(h)
+    plans = sorted(directory.glob("plan-*.json"))
+    plan = json.loads(plans[-1].read_text(encoding="utf-8")) if plans else None
+    state = json.loads((data / "momentum_state.json").read_text(encoding="utf-8")) \
+        if (data / "momentum_state.json").exists() else {}
+    lines = [json.loads(l) for l in (directory / "daily.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()] \
+        if (directory / "daily.jsonl").exists() else []
+    feed["momentum"] = {"holdings": sorted(holdings, key=lambda h: -(h["value"] or 0)), "plan": plan,
+                        "state": {k: state.get(k) for k in ("month", "sessions", "done", "note")},
+                        "daily": lines[-1] if lines else None,
+                        "since": {line["day"]: line.get("since") or {} for line in lines if line.get("day")}}
+
+
+def scoreboard_events(account: str) -> list[dict]:
+    from lab import scoreboard_run
+
+    return scoreboard_run.read_ledger(datasafety.lab_production_dir(account) / "ledger.jsonl")
+
+
+def alerts_section(feed: dict, days: int = 14) -> None:
+    """Every card attempt of the last ``days`` days from every process's
+    alert ledger (the same files ``python -m orchestrator alerts`` merges)."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    production = datasafety.production_data_dir()
+    paths = [datasafety.scratch_data_dir() / "alerts_ledger.jsonl"]
+    if production is not None:
+        paths.append(production / "alerts_ledger.jsonl")
+        paths += sorted(datasafety.lab_data_root().glob("*/alerts_ledger.jsonl"))
+    rows = []
+    for path in paths:
+        if not path.exists():
+            continue
+        source = path.parent.name if path.parent.parent == datasafety.lab_data_root() else (
+            "main" if production is not None and path.parent == production else "scratch")
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("at", "") >= since:
+                rows.append({"at": row["at"], "source": source, "channel": row.get("channel", ""),
+                             "tier": row.get("tier", ""), "type": row.get("type", ""), "title": row.get("title", ""),
+                             "delivered": bool(row.get("delivered")), "reason": row.get("reason", "")})
+    produced = {(r["at"], r["type"], r["channel"]) for r in rows if r["source"] != "scratch"}
+    rows = [r for r in rows if r["source"] != "scratch" or (r["at"], r["type"], r["channel"]) not in produced]
+    feed["alerts"] = sorted(rows, key=lambda r: r["at"], reverse=True)
+
+
+def _fail(feed: dict, section: str, error: BaseException) -> None:
+    message = f"{section}: {type(error).__name__}: {str(error)[:200]}"
+    feed.setdefault("errors", []).append(message)
+    datahealth.report(SOURCE, message)
+
+
+# -- the run ------------------------------------------------------------------------------
+
+def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None) -> Path:
+    """Compute every section and write ``feed.json`` atomically. Returns its path."""
+    directory = directory or feed_dir()
+    if datasafety.in_production_tree(directory):
+        raise datasafety.ProductionDataWriteRefused(f"the feed never writes a production tree ({directory})")
+    now = now or datetime.now(timezone.utc)
+    feed: dict = {"written_at": now.isoformat(), "market_open": market_open(now), "errors": []}
+    def home() -> None:
+        feed["home"] = home_rows(feed["series"], feed["board"]["rows"])
+
+    for name, step in (("board", lambda: board_section(feed, directory)), ("home", home),
+                       ("kill switches", lambda: kill_section(feed)), ("momentum", lambda: momentum_section(feed)),
+                       ("learning", lambda: learning_section(feed)), ("reviews", lambda: reviews_section(feed)),
+                       ("alerts", lambda: alerts_section(feed)), ("units", lambda: units_section(feed))):
+        try:
+            step()
+        except Exception as error:  # noqa: BLE001 - one section never blinds the others
+            _fail(feed, name, error)
+    text = scrub(json.dumps(feed, default=str, sort_keys=True), secret_values())
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / FEED_NAME
+    tmp = directory / (FEED_NAME + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, 0o640)
+    os.replace(tmp, path)
+    return path

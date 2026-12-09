@@ -514,6 +514,26 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
 - **Any approved strategy goes live at the next trading session once its checks pass. Never wait for a calendar boundary.** Rebalance cadence controls how often holdings are re-ranked, not when a strategy starts. (First applied: the momentum sleeve's v1.1 started with an off-cycle plan for 2026-10-15 instead of waiting for 2026-11-02; Nov 2 stays its first regular rebalance, applying the buffer rule to the holdings it then has.)
 - **Performance and every shadow are tracked daily from inception**, reported as **daily, week-to-date and since-start** against SPY and SPMO (and any other named benchmark). For the momentum sleeve: the session's end-of-day card (`orchestrator/momentum_report.py`; today and week-to-date from the prior close, since-start from the first trade) and the Friday weekly.
 
+## Read-Only Dashboard (human ruling 2026-12-09)
+
+- **Strictly read-only.** No route places, halts, resumes, edits config or writes a data file.
+  - The web answers GET and HEAD on eight pages: Home, Report card, Plan, Trades, Returns, Momentum, Learning and Health. Every other method is 405. No file is served by path.
+  - Query parameters are whitelisted by name and shape.
+  - No web module opens a file to write or imports a broker. Tests: `tests/test_dashboard.py`.
+- **Two processes, split by privilege** (`src/dashboard/`):
+  - **The feed** (`python -m dashboard feed`) is a USER timer of the agentic account (`ops/dashboard/dashboard-feed.*`): every 5 minutes in market hours, hourly otherwise.
+    - It holds the keys. It computes the Friday board through `lab.scoreboard_run`, the code the Friday command runs, plus the goals cards, SPY/QQQ/SPMO closes, kill-switch levels, momentum holdings (net momentum fills read raw from the audit log), the learning loop's figures, the units' status and the alert ledgers.
+    - It scrubs every secret value (secret-named env values, every `.env` value, webhook/Anthropic/Alpaca key shapes) and writes ONE file, `~/dashboard-feed/feed.json` (0640).
+    - It refuses a production tree. As a non-production process, the data guard refuses its writes into one anyway.
+  - **The web** (`python -m dashboard serve`) runs in system unit `trading-dashboard.service` (`ops/dashboard/`).
+    - It runs as user `dashboard`, with group agentic for reads. Its name is NOT `agentic-*`, so the guard refuses its writes.
+    - The unit holds no keys and sees no `.env` or OAuth grant: `ProtectHome=tmpfs` binds only src, .venv, config, data-lab and the feed directory, read-only.
+    - It binds 127.0.0.1:8050 only (the code refuses any other address), with IPAddressDeny=any except localhost and MemoryMax 256M.
+    - Pages are scrubbed of secret shapes a second time.
+- **Access:** over Tailscale only (`tailscale serve` to the localhost port; never Funnel). No firewall port is opened. Install: `ops/dashboard/SETUP.md`; the human runs every sudo step.
+- **Golden:** Home's since-start, vs-SPY and max-drawdown figures are the Friday board's own rows. Today and month to date use the goals scorecard's window functions on the same series (`test_every_home_number_matches_the_friday_scoreboard`, `test_home_month_to_date_matches_the_goals_card`).
+- **For the human only:** nothing outside `src/dashboard/` imports it, and the goals fence admits only its feed.
+
 ## Market Calendar (sweep 2026-11-10)
 
 - Session days and close times come from the exchange calendar (Alpaca `/v2/calendar`, `execution/market_calendar.py`), never from a weekday and a fixed clock.

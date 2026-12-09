@@ -4167,6 +4167,29 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-09 — The read-only dashboard: built, NOT deployed (design summary and screenshots to the human first)
+
+**Ruling (human, 2026-12-09):** a read-only dashboard over Tailscale. The full rules are in CLAUDE.md § Read-Only Dashboard; install steps are in `ops/dashboard/SETUP.md`.
+
+- **Built:**
+  - `src/dashboard/`: the feed, web, pages, views and svg modules.
+  - `lab/scoreboard_run.py`: the Friday board's inputs and sections, moved out of `lab/__main__.py`. The Friday command and the feed now run the same code.
+  - Unit files in `ops/dashboard/`.
+  - Tests: `tests/test_dashboard.py`, 63 at the build.
+  - Topology entry `dashboard`; the goals fence admits `scoreboard_run` and the feed.
+- **Measured on the droplet**, from the scratch copy with production data read-only:
+  - The feed runs in 5-8 s with a 62 MB peak RSS. The feed file is 180 KB.
+  - The web holds 50 MB RSS after every page has loaded. Pages render in 10-150 ms; the first Trades view takes 1.2 s while it imports the lab account module.
+- **Not verifiable without root:**
+  - The unit's sandbox (`ProtectHome=tmpfs`, bind mounts): the user manager cannot create mount namespaces.
+  - The install checks in SETUP.md cover it.
+- **The feed's momentum holdings** read the audit log raw, line by line. The log is compact JSON, and its `trails()` re-reads the file once per decision.
+- **Two different SPMO lines on the momentum card:**
+  - `spmo` is a shadow book that holds SPMO at 10 bp a side.
+  - `SPMO` is the fund's closes.
+  - The page labels both.
+- **Headless Edge cannot render below about 500 px wide.** The 390 px phone shots are cropped by that floor, not by the layout. Check on a real phone after Tailscale is installed.
+
 ### 2026-12-08 (evening) — Standards reworded and ON from 12-09; scorecard readings approved; the live-vs-paper R gap
 
 **Rulings (human, 2026-12-08, second):**

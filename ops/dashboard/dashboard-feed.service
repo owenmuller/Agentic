@@ -1,0 +1,17 @@
+# The dashboard's feed (human ruling 2026-12-09): a USER unit of the agentic
+# account (never an agentic-* system unit, so the data guard refuses any write
+# into a marked tree). Reads the ledgers, the scoreboard's sources and the
+# units' status; writes ONE file, ~/dashboard-feed/feed.json, scrubbed of every
+# secret value. Install: ops/dashboard/SETUP.md.
+[Unit]
+Description=Trading dashboard feed (read-only toward production; writes ~/dashboard-feed)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/agentic/Agentic
+Environment=PYTHONIOENCODING=utf-8
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/agentic/Agentic/.venv/bin/python -m dashboard feed --dir /home/agentic/dashboard-feed
+TimeoutStartSec=8min
+MemoryMax=400M
+Nice=10

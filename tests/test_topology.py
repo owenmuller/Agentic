@@ -182,6 +182,16 @@ TOPOLOGY: dict[str, Rules] = {
         may_reach_network=True,
         because="separate paper accounts: the gate, the adapter and the research client; nothing else of the main book",
     ),
+    # THE READ-ONLY DASHBOARD (human ruling 2026-12-09). Its FEED reads what the
+    # Friday board reads (lab.scoreboard_run, the adapter's history, positions and
+    # asset names, daily bars) and the learning loop's files; its WEB imports no
+    # broker at all (fenced in tests/test_dashboard.py). It reads the audit log as
+    # a file, never through the audit package, and nothing imports the dashboard.
+    # It never reaches risk_gate.gate, the orchestrator, research or signals.
+    "dashboard": Rules(
+        may_import=frozenset({"lab", "learning", "execution", "risk_gate.limits"}),
+        because="a report for the human: reads ledgers, the board's sources and the units; places nothing",
+    ),
     # PRODUCTION-DATA WRITE GUARD (ruling 2026-10-09, item 4). Every package
     # imports it so the guard is installed before any entry point can resolve a
     # data path; that is only safe because it imports NOTHING first-party and

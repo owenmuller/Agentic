@@ -1,0 +1,259 @@
+"""The scoreboard's inputs and board, shared by the Friday scoreboard command
+(``python -m lab scoreboard``) and the dashboard's feed (human ruling
+2026-12-09, the dashboard), so the two can never compute a number two ways.
+
+Read-only: the ledgers as files, Alpaca daily bars and the main book's
+portfolio history (the scoreboard's existing sources), the broker's asset
+names. It writes nothing.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import datahealth
+import datasafety
+from lab.config import LabConfig
+
+LIVE = "live-mirror"
+
+
+def read_ledger(path: Path) -> list[dict]:
+    try:
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def date_from(text: str) -> date:
+    return date.fromisoformat(text[:10])
+
+
+def calendar(api_key: str, api_secret: str, source: str):
+    """The exchange calendar from Alpaca's paper trading API (sweep
+    2026-11-10): holidays and early closes for every session rule."""
+    from execution import PAPER_BASE_URL
+    from execution.market_calendar import MarketCalendar, alpaca_fetch
+
+    return MarketCalendar(alpaca_fetch(PAPER_BASE_URL, api_key, api_secret),
+                          lambda: datetime.now(timezone.utc), source=source)
+
+
+@dataclass
+class Inputs:
+    """Everything the board is built from, as fetched."""
+    config: Any
+    today: date
+    ladder_events: list[dict]
+    ai_events: list[dict]
+    exec_lines: list[dict]
+    spy: dict[date, float]
+    spmo: dict[date, float]
+    main_equity: dict[date, float]
+    momentum: dict[date, float]
+    fund: Optional[Callable[[str], bool]] = None
+    extra: dict = field(default_factory=dict)
+
+
+def inputs(config: Optional[LabConfig] = None, *, asset_name: Optional[Callable[[str], Optional[str]]] = None) -> Inputs:
+    """Fetch the board's inputs exactly as the Friday scoreboard does.
+    ``asset_name`` replaces the broker's asset-name lookup (the dashboard's
+    feed passes a cached one); None opens the main adapter for it."""
+    from execution import AlpacaAdapter, AlpacaDailyBars
+    from execution.market_data import UnservedSymbols
+    from lab import scoreboard as board_mod
+    from lab.ai_trader import NY
+
+    config = config or LabConfig.load()
+
+    def events(name: str) -> list[dict]:
+        return board_mod.read_jsonl(datasafety.lab_production_dir(name) / "ledger.jsonl")
+
+    ladder_events = events("ladder")
+    ai_events = events("ai-trader") if "ai-trader" in config.accounts else []
+    main_data = datasafety.production_data_dir()
+    exec_lines = board_mod.read_jsonl(main_data / "execution_test_daily.jsonl") if main_data else []
+    today = datetime.now(timezone.utc).astimezone(NY).date()
+    stamps = [e["at"] for e in ladder_events + ai_events if e.get("event") == "snapshot"]
+    start = min([datetime.fromisoformat(s).astimezone(NY).date() for s in stamps]
+                + [date_from(line["day"]) for line in exec_lines] + [today]) - timedelta(days=7)
+    spy: dict = {}
+    for bar in AlpacaDailyBars(unserved=UnservedSymbols()).bars(
+            # two weeks earlier, so a close sits on or before every row's first day
+            "SPY", datetime.combine(start - timedelta(days=14), datetime.min.time(), timezone.utc),
+            datetime.now(timezone.utc)):
+        spy[date_from(str(bar["t"])[:10])] = float(bar["c"])
+    # the control beside the AI trader (ruling 2026-10-15, item 4): the main
+    # book's momentum sleeve (its daily line) and SPMO
+    momentum = board_mod.momentum_series(
+        board_mod.read_jsonl(main_data / "momentum" / "daily.jsonl") if main_data else [])
+    spmo: dict = {}
+    try:
+        for bar in AlpacaDailyBars(unserved=UnservedSymbols()).bars(
+                "SPMO", datetime.combine(start - timedelta(days=14), datetime.min.time(), timezone.utc),
+                datetime.now(timezone.utc)):
+            spmo[date_from(str(bar["t"])[:10])] = float(bar["c"])
+    except Exception as error:  # noqa: BLE001 - the SPMO column is optional on the board
+        print(f"(SPMO closes unavailable: {error})", file=sys.stderr)
+    main_equity: dict = {}
+    try:
+        with AlpacaAdapter() as main:
+            history = main.portfolio_history(start.isoformat())
+        for stamp, equity in zip(history.get("timestamp") or [], history.get("equity") or []):
+            if equity:
+                main_equity[datetime.fromtimestamp(int(stamp), timezone.utc).astimezone(NY).date()] = float(equity)
+    except Exception as error:  # noqa: BLE001 - the main line is optional on the board
+        print(f"(main book history unavailable: {error})", file=sys.stderr)
+        datahealth.report("lab scoreboard", f"the main book's history is unavailable ({type(error).__name__}); "
+                                            f"its row reads n/a")
+    out = Inputs(config, today, ladder_events, ai_events, exec_lines, spy, spmo, dict(sorted(main_equity.items())),
+                 momentum, extra={"start": start})
+    # an option on a fund is a market bet, not a stock pick (ruling 2026-11-04,
+    # item 7): the broker's asset name decides, read-only
+    if asset_name is not None:
+        out.fund = board_mod.fund_lookup(asset_name)
+    else:
+        broker = AlpacaAdapter()
+        out.extra["broker"] = broker
+        out.fund = board_mod.fund_lookup(broker.asset_name)
+    return out
+
+
+def board(src: Inputs, *, chase: bool = True):
+    """The Friday board from ``src``: the rows, then the sections the
+    command adds (the chase shadow when ``chase``, the goals, the live
+    mirror's twins, the planner's refusals)."""
+    from lab import scoreboard as board_mod
+
+    config, today, ai_events = src.config, src.today, src.ai_events
+    try:
+        b = board_mod.build(
+            ladder_events=src.ladder_events, ai_events=ai_events, exec_lines=src.exec_lines, spy=src.spy,
+            main_equity=src.main_equity,
+            rung_labels={rung.name: rung.label for rung in config.ladder.rungs},
+            stop_floor=float(config.ai_trader.min_stop_fraction) if config.ai_trader else None,
+            leverage_table=dict(config.ai_trader.leverage_factors) if config.ai_trader else None,
+            momentum=src.momentum, spmo=dict(sorted(src.spmo.items())),
+            fund=src.fund,
+            regime_start=config.ai_trader.day_trader.regime_start if config.ai_trader else None,
+            planner_start=(config.ai_trader.planner.regime_start
+                           if config.ai_trader and config.ai_trader.planner.enabled else None),
+        )
+    finally:
+        broker = src.extra.pop("broker", None)
+        if broker is not None:
+            broker.close()
+    if chase and any(e.get("event") in ("anti_chase", "pullback_placed") for e in ai_events):
+        # the chase shadow (ruling 2026-11-16, item 5): what chasing would have done
+        import os
+
+        from execution.market_data import AlpacaMinuteBars
+        from lab import review_shadows as shadows
+
+        minute = AlpacaMinuteBars()
+        try:
+            cal = calendar(os.environ.get("ALPACA_API_KEY", ""), os.environ.get("ALPACA_API_SECRET", ""),
+                           "scoreboard calendar")
+            sim = shadows.Simulator(lambda symbol, a, b: minute.bars(symbol, a, b, "sip"), cal,
+                                    intraday_close=config.ai_trader.intraday_close,
+                                    horizon_sessions=dict(config.ai_trader.horizon_sessions),
+                                    now=datetime.now(timezone.utc), report=datahealth.report)
+            b.day_lines = (b.day_lines or ["STOP CHASING (ruling 2026-11-16)"]) + shadows.chase(ai_events, sim)
+        finally:
+            minute.close()
+    # the goals scorecard (human ruling 2026-12-08, part 2): the human's card only
+    try:
+        scorecards = goal_scorecards(config, ai_events, [("month to date", today.replace(day=1), today),
+                                                         ("3 months", None, today)])
+        b.goal_lines = [line for card in scorecards for line in card.lines()]
+        b.goal_cards = [(card.label, card.short()) for card in scorecards]
+        src.extra["goal_scorecards"] = scorecards
+    except Exception as error:  # noqa: BLE001 - the goals are a report line; the board still goes
+        datahealth.report("lab scoreboard", f"the goals scorecard failed ({type(error).__name__}: {error}); the "
+                                            f"card goes without it")
+    # the live mirror against its paper twins (human ruling 2026-12-08, third, item 1)
+    try:
+        from lab import twins
+        from lab.account import corrected
+
+        live_events = corrected(read_ledger(datasafety.lab_production_dir(LIVE) / "ledger.jsonl"))
+        began = twins.mirroring_start(live_events)
+        if began is not None:
+            week = twins.compare(live_events, ai_events, today - timedelta(days=today.weekday()), today)
+            since = twins.compare(live_events, ai_events, began.date(), today)
+            b.twin_lines = (["LIVE MIRROR AGAINST ITS PAPER TWINS (human ruling 2026-12-08, third): R on the same "
+                             "trades; paper trades not copied by reason"]
+                            + twins.summary(week, "this week") + twins.trades(week)
+                            + twins.summary(since, "since mirroring began"))
+            b.twin_cards = [("this week", twins.card_line(week)), ("since mirroring began", twins.card_line(since))]
+        elif live_events:
+            datahealth.report("lab scoreboard", "the live mirror's ledger has no mirroring_started row: the twin "
+                                                "comparison is left out")
+    except Exception as error:  # noqa: BLE001 - a report line; the board still goes
+        datahealth.report("lab scoreboard", f"the live-vs-paper twins failed ({type(error).__name__}: {error}); the "
+                                            f"card goes without them")
+    # planner refusals by reason, by week (human ruling 2026-12-08, third, item 3)
+    try:
+        from lab import plan_refusals
+
+        drafts = []
+        for path in sorted((datasafety.lab_production_dir("ai-prep")).glob("draft-*.json")):
+            try:
+                drafts.append(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError) as error:
+                datahealth.report("lab scoreboard", f"draft {path.name} unreadable ({error}): its refusals are "
+                                                    f"not counted")
+        table = plan_refusals.weekly(ai_events, drafts, today)
+        b.refusal_lines = plan_refusals.lines(table)
+        b.refusal_card = plan_refusals.card_line(table)
+    except Exception as error:  # noqa: BLE001 - a report line; the board still goes
+        datahealth.report("lab scoreboard", f"the plan refusal counts failed ({type(error).__name__}: {error}); the "
+                                            f"card goes without them")
+    return b
+
+
+def goal_scorecards(config, ai_events: list[dict], windows: list[tuple], now: Optional[datetime] = None) -> list:
+    """The goals scorecard (human ruling 2026-12-08, part 2) for the paper AI
+    trader and the live mirror over each window ``(label, start, end)``; a
+    start of None is the rolling three months ending ``end``. Read-only: the
+    ledgers as files, daily bars, the calendar. FOR THE HUMAN ONLY - the
+    result goes to report text, cards and the dashboard, never to a prompt or
+    sizing input."""
+    import os
+
+    from execution.market_data import AlpacaDailyBars
+    from lab import goals
+    from lab.account import corrected
+    from risk_gate.sectors import SectorMap
+
+    ai = config.ai_trader
+    live_events = corrected(read_ledger(datasafety.lab_production_dir(LIVE) / "ledger.jsonl"))
+    windows = [(label, start or goals.rolling_start(end), end) for label, start, end in windows]
+    first = min(start for _, start, _ in windows)
+    names = sorted(set(goals.symbols(ai_events, live_events)) | {"SPY"})
+    now = now or datetime.now(timezone.utc)
+    raw = AlpacaDailyBars().bars_many(names, datetime.combine(first - timedelta(days=60), datetime.min.time(),
+                                                              timezone.utc), now)
+    if not raw.get("SPY"):
+        datahealth.report("goals scorecard", "no SPY daily bars: return against SPY reads n/a")
+    spy = {date_from(str(b["t"])): float(b["c"]) for b in raw.get("SPY", [])}
+    cal = calendar(os.environ.get("ALPACA_API_KEY", ""), os.environ.get("ALPACA_API_SECRET", ""),
+                   "goals scorecard calendar")
+    sector_of = SectorMap.load().sector_of
+    live_cfg = config.live_mirror
+    out = []
+    for label, start, end in windows:
+        out.append(goals.paper(ai_events, start, end, label, spy=spy, bars=lambda s: raw.get(s, []), cfg=ai,
+                               sector_of=sector_of, session=cal.session, now=now))
+        if live_events:
+            out.append(goals.live(live_events, ai_events, start, end, label, spy=spy, bars=lambda s: raw.get(s, []),
+                                  cfg=ai, session=cal.session,
+                                  risk_fraction=float(live_cfg.risk_fraction) if live_cfg else 0.02,
+                                  position_fraction=float(live_cfg.max_position_fraction) if live_cfg else 0.1875))
+    if not live_events:
+        datahealth.report("goals scorecard", "the live mirror's ledger is missing or empty; its goals are left out")
+    return out

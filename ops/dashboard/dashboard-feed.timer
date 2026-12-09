@@ -1,0 +1,13 @@
+# Every 5 minutes in market hours (09:20-16:20 ET on weekdays), hourly otherwise.
+[Unit]
+Description=Trading dashboard feed: 5 min in market hours, hourly otherwise
+
+[Timer]
+OnCalendar=Mon..Fri 09..15:00/5 America/New_York
+OnCalendar=Mon..Fri 16:00,05,10,15,20 America/New_York
+OnCalendar=*-*-* *:07 America/New_York
+Persistent=false
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

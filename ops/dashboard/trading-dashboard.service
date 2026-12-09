@@ -1,0 +1,56 @@
+# The READ-ONLY dashboard's web process (human ruling 2026-12-09). Runs as its
+# own user `dashboard` (no login, no keys, in group agentic for read access),
+# binds to 127.0.0.1:8050 only; Tailscale serves it to the tailnet (no port is
+# opened). NOT named agentic-*: the data guard treats it as a non-production
+# process and refuses any write into a marked tree; on top of that this unit
+# sees /home only as the read-only directories bound below, never the .env
+# file or ~/.config/agentic (the Robinhood grant). Install: ops/dashboard/SETUP.md.
+[Unit]
+Description=Trading dashboard (read-only, localhost only)
+After=network.target
+
+[Service]
+Type=simple
+User=dashboard
+Group=dashboard
+SupplementaryGroups=agentic
+WorkingDirectory=/home/agentic/Agentic
+Environment=PYTHONIOENCODING=utf-8
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONPATH=/home/agentic/Agentic/src
+ExecStart=/home/agentic/Agentic/.venv/bin/python -m dashboard serve --host 127.0.0.1 --port 8050 --root /home/agentic/Agentic --feed /home/agentic/dashboard-feed/feed.json
+Restart=on-failure
+RestartSec=10
+MemoryMax=256M
+# -- filesystem: everything read-only; /home is an empty tmpfs with only these bound in
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/agentic/Agentic/src /home/agentic/Agentic/.venv /home/agentic/Agentic/config /home/agentic/Agentic/data-lab /home/agentic/dashboard-feed
+InaccessiblePaths=-/home/agentic/Agentic/.env -/home/agentic/.config/agentic
+PrivateTmp=true
+PrivateDevices=true
+# -- privileges and kernel
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+UMask=0077
+# -- network: loopback only, in and out
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

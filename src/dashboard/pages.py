@@ -1,0 +1,618 @@
+"""The dashboard's pages: server-rendered HTML, inline SVG, one small script
+for chart hover. Every value is escaped; nothing on a page posts, links to
+an action or loads anything from outside.
+
+Each page function takes the ``Sources`` and the request's query (already
+validated by ``dashboard.web``) and returns HTML.
+"""
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, timedelta, timezone
+from html import escape
+from typing import Any, Callable, Optional
+
+from dashboard import svg, views
+
+NAV = (("/", "Home"), ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"),
+       ("/returns", "Returns"), ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"))
+REFRESH_SECONDS = 180
+
+#: secret shapes no page may carry, whatever a ledger holds (the web knows no
+#: secret values: the feed scrubs those; this is the second net)
+_SECRET_SHAPES = (
+    re.compile(r"https://(?:discord(?:app)?\.com|canary\.discord\.com)/api/webhooks/\S+"),
+    re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"\b[PA]K[A-Z0-9]{16,}\b"),
+    re.compile(r"(?i)\b(?:bearer|token|secret|api[_-]?key|password|webhook)\s*[=:]\s*[^\s,;\"'<]{8,}"),
+)
+
+CSS = """
+:root{color-scheme:light;--surface-1:#fff;--page:#f9f9f9;--ink:#191919;--ink-2:#666;--grid:#e7e7e7;--axis:#c2c2c2;
+--ring:rgba(11,11,11,.10);--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;
+--s7:#6a4ce2;--s8:#ec4647;--good:#0aac23;--good-ink:#006c10;--warn:#fbb315;--serious:#f18a59;--critical:#dc3c3d;
+--bad-ink:#b42318}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--surface-1:#191919;--page:#0b0b0b;--ink:#efefef;
+--ink-2:#9c9c9c;--grid:#303030;--axis:#474747;--ring:rgba(255,255,255,.10);--s1:#338ced;--s2:#e76624;--s3:#00a888;
+--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--good-ink:#53c556;--bad-ink:#f97066}}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);
+font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--surface-1);border-bottom:1px solid var(--ring)}
+nav{display:flex;gap:2px;overflow-x:auto;padding:6px 8px;white-space:nowrap}
+nav a{color:var(--ink-2);text-decoration:none;padding:6px 10px;border-radius:6px}
+nav a.on{color:var(--ink);background:var(--page);font-weight:600}
+main{max-width:1100px;margin:0 auto;padding:12px}
+h1{font-size:20px;margin:8px 0}h2{font-size:16px;margin:18px 0 8px}h3{font-size:14px;margin:12px 0 6px}
+.card{background:var(--surface-1);border:1px solid var(--ring);border-radius:10px;padding:12px;margin:10px 0}
+.muted,.tick,.endlabel{color:var(--ink-2);fill:var(--ink-2)}.small{font-size:13px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:5px 8px;border-bottom:1px solid var(--grid);text-align:left;vertical-align:top}
+th{color:var(--ink-2);font-weight:600;white-space:nowrap}table.num td{font-variant-numeric:tabular-nums}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.up{color:var(--good-ink)}.down{color:var(--bad-ink)}
+.badge{display:inline-block;padding:1px 7px;border-radius:9px;font-size:12px;border:1px solid var(--ring);white-space:nowrap}
+.b-good{border-color:var(--good);color:var(--good-ink)}.b-bad{border-color:var(--critical);color:var(--bad-ink)}
+.b-warn{border-color:var(--warn)}.b-na{color:var(--ink-2)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
+.tile{border:1px solid var(--ring);border-radius:8px;padding:8px;background:var(--surface-1)}
+.tile .v{font-size:18px;font-weight:600}.tile.met{border-left:4px solid var(--good)}
+.tile.missed{border-left:4px solid var(--critical)}.tile.na{border-left:4px solid var(--axis)}
+.meter{height:8px;background:var(--grid);border-radius:4px;overflow:hidden;min-width:80px}
+.meter i{display:block;height:100%;border-radius:4px}
+pre{white-space:pre-wrap;font-size:12px;background:var(--page);padding:8px;border-radius:6px;overflow-x:auto}
+form.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end}form.filters label{font-size:12px;color:var(--ink-2)}
+form.filters select,form.filters input{display:block;font:inherit;padding:4px;border-radius:6px;border:1px solid var(--axis);
+background:var(--surface-1);color:var(--ink)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:10px}
+.card,figure.chart,.grid2>*{min-width:0}
+figure.chart{margin:0}figcaption{font-weight:600;font-size:14px;margin-bottom:4px}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--ink-2);margin-bottom:4px}
+.key{display:inline-flex;align-items:center;gap:4px}.sw{display:inline-block;width:14px;height:3px;border-radius:2px}
+.plot{position:relative}.plot svg{width:100%;height:auto;display:block;overflow:visible}
+.plot svg text{font-size:11px}.grid{stroke:var(--grid);stroke-width:1}.axis{stroke:var(--axis);stroke-width:1}
+.line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.area{opacity:.18;stroke:none}.crosshair{stroke:var(--axis);stroke-width:1}.hit{fill:transparent}
+.bar{stroke:var(--surface-1);stroke-width:1}
+.tip{position:absolute;top:4px;pointer-events:none;background:var(--surface-1);border:1px solid var(--ring);
+border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.12);white-space:nowrap}
+.tip b{font-weight:600}
+""" + "".join(f".line.s{i}{{stroke:var(--s{i})}}.area.s{i},.bar.s{i},.sw.s{i},.dot.s{i}{{fill:var(--s{i});"
+              f"background:var(--s{i})}}" for i in range(1, 9))
+
+SCRIPT = """
+document.querySelectorAll('.plot[data-chart]').forEach(function(p){
+ var d=JSON.parse(p.dataset.chart),svg=p.querySelector('svg'),hit=p.querySelector('.hit'),
+ ch=p.querySelector('.crosshair'),tip=p.querySelector('.tip');
+ function fmt(v){return v==null?'-':(v>=0?'+':'')+(v*100).toFixed(2)+'%'}
+ function move(e){var r=svg.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*d.w;
+  var n=d.days.length-1,i=Math.round((x-d.x0)/(d.x1-d.x0)*n);i=Math.max(0,Math.min(n,i));
+  var X=d.x0+(d.x1-d.x0)*i/Math.max(n,1);ch.setAttribute('x1',X);ch.setAttribute('x2',X);ch.setAttribute('visibility','visible');
+  while(tip.firstChild)tip.removeChild(tip.firstChild);var h=document.createElement('div');h.textContent=d.days[i];tip.appendChild(h);
+  d.series.forEach(function(s){var row=document.createElement('div'),b=document.createElement('b');b.textContent=fmt(s.values[i]);
+   row.appendChild(b);row.appendChild(document.createTextNode(' '+s.label));tip.appendChild(row)});
+  tip.hidden=false;var px=X/d.w*r.width;tip.style.left=(px>r.width/2?px-tip.offsetWidth-10:px+10)+'px'}
+ hit.addEventListener('pointermove',move);hit.addEventListener('pointerleave',function(){tip.hidden=true;
+  ch.setAttribute('visibility','hidden')})});
+"""
+
+
+# -- helpers ---------------------------------------------------------------------------------
+
+def scrub(html: str) -> str:
+    for pattern in _SECRET_SHAPES:
+        html = pattern.sub("[redacted]", html)
+    return html
+
+
+def e(value: Any) -> str:
+    return escape("" if value is None else str(value))
+
+
+def pct(value: Optional[float], digits: int = 2, color: bool = True) -> str:
+    if value is None:
+        return '<span class="muted">n/a</span>'
+    text = f"{value:+.{digits}%}"
+    if not color or abs(value) < 5e-5:
+        return text
+    return f'<span class="{"up" if value > 0 else "down"}">{"&#9650;" if value > 0 else "&#9660;"} {text}</span>'
+
+
+def usd(value: Optional[float]) -> str:
+    if value is None:
+        return '<span class="muted">n/a</span>'
+    return f"-${-value:,.2f}" if value < 0 else f"${value:,.2f}"
+
+
+def rr(value: Optional[float]) -> str:
+    if value is None:
+        return '<span class="muted">n/a</span>'
+    return f'<span class="{"up" if value > 0 else "down" if value < 0 else ""}">{value:+.2f}R</span>'
+
+
+def table(head: list[str], rows: list[list[str]], numeric: frozenset = frozenset()) -> str:
+    """Cells are HTML already (escaped by the caller)."""
+    th = "".join(f'<th class="{"n" if i in numeric else ""}">{h}</th>' for i, h in enumerate(head))
+    body = "".join("<tr>" + "".join(f'<td class="{"n" if i in numeric else ""}">{c}</td>' for i, c in enumerate(r))
+                   + "</tr>" for r in rows)
+    if not rows:
+        body = f'<tr><td colspan="{len(head)}" class="muted">none</td></tr>'
+    return f'<div class="scroll"><table><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
+def card(title: str, body: str) -> str:
+    return f'<section class="card"><h2>{e(title)}</h2>{body}</section>'
+
+
+def freshness(feed: dict, now: datetime) -> str:
+    stamp = feed.get("written_at")
+    if not stamp:
+        return '<p class="badge b-bad">the feed has not been written yet</p>'
+    at = datetime.fromisoformat(stamp)
+    age = (now - at).total_seconds() / 60
+    local = at.astimezone(views.NY).strftime("%Y-%m-%d %H:%M ET")
+    stale = age > (20 if feed.get("market_open") else 90)
+    errors = feed.get("errors") or []
+    out = (f'<p class="small muted">Feed written {e(local)} ({age:.0f} min ago)'
+           + (' <span class="badge b-bad">stale</span>' if stale else "")
+           + (f' <span class="badge b-warn">{len(errors)} section(s) failed: see Health</span>' if errors else "")
+           + "</p>")
+    return out
+
+
+def layout(path: str, title: str, body: str, feed: dict, now: datetime) -> str:
+    links = "".join(f'<a href="{href}" class="{"on" if href == path else ""}">{e(label)}</a>' for href, label in NAV)
+    local = now.astimezone(views.NY)
+    in_hours = local.weekday() < 5 and (9, 25) <= (local.hour, local.minute) <= (16, 15)
+    refresh = f'<meta http-equiv="refresh" content="{REFRESH_SECONDS}">' if in_hours else ""
+    html = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1">{refresh}'
+            f'<meta name="robots" content="noindex"><title>{e(title)} - trading dashboard</title>'
+            f'<style>{CSS}</style></head><body><header><nav>{links}</nav></header><main>'
+            f'<h1>{e(title)}</h1>{freshness(feed, now)}{body}'
+            f'<p class="small muted">Read-only. Nothing on this site places, halts, resumes or edits anything.</p>'
+            f'</main><script>{SCRIPT}</script></body></html>')
+    return scrub(html)
+
+
+def _d(text: Any) -> Optional[date]:
+    try:
+        return date.fromisoformat(str(text)[:10])
+    except ValueError:
+        return None
+
+
+def _series(feed: dict, key: str) -> dict[date, float]:
+    return {date.fromisoformat(k): float(v) for k, v in ((feed.get("series") or {}).get(key) or {}).items()}
+
+
+# -- a. Home ---------------------------------------------------------------------------------
+
+def home(src: views.Sources, q: dict, now: datetime) -> str:
+    feed = src.feed()
+    rows = []
+    for h in feed.get("home") or []:
+        rows.append([f"<b>{e(h['label'])}</b><div class='small muted'>as of {e(h.get('as_of'))}"
+                     + (f", since {e(h.get('start'))}" if h.get("start") else "") + "</div>",
+                     pct(h.get("today")), pct(h.get("today_spy"), color=False),
+                     pct(h.get("mtd")), pct(h.get("mtd_spy"), color=False),
+                     pct(h.get("since")), pct(h.get("since_spy"), color=False), pct(h.get("since_vs_spy")),
+                     pct(h.get("max_dd"), color=False)])
+    accounts = card("Accounts against SPY", table(
+        ["Account", "Today", "SPY", "Month to date", "SPY", "Since start", "SPY", "vs SPY", "Max DD"], rows,
+        frozenset(range(1, 9))) + '<p class="small muted">Since start, vs SPY and max drawdown are the Friday '
+        'scoreboard\'s own rows (same code). Today runs from the prior close; month to date from the last close '
+        'of the prior month; SPY over the same days. The momentum sleeve\'s line is written at 18:30 ET.</p>')
+    kills = []
+    for k in feed.get("kill") or []:
+        state = ('<span class="badge b-bad">TRIPPED</span>' if k.get("tripped") else
+                 '<span class="badge b-bad">HALTED</span>' if k.get("halted") else
+                 '<span class="badge b-good">clear</span>')
+        dist = k.get("distance")
+        width = 0 if dist is None else max(0.0, min(1.0, dist / 0.12))
+        color = "var(--good)" if dist is not None and dist > 0.06 else "var(--warn)" if dist and dist > 0.03 \
+            else "var(--critical)"
+        meter = "" if dist is None else f'<div class="meter" title="{dist:.1%} above the trip"><i style="width:{width:.0%};background:{color}"></i></div>'
+        kills.append([e(k["label"]) + f"<div class='small muted'>{e(k.get('basis'))}</div>", state, usd(k.get("equity")),
+                      usd(k.get("trip")), (pct(dist, color=False) + meter) if dist is not None else '<span class="muted">n/a</span>'])
+    kill = card("Kill switches and loss limits", table(["Switch", "State", "Equity", "Trips at", "Distance"], kills,
+                                                       frozenset({2, 3, 4})))
+    t = views.today(src.ledger("ai-trader"), now.astimezone(views.NY).date())
+    regime = t["regime"]
+    plan = "<p class='muted'>No plan pass today yet.</p>"
+    if regime:
+        plan = (f"<p><span class='badge'>{e(regime.get('trend'))}</span> <span class='badge'>{e(regime.get('risk'))}</span>"
+                f" <span class='small muted'>last call: {e(t['plan_at'])}</span></p><p class='small'>{e(regime.get('reasoning'))}</p>")
+    armed = table(["Trigger", "Symbol", "Setup", "Direction", "Instrument", "Expires", "Origin"],
+                  [[e(x.get("tid")), f"<b>{e(x.get('symbol'))}</b>", e(x.get("setup")), e(x.get("direction")),
+                    e(x.get("instrument")), e(x.get("expires")), e(x.get("origin") or x.get("plan"))] for x in t["armed"]])
+    done = ", ".join(f"{e(x.get('symbol'))} {e(x.get('outcome'))}" for x in t["done"])
+    today_card = card("Today: the regime call and the armed triggers",
+                      plan + "<h3>Armed now</h3>" + armed + (f"<p class='small muted'>Done today: {done}</p>" if done else ""))
+    since = (now - timedelta(hours=72)).isoformat()
+    urgent = [a for a in feed.get("alerts") or [] if a.get("at", "") >= since
+              and ("urgent" in str(a.get("channel")).lower() or not a.get("delivered"))]
+    alerts = card("#urgent in the last 72 hours", table(
+        ["When (ET)", "Source", "Card", "Delivered"],
+        [[e(_et(a["at"])), e(a.get("source")), e(a.get("title")),
+          '<span class="badge b-good">yes</span>' if a.get("delivered") else f'<span class="badge b-bad">FAILED</span> {e(a.get("reason"))}']
+         for a in urgent]) + '<p class="small muted">There is no acknowledgement in the card system, so "open" here '
+        'means every #urgent card (and every failed delivery) of the last 72 hours.</p>')
+    return layout("/", "Home", accounts + kill + today_card + alerts, feed, now)
+
+
+def _et(stamp: str) -> str:
+    try:
+        return datetime.fromisoformat(stamp).astimezone(views.NY).strftime("%m-%d %H:%M")
+    except ValueError:
+        return stamp
+
+
+# -- b. Report card --------------------------------------------------------------------------
+
+def report_card(src: views.Sources, q: dict, now: datetime) -> str:
+    feed = src.feed()
+    cards = feed.get("goals") or []
+    if not cards:
+        return layout("/report-card", "Report card", "<p class='muted'>No goals scorecard in the feed.</p>", feed, now)
+    body = ['<p class="small muted">The goals scorecard (human ruling 2026-12-08): for the human only, never an '
+            'input to any prompt, brief or sizing. Met, missed, or n/a where there is nothing to judge.</p>']
+    labels = []
+    for c in cards:
+        if c["label"] not in labels:
+            labels.append(c["label"])
+    for label in labels:
+        parts = []
+        for c in [c for c in cards if c["label"] == label]:
+            met = sum(1 for g in c["goals"] if g["met"] is True)
+            judged = sum(1 for g in c["goals"] if g["met"] is not None)
+            tiles = "".join(
+                f'<div class="tile {"met" if g["met"] else "na" if g["met"] is None else "missed"}">'
+                f'<div class="small muted">{e(g["name"])}</div><div class="v">{e(g["value"])}</div>'
+                f'<div class="small">{"&#10003; met" if g["met"] else "n/a" if g["met"] is None else "&#10007; missed"}</div></div>'
+                for g in c["goals"])
+            extra = "".join(f"<li>{e(x)}</li>" for x in (c.get("breaches") or []) + (c.get("notes") or []))
+            parts.append(f"<h3>{e(c['account'])} <span class='badge'>{met} of {judged} met</span> "
+                         f"<span class='small muted'>{e(c['start'])} to {e(c['end'])}</span></h3>"
+                         f"<div class='tiles'>{tiles}</div>" + (f"<ul class='small'>{extra}</ul>" if extra else ""))
+        body.append(card(label, "".join(parts)))
+    return layout("/report-card", "Report card", "".join(body), feed, now)
+
+
+# -- c. Plan and thesis ----------------------------------------------------------------------
+
+OUTCOME_BADGE = {"fired": "b-good", "refused": "b-bad", "expired": "b-na", "cancelled": "b-na", "armed": "b-warn",
+                 "skipped": "b-warn", "missed": "b-warn"}
+
+
+def plan(src: views.Sources, q: dict, now: datetime) -> str:
+    feed = src.feed()
+    days = views.plan_days(src.ledger("ai-trader"), src.drafts(), src.watches())
+    if not days:
+        return layout("/plan", "Plan and thesis", "<p class='muted'>No plans recorded.</p>", feed, now)
+    chosen = _d(q.get("day")) or days[0].day
+    pd = next((p for p in days if p.day == chosen), days[0])
+    picker = " ".join(f'<a class="badge{" b-good" if p.day == pd.day else ""}" href="/plan?day={p.day}">{p.day:%a %m-%d}</a>'
+                      for p in days[:25])
+    out = [f"<p>{picker}</p>"]
+    d = pd.draft
+    if d:
+        outlook = views._obj(d.get("outlook")) or {}
+        econ = views._obj(d.get("economic_calendar")) or []
+        company = views._obj(d.get("company_events")) or []
+        scen = views._obj(d.get("scenarios")) or []
+        refused = views._obj(d.get("refused")) or []
+        body = (f"<p class='small muted'>written {e(_et(d.get('written_at', '')))} ET for {e(d.get('for_session'))}; "
+                f"cost ${float(d.get('cost_usd') or 0):.2f}</p>"
+                + (f"<p><span class='badge'>{e(outlook.get('trend'))}</span> <span class='badge'>{e(outlook.get('risk'))}</span></p>"
+                   f"<p class='small'>{e(outlook.get('reasoning'))}</p>" if isinstance(outlook, dict) else "")
+                + f"<h3>Review</h3><p class='small'>{e(d.get('review'))}</p>"
+                + "<h3>Catalysts</h3>" + table(["Time ET", "Event", "Why it matters"],
+                                               [[e(x.get("time_et")), e(x.get("event")), e(x.get("why_it_matters"))]
+                                                for x in econ if isinstance(x, dict)])
+                + table(["Symbol", "Company event"], [[e(x.get("symbol")), e(x.get("event"))] for x in company
+                                                       if isinstance(x, dict)])
+                + "<h3>Scenarios</h3>" + table(
+                    ["Id", "Symbol", "Branch", "Setup", "Dir", "Instrument", "Stop / target", "Expires", "Conf", "Reasoning"],
+                    [[e(s.get("id") or s.get("tid")), f"<b>{e(s.get('symbol'))}</b>", e(s.get("branch")), e(s.get("setup")),
+                      e(s.get("direction")), e(s.get("instrument")), f"{e(s.get('stop_pct'))}% / {e(s.get('target_pct'))}%",
+                      e(s.get("expires")), e(s.get("confidence")),
+                      f"<span class='small'>{e(s.get('reasoning'))}</span>"] for s in scen if isinstance(s, dict)])
+                + (("<h3>Refused at the draft</h3>" + table(["Symbol", "Reason"], [
+                    [e(r.get("symbol") if isinstance(r, dict) else ""), e(r.get("reason") if isinstance(r, dict) else r)]
+                    for r in refused])) if refused else "")
+                + (f"<p class='small muted'>No scenario: {e(d.get('no_scenario_reason'))}</p>"
+                   if d.get("no_scenario_reason") else ""))
+        out.append(card("Evening draft", body))
+    else:
+        out.append(card("Evening draft", "<p class='muted'>No draft for this session.</p>"))
+    if pd.watch:
+        rows = []
+        for w in pd.watch:
+            flags = views._obj(w.get("flags")) or []
+            gaps = views._obj(w.get("gaps")) or []
+            rows.append([e(_et(w.get("at", ""))),
+                         "<br>".join(e(f if isinstance(f, str) else f.get("why") or f) for f in flags) or "<span class='muted'>none</span>",
+                         e(", ".join(str(g) for g in gaps)) or "<span class='muted'>none</span>"])
+        out.append(card("Overnight watch", table(["When (ET)", "Flags", "Gaps"], rows)))
+    for p in pd.passes:
+        regime = views._obj(p.get("regime")) or {}
+        title = "Morning update" if p.get("scan") == "morning" else f"Plan {p.get('scan')}" \
+            if p.get("scan") in ("pre-open", "09:21", "premarket") else f"Re-plan {p.get('scan')}"
+        watch = views._obj(p.get("watchlist")) or []
+        body = (f"<p class='small muted'>{e(_et(p.get('at', '')))} ET, cost ${float(p.get('cost_usd') or 0):.2f}, "
+                f"{e(p.get('searches'))} searches</p>"
+                + (f"<p><span class='badge'>{e(regime.get('trend'))}</span> <span class='badge'>{e(regime.get('risk'))}</span></p>"
+                   f"<p class='small'>{e(regime.get('reasoning'))}</p>" if isinstance(regime, dict) and regime else "")
+                + (f"<p class='small'>Live branches: {e(views._obj(p.get('live_branches')))}"
+                   + (f"; unknown: {e(views._obj(p.get('branch_unknown')))}" if p.get("branch_unknown") else "") + "</p>"
+                   if p.get("live_branches") else "")
+                + (f"<p class='small'>Changes: {e(views._obj(p.get('update')))}</p>" if p.get("update") else "")
+                + (f"<p class='small'>Cancelled: {e(views._obj(p.get('cancel')))}</p>" if p.get("cancel") else "")
+                + (table(["Symbol", "Setup", "Dir", "Instrument", "Conf", "Origin", "Reasoning"],
+                         [[f"<b>{e(w.get('symbol'))}</b>", e(w.get("setup")), e(w.get("direction")), e(w.get("instrument")),
+                           e(w.get("confidence")), e(w.get("origin")), f"<span class='small'>{e(w.get('reasoning'))}</span>"]
+                          for w in watch if isinstance(w, dict)]) if watch else "")
+                + (f"<p class='small muted'>No trade: {e(p.get('no_trade_reason'))}</p>" if p.get("no_trade_reason") else ""))
+        out.append(card(title, body))
+    trig = table(["Trigger", "Plan", "Symbol", "Setup", "Dir", "Instrument", "Origin", "Armed", "Outcome", "Detail"],
+                 [[e(t.get("tid")), e(t.get("plan")), f"<b>{e(t.get('symbol'))}</b>", e(t.get("setup")), e(t.get("direction")),
+                   e(t.get("instrument")), e(t.get("origin")), e(t.get("armed")),
+                   f'<span class="badge {OUTCOME_BADGE.get(str(t.get("outcome")), "")}">{e(t.get("outcome"))}</span>',
+                   f"<span class='small'>{e(t.get('detail'))}</span>"] for t in pd.triggers])
+    ref = table(["Trigger", "Plan", "Symbol", "Setup", "Reason"],
+                [[e(r.get("tid")), e(r.get("plan")), e(r.get("symbol")), e(r.get("setup")), e(r.get("reason"))]
+                 for r in pd.refused])
+    counts: dict[str, int] = {}
+    for t in pd.triggers:
+        counts[str(t.get("outcome"))] = counts.get(str(t.get("outcome")), 0) + 1
+    summary = ", ".join(f"{v} {k}" for k, v in sorted(counts.items())) or "none"
+    out.append(card(f"Triggers ({summary}; {len(pd.refused)} refused at the plan)", trig + "<h3>Refused at the plan</h3>" + ref))
+    weekly = (feed.get("board") or {}).get("refusal_lines") or []
+    if weekly:
+        out.append(card("Refusals at the plan, by reason and week", "<pre>" + e("\n".join(weekly)) + "</pre>"))
+    return layout("/plan", "Plan and thesis", "".join(out), feed, now)
+
+
+# -- d. Trades -------------------------------------------------------------------------------
+
+def trades(src: views.Sources, q: dict, now: datetime) -> str:
+    feed = src.feed()
+    rows = views.trades(src.ledger("ai-trader"), src.ledger("live-mirror"))
+    setups = sorted({r["setup"] for r in rows if r["setup"]})
+    instruments = sorted({r["instrument"] for r in rows if r["instrument"]})
+    start, end = _d(q.get("from")), _d(q.get("to"))
+    setup = q.get("setup") if q.get("setup") in setups else ""
+    instrument = q.get("instrument") if q.get("instrument") in instruments else ""
+    shown = [r for r in rows if (start is None or r["opened"].date() >= start) and (end is None or r["opened"].date() <= end)
+             and (not setup or r["setup"] == setup) and (not instrument or r["instrument"] == instrument)]
+
+    def options(name: str, values: list[str], chosen: str) -> str:
+        return (f'<label>{e(name)}<select name="{e(name)}"><option value="">all</option>'
+                + "".join(f'<option{" selected" if v == chosen else ""}>{e(v)}</option>' for v in values) + "</select></label>")
+
+    form = (f'<form class="filters card" method="get" action="/trades">'
+            f'<label>from<input type="date" name="from" value="{e(start or "")}"></label>'
+            f'<label>to<input type="date" name="to" value="{e(end or "")}"></label>'
+            + options("setup", setups, setup) + options("instrument", instruments, instrument)
+            + '<button type="submit">filter</button></form>')
+    closed = [r["r"] for r in shown if r["r"] is not None]
+    lives = [r["live"]["r"] for r in shown if r["live"].get("r") is not None]
+    summary = (f"<p>{len(shown)} trades shown; {len(closed)} closed with R, mean "
+               f"{rr(sum(closed) / len(closed) if closed else None)}; live copies closed {len(lives)}, mean "
+               f"{rr(sum(lives) / len(lives) if lives else None)}.</p>")
+    body = []
+    for r in shown:
+        live = r["live"]
+        if live.get("skip"):
+            live_cell = f"<span class='badge b-na'>not copied</span> <span class='small'>{e(live['skip'])}</span>"
+        else:
+            live_cell = (f"{e(live.get('copy'))} {e(live.get('symbol'))}<br><span class='small'>in {_num(live.get('entry'))}"
+                         f" / out {_num(live.get('exit'))}</span><br>{rr(live.get('r'))}")
+        detail = (f"<details><summary class='small'>thesis</summary><p class='small'>{e(r['thesis'])}</p>"
+                  f"<p class='small muted'>Invalidation: {e(r['invalidation'])}</p></details>")
+        body.append([f"{r['opened']:%m-%d %H:%M}", f"<b>{e(r['symbol'])}</b><div class='small muted'>{e(r['contract'] or '')}</div>",
+                     e(r["instrument"]), e(r["setup"]) + f"<div class='small muted'>{e(r['entry_mode'])} {e(r['origin'])}</div>"
+                     + ("<span class='badge'>contrarian</span>" if r["contrarian"] else ""),
+                     f"{_num(r['entry'])}<div class='small muted'>{'underlying ' if r['instrument'] in ('call', 'put') else ''}stop {_num(r['stop'])} / target {_num(r['target'])}</div>",
+                     f"{_num(r['exit'])}<div class='small muted'>{e(r['exit_reason'])}</div>" if r["closed"] else
+                     "<span class='badge b-warn'>open</span>",
+                     usd(r["pnl"]), rr(r["r"]), live_cell, detail])
+    head = ["Opened (ET)", "Symbol", "Instr.", "Setup", "Entry", "Exit", "P&L", "R", "Live copy", ""]
+    return layout("/trades", "Trades", form + summary + table(head, body, frozenset({6, 7})), feed, now)
+
+
+def _num(v: Optional[float]) -> str:
+    return '<span class="muted">-</span>' if v is None else f"{v:,.2f}"
+
+
+# -- e. Returns ------------------------------------------------------------------------------
+
+RANGES = {"all": None, "3m": 92, "1m": 31}
+
+
+def returns(src: views.Sources, q: dict, now: datetime) -> str:
+    feed = src.feed()
+    rng = q.get("range") if q.get("range") in RANGES else "all"
+    today = now.astimezone(views.NY).date()
+    start = None if RANGES[rng] is None else today - timedelta(days=RANGES[rng])
+    picker = " ".join(f'<a class="badge{" b-good" if k == rng else ""}" href="/returns?range={k}">{k}</a>' for k in RANGES)
+    spy, qqq, spmo = _series(feed, "spy"), _series(feed, "qqq"), _series(feed, "spmo")
+    charts, dds = [], []
+    for key, label, _, series_key in ACCOUNT_ROWS:
+        s = _series(feed, series_key)
+        if start is not None:
+            s = {d: v for d, v in s.items() if d >= start}
+        if len(s) < 2:
+            continue
+        first, last = min(s), max(s)
+
+        def bench(b: dict) -> dict:
+            base = [d for d in b if d <= first]
+            sub = {d: v for d, v in b.items() if first <= d <= last}
+            if base:
+                sub[first] = b[max(base)]
+            return svg.rebase(sub)
+
+        charts.append(svg.line_chart(f"{label}: return since {first}", [
+            (label, 1, svg.rebase(s)), ("SPY", 2, bench(spy)), ("QQQ", 3, bench(qqq)), ("SPMO", 4, bench(spmo))],
+            chart_id=f"r-{key}"))
+        dds.append(svg.line_chart(f"{label}: drawdown from peak", [(label, 1, svg.drawdown(s))], area=True,
+                                  chart_id=f"d-{key}"))
+    paper = src.ledger("ai-trader")
+    from lab import twins
+
+    paper_r = [p["r"] for p in twins.paper_positions(paper).values() if p["r"] is not None]
+    live_r = views.live_rs(src.ledger("live-mirror"), paper)
+    edges = [-3, -2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 3, 5]
+    hist = svg.histogram("R per closed trade (each end bin holds everything beyond it)",
+                         [("AI trader (paper)", 1, paper_r), ("Live mirror", 2, live_r)], edges=edges)
+    twin = (feed.get("board") or {}).get("twin_lines") or []
+    body = (f"<p>Range: {picker}</p>"
+            + card("Equity curves against SPY, QQQ and SPMO", f"<div class='grid2'>{''.join(charts)}</div>"
+                   "<p class='small muted'>Each account from its own first day in the range; the benchmarks from the "
+                   "same close. The live mirror's line is time-weighted around deposits (the goals scorecard's index).</p>")
+            + card("Drawdowns", f"<div class='grid2'>{''.join(dds)}</div>")
+            + card("R distribution", hist + ("<pre>" + e("\n".join(twin)) + "</pre>" if twin else "")))
+    return layout("/returns", "Returns", body, feed, now)
+
+
+ACCOUNT_ROWS = (("ai", "AI trader", "", "ai"), ("live", "Live mirror", "", "live_index"),
+                ("main", "Main book", "", "main"), ("momentum", "Momentum sleeve", "", "momentum"),
+                ("ladder", "Leverage ladder", "", "ladder"))
+
+
+# -- f. Momentum -----------------------------------------------------------------------------
+
+BOOK_LABELS = {"SPMO": "SPMO (the fund, closes)", "SPY": "SPY (closes)",
+               "spmo": "spmo shadow (holds SPMO, modelled at 10 bp a side)"}
+
+
+def momentum(src: views.Sources, q: dict, now: datetime) -> str:
+    feed = src.feed()
+    m = feed.get("momentum") or {}
+    out = []
+    daily = m.get("daily") or {}
+    books = sorted(set((daily.get("since") or {})) | set(daily.get("today") or {}))
+    key = lambda b: (b != "v1.1 live", b != "v1.1 modelled (plan at closes)", b != "SPMO", b != "SPY", b)  # noqa: E731
+    rows = [[f"<b>{e(b)}</b>" if b == "v1.1 live" else e(BOOK_LABELS.get(b, b)), pct((daily.get("today") or {}).get(b)),
+             pct((daily.get("week") or {}).get(b)), pct((daily.get("since") or {}).get(b))] for b in sorted(books, key=key)]
+    out.append(card(f"v1.1 against each shadow and SPMO (through {daily.get('day', 'n/a')}; started {daily.get('started', 'n/a')})",
+                    table(["Book", "Day", "Week to date", "Since start"], rows, frozenset({1, 2, 3}))))
+    since = {date.fromisoformat(d): v for d, v in (m.get("since") or {}).items()}
+    lines = []
+    for slot, book in ((1, "v1.1 live"), (2, "SPMO"), (3, "v1.1 modelled (plan at closes)")):
+        pts = {d: float(v[book]) for d, v in since.items() if v.get(book) is not None}
+        lines.append((BOOK_LABELS.get(book, book), slot, pts))
+    out.append(card("Since start", svg.line_chart("v1.1 live, its modelled book and SPMO since the sleeve's start",
+                                                  lines, chart_id="mom")))
+    holdings = m.get("holdings") or []
+    total = sum(h.get("value") or 0 for h in holdings)
+    out.append(card(f"Holdings ({len(holdings)} names, {usd(total)})", table(
+        ["Symbol", "Shares", "Cost", "Value", "Gain", "Weight", "Since"],
+        [[f"<b>{e(h['symbol'])}</b>", f"{h['quantity']:,.3f}", usd(h["cost"]), usd(h.get("value")),
+          pct(None if not h.get("value") or not h["cost"] else h["value"] / h["cost"] - 1),
+          "n/a" if not total or h.get("value") is None else f"{h['value'] / total:.1%}", e(h.get("first"))]
+         for h in holdings], frozenset({1, 2, 3, 4, 5}))
+        + "<p class='small muted'>Net momentum fills from the audit log, valued at the broker's price for the name.</p>"))
+    plan = m.get("plan") or {}
+    if plan:
+        targets = views._obj(plan.get("targets")) or []
+        sold = views._obj(plan.get("sold")) or {}
+        vetoed = views._obj(plan.get("vetoed")) or {}
+        state = m.get("state") or {}
+        out.append(card(f"Plan {plan.get('month')} (rebalance {plan.get('rebalance_date')}, data through "
+                        f"{plan.get('data_through')})",
+                        f"<p class='small'>Buys allowed: {e(plan.get('buys_allowed'))}; exposure {e(plan.get('exposure'))}; "
+                        f"{e(state.get('note'))}</p>"
+                        + table(["Rank", "Symbol", "Weight", "Sector"],
+                                [[e(t.get("rank")), f"<b>{e(t.get('symbol'))}</b>", f"{float(t.get('weight') or 0):.1%}",
+                                  e(t.get("sector"))] for t in targets if isinstance(t, dict)], frozenset({0, 2}))
+                        + "<h3>Sold</h3>" + table(["Symbol", "Why"], [[e(k), e(v)] for k, v in dict(sold).items()])
+                        + "<h3>Vetoed</h3>" + table(["Symbol", "Why"], [[e(k), e(v)] for k, v in dict(vetoed).items()])))
+    return layout("/momentum", "Momentum sleeve", "".join(out), feed, now)
+
+
+# -- g. Learning -----------------------------------------------------------------------------
+
+def learning(src: views.Sources, q: dict, now: datetime) -> str:
+    feed = src.feed()
+    lr = feed.get("learning") or {}
+    out = [card(f"Intelligence scorecard ({lr.get('journal', 0)} journal cases, {lr.get('grades', 0)} ideas graded)",
+                "<pre>" + e("\n".join(lr.get("scorecard") or ["n/a"])) + "</pre>"
+                + ("<details><summary>detail by month</summary><pre>" + e("\n".join(lr.get("scorecard_detail") or []))
+                   + "</pre></details>" if lr.get("scorecard_detail") else ""))]
+    out.append(card("Flagged patterns", "<ul>" + "".join(f"<li>{e(f)}</li>" for f in lr.get("flagged") or [])
+                    + "</ul>" if lr.get("flagged") else "<p class='muted'>None flagged.</p>"))
+    out.append(card("Hypotheses and their shadows", table(
+        ["Id", "Proposed", "Account", "Kind", "Rule", "n", "Advantage", "State"],
+        [[e(h["id"]), e(h["proposed_at"][:10]), e(h["account"]), e(h["kind"]), e(h["rule"]), e(h["n"]),
+          "n/a" if h.get("advantage") is None else f"{h['advantage']:+.2f} pts",
+          '<span class="badge b-good">eligible</span>' if h.get("eligible") else
+          '<span class="badge">ahead</span>' if h.get("ahead") else '<span class="badge b-na">behind</span>']
+         for h in lr.get("hypotheses") or []], frozenset({5, 6}))))
+    out.append(card("Playbook", table(["Id", "Account", "Lesson", "Evidence"],
+                                      [[e(p["id"]), e(p["account"]), e(p["lesson"]) + (
+                                          " <span class='badge b-warn'>rule proposal</span>" if p.get("rule_proposal") else ""),
+                                        e(p.get("evidence"))] for p in lr.get("playbook") or []])))
+    if lr.get("mining"):
+        out.append(card("Pattern mining", "<details><summary>the full tally</summary><pre>" + e(lr["mining"])
+                        + "</pre></details>"))
+    reviews = feed.get("reviews") or []
+    if reviews:
+        months = [r["month"] for r in reviews]
+        chosen = q.get("month") if q.get("month") in months else months[-1]
+        picker = " ".join(f'<a class="badge{" b-good" if m == chosen else ""}" href="/learning?month={e(m)}">{e(m)}</a>'
+                          for m in months)
+        text = next(r["text"] for r in reviews if r["month"] == chosen)
+        out.append(card("Monthly AI trader reviews", f"<p>{picker}</p><pre>{e(text)}</pre>"))
+    return layout("/learning", "Learning", "".join(out), feed, now)
+
+
+# -- h. System health ------------------------------------------------------------------------
+
+def _data_gap(alert: dict) -> bool:
+    """A data-gap card (No Silent Data Gaps): typed DATA:..., or titled "data missing"."""
+    return str(alert.get("type", "")).startswith("DATA") or "data missing" in str(alert.get("title", "")).lower()
+
+
+def health(src: views.Sources, q: dict, now: datetime) -> str:
+    feed = src.feed()
+    out = []
+    errors = feed.get("errors") or []
+    if errors:
+        out.append(card("Feed sections that failed", "<ul>" + "".join(f"<li>{e(x)}</li>" for x in errors) + "</ul>"))
+    for scope in ("system", "user"):
+        units = (feed.get("units") or {}).get(scope) or []
+        rows = []
+        for u in sorted(units, key=lambda u: u.get("Id", "")):
+            ok = u.get("Result") in ("success", "") and u.get("ActiveState") != "failed"
+            rows.append([e(u.get("Id")), e(f"{u.get('ActiveState')}/{u.get('SubState')}"),
+                         ('<span class="badge b-na">not installed</span>' if u.get("LoadState") == "not-found" else f'<span class="badge {"b-good" if ok else "b-bad"}">{e(u.get("Result") or "-")}</span>'),
+                         e(u.get("ExecMainStartTimestamp") or u.get("LastTriggerUSec") or ""),
+                         e(u.get("ExecMainExitTimestamp") or ""), e(u.get("NextElapseUSecRealtime") or "")])
+        out.append(card(f"{scope.title()} units and timers", table(
+            ["Unit", "State", "Result", "Last start / trigger", "Last exit", "Next run"], rows)))
+    channel = q.get("channel") if q.get("channel") in ("urgent", "reports", "data", "failed") else ""
+    alerts = feed.get("alerts") or []
+    pick = {"urgent": lambda a: "urgent" in str(a.get("channel")).lower(),
+            "reports": lambda a: "reports" in str(a.get("channel")).lower(),
+            "data": _data_gap,
+            "failed": lambda a: not a.get("delivered")}.get(channel, lambda a: True)
+    picker = " ".join(f'<a class="badge{" b-good" if c == channel else ""}" href="/health?channel={c}">{c or "all"}</a>'
+                      for c in ("", "urgent", "reports", "data", "failed"))
+    shown = [a for a in alerts if pick(a)][:300]
+    out.append(card(f"Alert ledger, last 14 days ({len(shown)} shown)", f"<p>{picker}</p>" + table(
+        ["When (ET)", "Source", "Channel", "Card", "Delivered"],
+        [[e(_et(a["at"])), e(a.get("source")), e(a.get("channel")), e(a.get("title")),
+          '<span class="badge b-good">yes</span>' if a.get("delivered") else f'<span class="badge b-bad">FAILED</span> {e(a.get("reason"))}']
+         for a in shown])))
+    gaps = [a for a in alerts if _data_gap(a)]
+    out.append(card(f"Data-gap cards, last 14 days ({len(gaps)})", table(
+        ["When (ET)", "Source", "Card"], [[e(_et(a["at"])), e(a.get("source")), e(a.get("title"))] for a in gaps[:100]])))
+    return layout("/health", "System health", "".join(out), feed, now)
+
+
+PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
+    "/": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/returns": returns,
+    "/momentum": momentum, "/learning": learning, "/health": health,
+}
