@@ -22,22 +22,29 @@ from test_lab_planner import AI
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 ON = AI.model_copy(update={"standards": True})
+OFF = AI.model_copy(update={"standards": False})
 
 
 # -- part 1: the standards -------------------------------------------------------------
 
 def test_the_standards_reach_every_proposal_prompt_and_only_when_on():
     for build in (scan_system, plan_system, evening_system, morning_system):
-        assert "STANDARDS TO STRIVE FOR" not in build(AI)
+        assert "STANDARDS TO STRIVE FOR" not in build(OFF)
         text = build(ON)
         assert STANDARDS_SYSTEM.strip() in text
-        assert text.rstrip().endswith(build(AI).rstrip().splitlines()[-1])       # its own closing line stays last
-        assert text.replace(STANDARDS_SYSTEM, "") == build(AI)                    # nothing else moved
+        assert text.rstrip().endswith(build(OFF).rstrip().splitlines()[-1])      # its own closing line stays last
+        assert text.replace(STANDARDS_SYSTEM, "") == build(OFF)                   # nothing else moved
+
+
+def test_the_standards_are_on_in_production():
+    # human ruling 2026-12-08 (second, item 1): on from the 2026-12-09 session,
+    # after the reworded line's on/off golden replays (SESSION_NOTES 2026-12-08)
+    assert AI.standards is True
 
 
 def test_the_standards_are_static_text_with_the_four_rulings_lines():
     assert "{" not in STANDARDS_SYSTEM                                             # nothing is rendered into it
-    for line in ("reward is at least 2x the risk", "Enter before the move, not after it",
+    for line in ("reward is at least 2x the risk", "Don't chase: if the move has already happened, wait for your planned trigger or skip it.",
                  "Zero trades is a valid day if nothing sets up", "judged on average R",
                  "not on how much you trade"):
         assert line in STANDARDS_SYSTEM

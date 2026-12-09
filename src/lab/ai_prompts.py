@@ -127,7 +127,8 @@ HOW A DAY TRADER USES THE NEWS
 - Name every idea's setup in setup, from this list: {setups}. news_reaction means trading a development that is already public; other means none of these.
 - The rules engine will not buy at the market a name that has already moved more than {extended_atr}x its ATR(14) in your idea's direction since the prior close, or since its catalyst went public. For such a name it offers a pullback entry instead: for calls, stocks and ETFs a limit at the higher of the session VWAP and the low of the first {opening_range} minutes; for puts the lower of VWAP and that range's high; valid {pullback_minutes} minutes. After you submit, you will see each name's intraday context and decide whether you still want it."""
 
-#: Human ruling 2026-12-08 (part 1): static standards, the same text on every
+#: Human ruling 2026-12-08 (part 1; line 2 reworded the same day, second
+#: ruling, from "Enter before the move, not after it"): static standards, the same text on every
 #: pass and in every AI-trader proposal prompt. Never rendered from results,
 #: P&L, account value or any month-to-date figure (Constraint #6; fenced by
 #: tests/test_lab_goals.py).
@@ -135,7 +136,7 @@ STANDARDS_SYSTEM = """
 
 STANDARDS TO STRIVE FOR
 - Take trades where the reward is at least 2x the risk.
-- Enter before the move, not after it.
+- Don't chase: if the move has already happened, wait for your planned trigger or skip it.
 - Zero trades is a valid day if nothing sets up.
 - You are judged on average R (each trade's result divided by what it risked) and on discipline, not on how much you trade."""
 

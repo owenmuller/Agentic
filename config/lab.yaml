@@ -204,10 +204,11 @@ ai_trader:
   brief_evidence_path: config/evidence_library.yaml
   # STANDARDS TO STRIVE FOR (human ruling 2026-12-08, part 1): a static section
   # in every proposal prompt (scans, plan and re-plans, evening draft, morning
-  # update). Never rendered from results (Constraint #6). OFF: the 2026-12-08
-  # golden replays showed drift for the human to review (SESSION_NOTES); a
-  # reviewed commit switches it on.
-  standards: false
+  # update). Never rendered from results (Constraint #6). ON from the
+  # 2026-12-09 session (human ruling 2026-12-08, second, item 1): line 2
+  # reworded to "Don't chase", then on/off golden replays on the same cases,
+  # on 7/13 vs off 5/13, scan golden 5/5 (SESSION_NOTES 2026-12-08).
+  standards: true
   min_confidence: 50           # my reading (Constraint #6): no token positions on weak ideas
   min_reward_risk: 1.0         # target distance >= stop distance; my reading, flagged
   # Human ruling 2026-10-10 (second): 1% (was 0.3%) UNTIL the execution test

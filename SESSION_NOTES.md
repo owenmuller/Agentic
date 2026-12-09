@@ -4167,6 +4167,57 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-08 (evening) — Standards reworded and ON from 12-09; scorecard readings approved; the live-vs-paper R gap
+
+**Rulings (human, 2026-12-08, second):**
+1. Standards line 2 reworded to "Don't chase: if the move has already happened, wait for your planned trigger or skip it." Rerun the same golden replays on vs off; switch on from the next session if on is no worse than off, else leave off and report.
+2. The scorecard readings: approved as built.
+3. The live vs paper R gap: break it down per trade and report; no live change without a ruling.
+
+**1. Goldens, reworded text, both arms the same evening (wip copies, PYTHONPATH=src, module paths printed).** The test, fixed before the runs: on's total passes (planner ×3 + prep ×2) at least off's, and the scan golden 5/5.
+
+| Replay | On | Off |
+|---|---|---|
+| Planner (3 sessions × 3, no search) | 4/9 | 2/9 |
+| Prep (2 evenings × 2) | 3/4 | 3/4 |
+| Total | 7/13 | 5/13 |
+| Scan golden (--day-trader) | 5/5, confirm 7/7 | (5/5 on 11-16) |
+
+- Planner failures in both arms: longs against a trend_down regime the model itself called, untagged contrarian. On also: SQQQ outside the universe (11-06 run 1), a failed breakout up on a level above the market.
+- Prep failures: on, a second scenario on the same instrument, branch and direction (12-01 run 1); off, a TLT up pullback against its own downtrend (12-03 run 2), the failure this morning's first wording was blamed for. It is the planner's own, not the standards'.
+- Spend about $5.
+- **Switched on** (`lab.yaml ai_trader.standards: true`). The AI trader reads it at its 08:40 start on 12-09 (the morning update and re-plans); the prep unit's evening draft from 12-09 18:30. Tonight's draft ran without it.
+
+**3. Live vs paper R gap (read-only, `~/scratch/gap.py`; the ledgers, the corrected live ledger, SIP minute bars for the option underlyings).** The question: live −0.60R over 12 closed trades (since 11-05) against paper −0.02R over 70 (since 10-13). Different windows, different trades. Same-trade comparison, each copied trade against its paper twin:
+
+| Opened | Name | Paper | Copy | Paper R | Option as stock | Live R |
+|---|---|---|---|---|---|---|
+| 11-11 | CPAY | stock | stock | −0.22 | — | −0.19 |
+| 11-11 | NVDA | call | proxy | −0.94 | −3.09 | −3.06 |
+| 11-11 | TER | call | proxy | −0.72 | −1.21 | −1.08 |
+| 11-11 | GLW | call | proxy | −0.99 | −1.86 | −1.91 |
+| 11-12 | LUNR | stock | stock | −1.00 | — | −0.55 |
+| 11-12 | TRMK | stock | stock | −0.22 | — | −0.12 |
+| 11-12 | FIGR | stock | stock | −0.67 | — | −0.64 |
+| 11-13 | MOD | stock | stock | −1.06 | — | −0.88 |
+| 11-13 | XLE | etf | stock | −1.24 | — | −1.02 |
+| 11-17 | DIS | call | proxy | −0.45 | +0.09 | +0.06 |
+| 11-17 | TGT | call | proxy | +0.55 | +2.00 | +2.20 |
+| 12-08 | V | call | proxy | −0.03 | n/a | −0.02 |
+| | **Mean (12)** | | | **−0.58** | | **−0.60** |
+
+The gap, −0.58R a trade, splits:
+- **Window, −0.16:** paper over the live window (trades opened from 11-05, n 38) is −0.18R; its −0.02 includes October.
+- **Which trades the mirror held, −0.40:** the 12 copied averaged −0.58 on paper; the 26 not copied, +0.00. The mirror traded 11-11 to 11-17 (the losing cluster, three AI-chip calls on 11-11) and 12-08 only.
+  - Not copied: 8 before mirroring or refused (11-05 to 11-10: start, ref_id refusals, the halt), mean −0.05.
+  - Kill switch, false trip 11-19 to 12-02: 11, mean −0.10. The false trip cost nothing in R.
+  - Calls over the premium cap: 2, +1.28 together. Puts over the cap with no stand-in: 4, mean +0.34. SOXS (leveraged): −1.01.
+- **Same trade, live against paper, −0.02:**
+  - Instrument (stock proxy for the paper call), −0.13 a trade: NVDA and GLW gapped through their underlying stops at the 11-12 open (−3.06R, −1.91R) where the call could lose at most −1R; TGT and DIS ran the other way (+1.45, +0.54).
+  - Execution, +0.11 a trade: the live stop (bid or last) closed LUNR, MOD and XLE before the paper's own stop fill; entry fills within ±0.1R of the paper's price except TER; copy delay 28 to 70 s.
+
+Conclusion: execution is not the gap. It is the window and which 12 trades the mirror happened to hold (n 12: not separable from luck). The one structural cost is the proxy's gap risk.
+
 ### 2026-12-08 — Standards in the AI trader's prompts (built, OFF: drift for review); the goals scorecard
 
 **Part 1, the standards (human ruling 2026-12-08).** A static section, `lab.ai_prompts.STANDARDS_SYSTEM`, added before the closing line of every AI-trader proposal prompt: the scans, the planner's plan and re-plans, and the evening draft and morning update, which are built on the plan's prompt. Behind `lab.yaml ai_trader.standards`; off, every prompt is byte-identical (tested). No rule moved.
