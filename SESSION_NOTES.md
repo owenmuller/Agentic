@@ -4218,6 +4218,16 @@ The gap, −0.58R a trade, splits:
 
 Conclusion: execution is not the gap. It is the window and which 12 trades the mirror happened to hold (n 12: not separable from luck). The one structural cost is the proxy's gap risk.
 
+**Rulings (human, 2026-12-08, third), built the same evening:**
+1. Live R against the paper twins of the same trades, with skips by reason, on the daily and Friday cards: `lab/twins.py`. The live mirror's daily card shows today's closed copies trade by trade and the totals since mirroring began; the Friday card shows this week and since mirroring began. `lab.goals` now reads live round trips through `lab.twins` (one reading).
+2. Proxy overnight gap: revisit at 20 closed proxies. A daily progress line, and one red card to #reports at 20 (`proxy_review_carded`). 6 closed now.
+3. Planner refusals at the plan by reason and week, on the Friday card: `lab/plan_refusals.py`.
+
+First read on the production ledgers (read-only, wip code, 2026-12-08):
+- Same trades since mirroring began: 12, live −0.60R against the paper twins' −0.58R. Not copied: 22, −0.08R on paper: kill switch 11 (−0.10R), put over the premium cap with no stand-in 5 (+0.33R), no skip recorded 2 (TTWO and STLD on 11-10, the ref_id refusals: their broker_refused rows carry no pid; −0.58R), option over the premium cap 2 (+0.64R), leveraged or inverse 1, operator halt 1.
+- Plan refusals: week of 11-30, 1 of 10 proposed (held or traded); week of 12-07, 2 of 39 (untagged contrarian 1, own trend 1). At the fire: one bet per sector or theme 2 (11-30 week), refused or unfilled at the entry 4.
+- The goldens' heavy refusal counts (5 to 9 a run) are not in production: the live planner proposes far fewer refused items.
+
 ### 2026-12-08 — Standards in the AI trader's prompts (built, OFF: drift for review); the goals scorecard
 
 **Part 1, the standards (human ruling 2026-12-08).** A static section, `lab.ai_prompts.STANDARDS_SYSTEM`, added before the closing line of every AI-trader proposal prompt: the scans, the planner's plan and re-plans, and the evening draft and morning update, which are built on the plan's prompt. Behind `lab.yaml ai_trader.standards`; off, every prompt is byte-identical (tested). No rule moved.

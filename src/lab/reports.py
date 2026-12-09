@@ -165,6 +165,12 @@ def scoreboard_report(board: Any, as_of: date, table: str, grade_at: int, verdic
         if getattr(board, "planner_card", ""):
             # planner mode (ruling 2026-12-02, item 6): R by setup and the retirement flags, on a shown line
             lines.append(cards.BoardLine("AI trader planner", None, None, None, board.planner_card))
+    if getattr(board, "refusal_card", ""):
+        # plan triggers the engine refused, by reason (human ruling 2026-12-08, third, item 3)
+        lines.append(cards.BoardLine("Planner refusals", None, None, None, board.refusal_card))
+    for label, line in getattr(board, "twin_cards", None) or []:
+        # the live mirror against its paper twins (human ruling 2026-12-08, third, item 1)
+        lines.append(cards.BoardLine(f"Live vs paper twins, {label}", None, None, None, line))
     for label, line in getattr(board, "goal_cards", None) or []:
         # the goals scorecard (human ruling 2026-12-08, part 2): month to date, and the rolling three months
         lines.append(cards.BoardLine(f"Goals, {label}", None, None, None, line))

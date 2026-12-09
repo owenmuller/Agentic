@@ -105,6 +105,14 @@ class Board:
     #: card's (label, one line) pairs
     goal_lines: list[str] = field(default_factory=list)
     goal_cards: list = field(default_factory=list)
+    #: the live mirror against its paper twins (human ruling 2026-12-08, third,
+    #: item 1; ``lab.twins``), set by the command: lines and (label, one line)
+    twin_lines: list[str] = field(default_factory=list)
+    twin_cards: list = field(default_factory=list)
+    #: plan triggers the engine refused, by reason and week (same ruling, item
+    #: 3; ``lab.plan_refusals``), set by the command
+    refusal_lines: list[str] = field(default_factory=list)
+    refusal_card: str = ""
 
 
 def _day(stamp: str) -> date:
@@ -531,6 +539,10 @@ def render(board: Board, as_of: date) -> str:
         lines.extend(board.day_lines + [""])
     if board.planner_lines:
         lines.extend(board.planner_lines + [""])
+    if board.refusal_lines:
+        lines.extend(board.refusal_lines + [""])
+    if board.twin_lines:
+        lines.extend(board.twin_lines + [""])
     if board.r_lines:
         lines.extend(board.r_lines + [""])
     if board.goal_lines:

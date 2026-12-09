@@ -52,7 +52,9 @@ from zoneinfo import ZoneInfo
 from execution import BrokerError, OrderOutcomeUnknown, cards
 from execution.market_calendar import MarketCalendar
 from execution.robinhood import occ_parts, option_position_id, option_tick
-from lab.account import CORRECTION, path_test_corrections
+import datahealth
+from lab import twins
+from lab.account import CORRECTION, corrected, path_test_corrections
 from risk_gate.gate import RiskGate
 from risk_gate.schema import (
     EquityBuyOrder, EquitySellToCloseOrder, LimitExecution, MarketBuyExecution, MarketSellExecution,
@@ -72,6 +74,8 @@ INVERSE_STAND_INS = {"SPY": "SH", "QQQ": "PSQ", "IWM": "RWM", "DIA": "DOG"}
 SLEEVE = Sleeve.AGGRESSIVE
 #: The live option round trip's position (temporary option ruling 2026-11-09).
 OPTION_RT_PID = "option-round-trip"
+#: closed call proxies at which the overnight-gap question is revisited (human ruling 2026-12-08, third, item 2)
+PROXY_REVIEW_AT = 20
 #: An operator's retry of a failed live option round trip, beside the HALT
 #: marker; read at session start, so a running session never races it.
 RETRY_OPTION_RT = "RETRY_OPTION_ROUND_TRIP"
@@ -1918,6 +1922,53 @@ class LiveMirror:
                                                              for s in skips) if skips else "") + ".")
         return rows
 
+    def _twin_rows(self) -> list[str]:
+        """Live R against the paper twins of the same trades, and the paper
+        trades not copied by reason (human ruling 2026-12-08, third, item 1):
+        today's closed copies trade by trade, and the totals since mirroring
+        began. Read from the two ledgers as files."""
+        try:
+            live = corrected(self.ledger.events())
+            paper = []
+            if self.paper_ledger.exists():
+                with open(self.paper_ledger, "r", encoding="utf-8") as handle:
+                    paper = [json.loads(line) for line in handle if line.strip()]
+            today = self._today()
+            rows = twins.trades(twins.compare(live, paper, today, today))
+            began = twins.mirroring_start(live)
+            if began is not None:
+                since = twins.compare(live, paper, began.date(), today)
+                rows += twins.summary(since, "since mirroring began")
+                rows.append(self._proxy_review(since))
+            return rows
+        except Exception as error:  # noqa: BLE001 - a report line; the card still goes
+            datahealth.report("live mirror twins", f"the live-vs-paper comparison failed ({type(error).__name__}: "
+                                                   f"{error}); the daily card goes without it")
+            return ["Live against the paper twins: not available today (see the data card)."]
+
+    def _proxy_review(self, since: "twins.Comparison") -> str:
+        """The overnight-gap question on call proxies is revisited at
+        ``PROXY_REVIEW_AT`` closed proxies (human ruling 2026-12-08, third,
+        item 2): a progress line every day, and one red card to #reports when
+        the count is reached (once; the flag lives in the engine state)."""
+        proxies = [t for t in since.twins if t.copy == "proxy"]
+        pairs = [t for t in proxies if t.live_r is not None and t.paper_r is not None]
+        live_mean = sum(t.live_r for t in pairs) / len(pairs) if pairs else None
+        paper_mean = sum(t.paper_r for t in pairs) / len(pairs) if pairs else None
+        means = (f"live {live_mean:+.2f}R vs the paper options {paper_mean:+.2f}R a trade" if pairs
+                 else "no pair with both R known")
+        if len(proxies) >= PROXY_REVIEW_AT and not self.e.get("proxy_review_carded"):
+            self.e["proxy_review_carded"] = self._today().isoformat()
+            self._card(f"{len(proxies)} call proxies have closed: the overnight-gap review is due", cards.ACTION,
+                       [f"{len(proxies)} call proxies have closed since mirroring began; on {len(pairs)}, {means}.",
+                        "The human ruling of 2026-12-08 set this count to revisit the proxy's overnight gap risk "
+                        "(a stock can open through its stop; the paper option loses at most its premium).",
+                        "Nothing changes until the human rules."],
+                       what_to_do=cards._ask("Ask for the proxy overnight-gap review (halve proxies held overnight, "
+                                             "close them at the session end, or no change)."))
+        due = " - the review is due (carded)" if len(proxies) >= PROXY_REVIEW_AT else ""
+        return f"Call proxies closed: {len(proxies)} of {PROXY_REVIEW_AT} for the overnight-gap review; {means}{due}."
+
     def daily_card(self) -> Optional[cards.Card]:
         snap = self.snapshot()
         self._flows(snap)
@@ -1949,6 +2000,7 @@ class LiveMirror:
                   if gap is not None else "Gap: n/a."),
                  f"Open live positions: {len(self.e.get('positions', {}))}; skipped today: {len(skipped)}."]
         lines += self._copy_rows()
+        lines += self._twin_rows()
         tripped = self.state.kill_switch_tripped
         if tripped:
             # every day's card says "action needed" while the switch stays tripped (ruling 2026-12-02);

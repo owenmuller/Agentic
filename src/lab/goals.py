@@ -56,7 +56,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo
 
 from execution.atr import atr_fraction_from_bars
-from lab import rmultiple
+from lab import rmultiple, twins
 
 NY = ZoneInfo("America/New_York")
 
@@ -93,7 +93,7 @@ LIVE_HOURS_FROM = date(2026, 12, 3)
 LATE_COPY_SECONDS = 300
 INVERSE_FUNDS = ("SH", "PSQ", "RWM", "DOG")
 #: rows that are tests of the plumbing, not trades
-NOT_TRADES = ("option-round-trip",)
+NOT_TRADES = twins.NOT_TRADES
 
 Bars = Callable[[str], Sequence[dict]]     # symbol -> Alpaca daily bars (t, h, l, c), oldest first
 
@@ -513,54 +513,9 @@ def paper(events: Sequence[dict], start: date, end: date, label: str, *, spy: Ma
 
 # -- the live mirror --------------------------------------------------------------------------
 
-def _live_positions(live: Sequence[dict]) -> dict[str, dict]:
-    """pid -> {entries, exits, order (the entry order row), opened, closed}."""
-    orders = {e["pid"]: e for e in live if e.get("event") == "order" and e.get("kind") == "entry" and e.get("pid")}
-    out: dict[str, dict] = {}
-    for e in live:
-        pid = e.get("pid")
-        if e.get("event") != "settled" or not pid or pid in NOT_TRADES or str(pid).startswith("path-"):
-            continue
-        if (_f(e.get("filled")) or 0) <= 0:
-            continue
-        p = out.setdefault(pid, {"entries": [], "exits": [], "order": orders.get(pid, {})})
-        (p["entries"] if e.get("kind") == "entry" else p["exits"]).append(e)
-    for pid, p in list(out.items()):
-        if not p["entries"]:
-            del out[pid]
-            continue
-        p["opened"] = min(_at(r["at"]) for r in p["entries"])
-        bought = sum(_f(r["filled"]) for r in p["entries"])
-        sold = sum(_f(r["filled"]) for r in p["exits"])
-        p["oversold"] = sold > bought + 1e-6
-        p["closed"] = max(_at(r["at"]) for r in p["exits"]) if p["exits"] and abs(bought - sold) < 1e-6 else None
-    return out
-
-
-def _live_r(p: dict, paper_stop: Optional[float] = None) -> Optional[float]:
-    """A live round trip's R. A stock copy's order row does not carry its
-    stop: it is the paper plan's (the mirror copies the paper levels)."""
-    copy = p["entries"][0].get("copy") or p["order"].get("copy") or "stock"
-    mult = 100.0 if copy == "native" else 1.0
-    cost = sum(_f(r["filled"]) * _f(r["price"]) * mult for r in p["entries"])
-    proceeds = sum(_f(r["filled"]) * _f(r["price"]) * mult for r in p["exits"])
-    fees = sum(_f(r.get("fees")) or 0.0 for r in p["entries"] + p["exits"])
-    pnl = proceeds - cost - fees
-    if copy == "native":
-        risk = cost
-    elif copy == "inverse":
-        fraction = _f(p["order"].get("stop_fraction"))
-        risk = cost * fraction if fraction else None
-    else:
-        stop = _f(p["order"].get("stop")) or paper_stop
-        if stop is None:
-            return None
-        risk = 0.0
-        for r in p["entries"]:
-            if _f(r["price"]) <= stop:
-                return None
-            risk += _f(r["filled"]) * (_f(r["price"]) - stop)
-    return None if not risk or risk <= 0 else pnl / risk
+# the live round trips and their R: shared with the twin comparison (lab.twins)
+_live_positions = twins.live_positions
+_live_r = twins.live_r
 
 
 def live_breaches(live: Sequence[dict], paper_events: Sequence[dict], cfg: Any, start: date, end: date, *,

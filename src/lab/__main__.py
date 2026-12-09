@@ -819,6 +819,44 @@ def scoreboard(email: bool) -> int:
     except Exception as error:  # noqa: BLE001 - the goals are a report line; the board still goes
         datahealth.report("lab scoreboard", f"the goals scorecard failed ({type(error).__name__}: {error}); the "
                                             f"card goes without it")
+    # the live mirror against its paper twins (human ruling 2026-12-08, third, item 1)
+    try:
+        from lab import twins
+        from lab.account import corrected
+
+        live_events = corrected(_read_ledger(datasafety.lab_production_dir(LIVE) / "ledger.jsonl"))
+        began = twins.mirroring_start(live_events)
+        if began is not None:
+            week = twins.compare(live_events, ai_events, today - timedelta(days=today.weekday()), today)
+            since = twins.compare(live_events, ai_events, began.date(), today)
+            board.twin_lines = (["LIVE MIRROR AGAINST ITS PAPER TWINS (human ruling 2026-12-08, third): R on the same "
+                                 "trades; paper trades not copied by reason"]
+                                + twins.summary(week, "this week") + twins.trades(week)
+                                + twins.summary(since, "since mirroring began"))
+            board.twin_cards = [("this week", twins.card_line(week)), ("since mirroring began", twins.card_line(since))]
+        elif live_events:
+            datahealth.report("lab scoreboard", "the live mirror's ledger has no mirroring_started row: the twin "
+                                                "comparison is left out")
+    except Exception as error:  # noqa: BLE001 - a report line; the board still goes
+        datahealth.report("lab scoreboard", f"the live-vs-paper twins failed ({type(error).__name__}: {error}); the "
+                                            f"card goes without them")
+    # planner refusals by reason, by week (human ruling 2026-12-08, third, item 3)
+    try:
+        from lab import plan_refusals
+
+        drafts = []
+        for path in sorted((datasafety.lab_production_dir("ai-prep")).glob("draft-*.json")):
+            try:
+                drafts.append(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError) as error:
+                datahealth.report("lab scoreboard", f"draft {path.name} unreadable ({error}): its refusals are "
+                                                    f"not counted")
+        table = plan_refusals.weekly(ai_events, drafts, today)
+        board.refusal_lines = plan_refusals.lines(table)
+        board.refusal_card = plan_refusals.card_line(table)
+    except Exception as error:  # noqa: BLE001 - a report line; the board still goes
+        datahealth.report("lab scoreboard", f"the plan refusal counts failed ({type(error).__name__}: {error}); the "
+                                            f"card goes without them")
     text = board_mod.render(board, today)
     print(text)
     if email:

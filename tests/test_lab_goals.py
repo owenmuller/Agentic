@@ -75,7 +75,7 @@ def test_nothing_but_the_report_commands_imports_the_goals():
 def test_the_goals_import_no_prompt_builder_engine_or_brief():
     mods = {m for m in _imports(SRC / "lab" / "goals.py") if m.split(".")[0] in ("lab", "execution", "learning",
                                                                                    "orchestrator", "research")}
-    assert mods <= {"execution.atr", "execution.atr.atr_fraction_from_bars", "lab", "lab.rmultiple",
+    assert mods <= {"execution.atr", "execution.atr.atr_fraction_from_bars", "lab", "lab.rmultiple", "lab.twins",
                     "execution.market_calendar", "execution.market_calendar._session",
                     "execution.market_calendar.REGULAR_CLOSE", "execution.market_calendar.REGULAR_OPEN"}
 
