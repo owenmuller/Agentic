@@ -352,6 +352,7 @@ def _library_sync(account: LabAccount, *, report_gaps: bool = False) -> None:
         live = corrected(library.read_jsonl(datasafety.lab_production_dir(LIVE) / "ledger.jsonl"))
         journal = library.read_jsonl(main / "learning" / "journal.jsonl") if main else []
         grades = library.read_jsonl(main / "learning" / "idea_grades.jsonl") if main else []
+        backfilled = library.read_jsonl(main / "learning" / "lessons.jsonl") if main else []
         if report_gaps:
             # once a session (at its start): the sync repeats every 15 minutes and must not repeat the card
             missing = [what for what, rows in (("the live mirror's ledger", live), ("the learning journal", journal),
@@ -359,7 +360,8 @@ def _library_sync(account: LabAccount, *, report_gaps: bool = False) -> None:
             if missing:
                 datahealth.report("Trade library", f"{', '.join(missing)} read empty; those parts of the case "
                                                    "files wait for the next sync")
-        counts = library.sync(account.data_dir, library.build(account.ledger.events(), live, journal, grades))
+        counts = library.sync(account.data_dir, library.build(account.ledger.events(), live, journal, grades,
+                                                              backfilled))
         if counts["parts_written"]:
             print(f"LAB library: {counts['parts_written']} part(s) written, {counts['new_cases']} new case(s)",
                   flush=True)

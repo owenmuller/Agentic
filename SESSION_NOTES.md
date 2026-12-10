@@ -4167,6 +4167,13 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-10 (late night) — Rulings: put wording fixed, lessons backfilled; step 3 started
+
+- **Human rulings:** "No new trades: nothing set up." on exit-only days is fine; a bought put is a long option position betting on a decline, never "short options" (fix the writer, rerun its golden, then backfill lessons for all 447 entries into a separate file, about $2); go on to step 3.
+- **Root cause of the wording:** the case facts the writer is given say "direction short", "short via put option on BAC" and the entry tag `short_after_gap_down`; the prompt instruction alone left 6 of 33 golden runs saying "short" or "shorting". Rendering a bearish decision as "bearish (a bought put or a bought inverse fund, never a short sale)" in the prompt only: 11/11 and 0 of 33 flagged.
+- **Tonight's 18:30 production run** (the step-2 code): the 3 contract-award declines that had failed every evening were written, two with the model's lessons.
+- **Backfill:** runs at the 2026-12-11 18:30 ET evening run: 447 entries owed (about 75 luck by code, the rest one haiku call each, about $1.70), capped at 500 calls and $3. The scratch round trip wrote 4 model lessons (all matching their verdicts) and 49 luck lessons.
+
 ### 2026-12-10 (night) — Step 2: the lesson field, the case files, the Trades story cards
 
 - **Today card (human instruction):** each event told once, on the timeline: the entry carries its setup and one-line "why"; a carried-over exit says when it was bought. The separate sentences are gone. "No trades: nothing set up." (and what the plan watched) only on a day with no entry; my reading for a day with exits and no entry: "No new trades: nothing set up."

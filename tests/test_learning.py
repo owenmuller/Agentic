@@ -145,6 +145,25 @@ def test_the_lesson_is_the_models_one_sentence_and_codes_when_luck_decided():
     assert first == "Avoid U.S. Steel calls into the vote."
     assert writer.first_sentence("Gaps fade. Wait for the pullback.") == "Gaps fade. Wait for the pullback."
     assert "lesson" in writer.tool()["input_schema"]["required"] and "7. lesson" in writer.SYSTEM
+    # a bought put is a long option position betting on a decline, never "short" (ruling 2026-12-10, night)
+    assert "Every option in these decisions was BOUGHT" in writer.SYSTEM
+    # the records' "short" reaches the prompt as "bearish"; the records themselves are unchanged
+    assert writer.bearish_words("short via put option on BAC") == "bearish via put option on BAC"
+    assert writer.bearish_words("short_after_gap_down") == "bearish_after_gap_down"
+    assert writer.bearish_words("a short horizon; short-dated") == "a short horizon; short-dated"
+    put = case(direction="short", expected="short via put option on BAC: target 10%",
+               tags={"source": "ai_trader", "instrument": "option", "entry": "short_after_gap_down"})
+    prompt = writer.user_prompt(put)
+    head = prompt.split("THE DECISION'S OWN THESIS")[0]
+    assert writer.BEARISH in head and "short" not in "".join(head.split(writer.BEARISH)).lower()
+    assert put.expected.startswith("short via") and put.tags["entry"] == "short_after_gap_down"
+    for bad in ("Avoid shorting options after a gap down.", "Do not short volatility the morning after.",
+                "Enter short options on the gap.", "Selling puts into weakness worked.", "Short the stock on the gap.",
+                "Never short after a gap-down open.", "It paid to be short."):
+        assert not writer.wording_ok(writer.parse(case(), {**ANSWER, "lesson": bad})), bad
+    for fine in ("Buy a put after a guidance miss only before the gap.", "Short-dated calls lost their premium.",
+                 "A short horizon left no time for the thesis.", "The bought put paid as the stock fell."):
+        assert writer.wording_ok(writer.parse(case(), {**ANSWER, "lesson": fine})), fine
     # entries written before the field read back with an empty lesson
     from dataclasses import asdict
 

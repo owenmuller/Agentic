@@ -695,6 +695,12 @@ class LearningConfig(BaseModel):
     max_spend_per_run_usd: Decimal = Field(default=Decimal("4.00"), gt=0, le=Decimal("20"))
     #: Under the data directory.
     journal_file: str = "learning/journal.jsonl"
+    #: Lessons for entries written before the lesson field (ruling 2026-12-10,
+    #: night): their own append-only file, and one run's ceilings for the
+    #: backfill (after the day's post-mortems, on its own spend cap).
+    lessons_file: str = "learning/lessons.jsonl"
+    lesson_backfill_max_calls: int = Field(default=500, ge=0, le=5000)
+    lesson_backfill_max_spend_usd: Decimal = Field(default=Decimal("3.00"), ge=0, le=Decimal("10"))
     #: Market-data cache for sectors and bars (not production data).
     cache_dir: str = "~/agentic-cache/learning"
 

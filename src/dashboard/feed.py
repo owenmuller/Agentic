@@ -187,7 +187,7 @@ def board_section(feed: dict, directory: Path) -> Any:
 def learning_section(feed: dict) -> None:
     """The learning loop's figures, READ-ONLY (the Friday step opens
     hypotheses and re-checks the playbook; this never does)."""
-    from learning import hypotheses, mining, playbook, scorecard
+    from learning import hypotheses, lessons, mining, playbook, scorecard
     from learning.journal import Journal
 
     data = datasafety.production_data_dir()
@@ -221,7 +221,7 @@ def learning_section(feed: dict) -> None:
                       "promoted": l.get("promoted")}
                      for l in playbook.active(book)],
         "new_this_week": new_patterns(entries, today),
-        "main_cases": main_cases(entries, data / "audit.jsonl"),
+        "main_cases": main_cases(lessons.with_lessons(entries, data / lessons.LESSONS_FILE), data / "audit.jsonl"),
     }
 
 

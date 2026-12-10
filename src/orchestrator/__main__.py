@@ -633,15 +633,19 @@ def learn() -> int:
     journal, then the pattern miner's report.
 
         python -m orchestrator learn [--dry-run] [--limit N] [--account ai-trader|main] [--dump PATH]
+                                     [--backfill-limit N]
 
     Run by the momentum prep unit's evening run when ``learning.enabled``;
-    outside a production unit it writes the scratch snapshot's journal."""
+    outside a production unit it writes the scratch snapshot's journal (and
+    its lessons file: ``--backfill-limit`` caps the lesson backfill's calls)."""
     from orchestrator.config import OrchestratorConfig
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     args = sys.argv[2:]
     config = OrchestratorConfig.load().learning
     limit = int(args[args.index("--limit") + 1]) if "--limit" in args else config.max_entries_per_run
+    if "--backfill-limit" in args:
+        config = config.model_copy(update={"lesson_backfill_max_calls": int(args[args.index("--backfill-limit") + 1])})
     accounts = (args[args.index("--account") + 1],) if "--account" in args else ("ai-trader", "main")
     load_environment()
     text, code = learning_run(default_data_dir(), config, limit=limit, accounts=accounts,
@@ -710,8 +714,37 @@ def learning_run(data_dir: Path, config, *, limit: int, accounts=("ai-trader", "
     if stats["failed"]:
         datahealth.report("Learning journal", f"{stats['failed']} of {stats['asked']} post-mortems failed or came back "
                                               f"outside the vocabulary; they are retried next run")
+    lines.append(_lesson_backfill(data_dir, config, journal.entries(), cases, call, stamp, accounts))
     lines += ["", mining.render(journal.entries())]
     return "\n".join(lines), 0
+
+
+def _lesson_backfill(data_dir: Path, config, entries: list, cases: list, call, stamp: str, accounts) -> str:
+    """Lessons for journal entries written before the lesson field (human
+    ruling 2026-12-10, night), into their own file; the journal is unchanged."""
+    from learning import lessons
+
+    store = lessons.LessonStore(data_dir / config.lessons_file)
+    # an account with no cases this run is a missing source (carded by the inputs), not lost cases: it waits
+    have = {c.account for c in cases}
+    owed = [e for e in lessons.missing(entries, store.keys()) if e.account in accounts and e.account in have]
+    waiting = sum(1 for e in lessons.missing(entries, store.keys()) if e.account in accounts and e.account not in have)
+    if not owed:
+        return "lesson backfill: nothing owed" + (f" ({waiting} wait for their account's cases)" if waiting else "")
+    by_key = {(c.account, c.decision_id): c for c in cases}
+    rows, stats = lessons.backfill(owed, by_key, call, max_calls=config.lesson_backfill_max_calls,
+                                   max_spend_usd=float(config.lesson_backfill_max_spend_usd), stamp=stamp)
+    added = store.append(rows)
+    if stats["failed"]:
+        datahealth.report("Learning journal", f"lesson backfill: {stats['failed']} of {stats['asked']} calls failed or "
+                                              f"came back outside the vocabulary; they are retried next run")
+    if stats["no_case"]:
+        datahealth.report("Learning journal", f"lesson backfill: {stats['no_case']} journal entries could not be "
+                                              f"rebuilt as cases; recorded once with no lesson")
+    return (f"lesson backfill: {len(owed)} owed; {added} written ({stats['written']} by the model, {stats['luck']} luck "
+            f"by code, {stats['verdict_differs']} not kept: the new verdict differed); {stats['failed']} failed, "
+            f"{stats['no_case']} without a case; spend ${stats['spend_usd']:.2f}"
+            + (f"; stopped at the {stats['stopped']}" if stats["stopped"] else ""))
 
 
 def learn_golden() -> int:
@@ -754,13 +787,15 @@ def learn_golden() -> int:
             # the cause the journal records: the model's, after code's market check
             cause = None if entry is None else ("unclear" if entry.process == "unclear" else entry.process.split("_")[-1])
             lesson_ok = entry is not None and writer.lesson_ok(entry)
-            ok = (entry is not None and cause in expect["causes"] and lesson_ok
+            # a bought option is never "short" (human ruling 2026-12-10, night)
+            words_ok = entry is not None and writer.wording_ok(entry)
+            ok = (entry is not None and cause in expect["causes"] and lesson_ok and words_ok
                   and got.get("setup") in expect["setups"] and got.get("catalyst") in expect["catalysts"])
             verdicts.append(ok)
             print(f"  {item['id']:28} {'PASS' if ok else 'FAIL'}  side {writer.side(case)}  cause {cause} "
                   f"(model {got.get('cause')})  "
                   f"setup {got.get('setup')}  catalyst {got.get('catalyst')}  -> {entry.process if entry else 'unparsed'}"
-                  f"  lesson {'ok' if lesson_ok else 'BAD'}")
+                  f"  lesson {'ok' if lesson_ok else 'BAD'}  wording {'ok' if words_ok else 'BAD'}")
             if entry is not None:
                 print(f"      post-mortem: {entry.post_mortem[:300]}")
                 print(f"      lesson: {entry.lesson}")

@@ -17,6 +17,8 @@ id). Its parts, each one JSON line in ``library/<case>/events.jsonl``:
   live       the live account's copy (its own R) or its skip and why, once final
   grade      the idea graded at its stated horizon, against SPY
   review     the post-mortem and its lesson, from the learning journal
+  lesson     a lesson backfilled for a post-mortem written before the lesson
+             field (data/learning/lessons.jsonl; ruling 2026-12-10, night)
 
 Append-only: a part is written once, the first time its record exists, and a
 file is never rewritten (a later record of the same part is not read). The
@@ -44,7 +46,7 @@ from lab import rmultiple, twins
 LIBRARY_DIR = "library"
 INDEX_FILE = "index.jsonl"
 EVENTS_FILE = "events.jsonl"
-PARTS = ("pre_trade", "fill", "exit", "live", "grade", "review")
+PARTS = ("pre_trade", "fill", "exit", "live", "grade", "review", "lesson")
 #: what a refused idea's case keeps from its grade row as its proposal
 PROPOSAL_KEYS = ("symbol", "direction", "instrument", "horizon", "confidence", "thesis", "catalyst", "theme",
                  "stop_pct", "target_pct", "moved_since_close", "brief_arm", "reason", "scan", "day")
@@ -180,11 +182,13 @@ def _live_part(pid: str, plan: dict, live: dict, paper_closed: Optional[datetime
 
 
 def build(paper: Sequence[dict], live: Sequence[dict] = (), journal: Sequence[dict] = (),
-          grades: Sequence[dict] = ()) -> list[Part]:
+          grades: Sequence[dict] = (), lessons: Sequence[dict] = ()) -> list[Part]:
     """Every part every case has today, in order. Pure: the same records give
     the same parts."""
     parts: list[Part] = []
     reviews = {str(j.get("decision_id")): j for j in journal if j.get("account") == "ai-trader"}
+    backfilled = {str(r.get("decision_id")): r for r in lessons
+                  if r.get("account") == "ai-trader" and r.get("lesson") and r.get("status") in ("written", "luck")}
     by_pid = {str(g.get("pid")): g for g in grades if g.get("pid")}
     plans = [e for e in paper if e.get("event") == "position_opened" and e.get("pid")]
     positions = twins.paper_positions(paper)
@@ -232,6 +236,7 @@ def build(paper: Sequence[dict], live: Sequence[dict] = (), journal: Sequence[di
         j = reviews.get(pid)
         if j is not None:
             add(pid, "review", "review", j.get("written_at") or j.get("resolved_at"), {k: j.get(k) for k in REVIEW_KEYS})
+            _backfilled_lesson(add, pid, j, backfilled)
 
     # ideas refused or never placed: their grade row names them; the matching refusal row is the pre-trade record
     rejected = [e for e in paper if e.get("event") == "idea_rejected"]
@@ -251,7 +256,16 @@ def build(paper: Sequence[dict], live: Sequence[dict] = (), journal: Sequence[di
         j = reviews.get(case)
         if j is not None:
             add(case, "review", "review", j.get("written_at") or j.get("resolved_at"), {k: j.get(k) for k in REVIEW_KEYS})
+            _backfilled_lesson(add, case, j, backfilled)
     return parts
+
+
+def _backfilled_lesson(add, case: str, review: dict, backfilled: dict) -> None:
+    """The backfilled lesson of a post-mortem that has none of its own."""
+    row = backfilled.get(case)
+    if row is not None and not review.get("lesson"):
+        add(case, "lesson", "lesson", row.get("written_at"), {k: row.get(k) for k in ("lesson", "status", "process",
+                                                                                     "source", "model", "written_at")})
 
 
 def _index_open(part: Part) -> dict:

@@ -724,11 +724,16 @@ def _folder(case: str) -> str:
     return folder(case)
 
 
-def _review_line(review: Optional[dict]) -> str:
+def _lesson_text(parts: list[dict], review: Optional[dict]) -> str:
+    """The post-mortem's own lesson, else the one backfilled for it."""
+    return str((review or {}).get("lesson") or (_part(parts, "lesson") or {}).get("lesson") or "")
+
+
+def _review_line(review: Optional[dict], lesson: str = "") -> str:
     if not review:
         return ""
     words, badge = PROCESS_WORDS.get(str(review.get("process")), (str(review.get("process") or ""), "b-na"))
-    lesson = str(review.get("lesson") or "")
+    lesson = lesson or str(review.get("lesson") or "")
     text = (f"<b>Lesson:</b> {e(lesson)}" if lesson else
             "<span class='muted'>No lesson: written before the lesson field.</span>")
     return f"<p class='lesson'>{text} <span class='badge {badge}'>{e(words)}</span></p>"
@@ -771,7 +776,9 @@ def _trade_story(r: dict, parts: list[dict]) -> str:
         happened = "<p><span class='badge b-warn'>open</span> Still open.</p>"
     return (f"<li><i class='tdot {tone_}'></i><article class='scard'>{head}<p>{e(what)}{badges}</p>"
             + (f"<p><b>Why:</b> {e(reason)}.</p>" if reason else "")
-            + f"<p class='small muted'>{plan}</p>{happened}{_review_line(_part(parts, 'review'))}{_live_line(r['live'])}"
+            + f"<p class='small muted'>{plan}</p>{happened}"
+            + _review_line(_part(parts, "review"), _lesson_text(parts, _part(parts, "review")))
+            + f"{_live_line(r['live'])}"
             + f"<p class='small'><a href='/case?id={e(_folder(r['pid']))}'>Full case file &rarr;</a></p></article></li>")
 
 
@@ -798,8 +805,8 @@ def _idea_story(row: dict, parts: list[dict]) -> str:
     else:
         lines.append("<p class='small muted'>Not graded yet: it is graded at its stated horizon.</p>")
     return (f"<li><i class='tdot flat'></i><article class='scard'>{head}{''.join(lines)}"
-            f"{_review_line(_part(parts, 'review'))}"
-            f"<p class='small'><a href='/case?id={e(row.get('folder') or _folder(row['case']))}'>Full case file &rarr;"
+            + _review_line(_part(parts, "review"), _lesson_text(parts, _part(parts, "review")))
+            + f"<p class='small'><a href='/case?id={e(row.get('folder') or _folder(row['case']))}'>Full case file &rarr;"
             f"</a></p></article></li>")
 
 
@@ -1000,7 +1007,7 @@ def case(src: views.Sources, q: dict, now: datetime) -> str:
     if review is not None:
         words = PROCESS_WORDS.get(str(review.get("process")), (review.get("process"), ""))[0]
         out.append(card("Post-mortem", _facts([
-            ("Verdict", words), ("Lesson", review.get("lesson") or "none (written before the lesson field)"),
+            ("Verdict", words), ("Lesson", _lesson_text(parts, review) or "none (written before the lesson field)"),
             ("Expected", review.get("expected")), ("Actual", review.get("actual")),
             ("Post-mortem", review.get("post_mortem")), ("Written", review.get("written_at"))]), "case_review"))
     out.append(card("The record as written", "<details><summary>every part, as JSON</summary><pre>"
