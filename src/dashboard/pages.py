@@ -12,9 +12,10 @@ from datetime import date, datetime, timedelta, timezone
 from html import escape
 from typing import Any, Callable, Optional
 
+from dashboard import digest as dg
 from dashboard import svg, views
 
-NAV = (("/", "Home"), ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"),
+NAV = (("/", "Digest"), ("/home", "Home"), ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"),
        ("/returns", "Returns"), ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"))
 REFRESH_SECONDS = 180
 
@@ -76,6 +77,29 @@ figure.chart{margin:0}figcaption{font-weight:600;font-size:14px;margin-bottom:4p
 .tip{position:absolute;top:4px;pointer-events:none;background:var(--surface-1);border:1px solid var(--ring);
 border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.12);white-space:nowrap}
 .tip b{font-weight:600}
+main:has(>.digest){max-width:784px}.digest{font-size:17px;line-height:1.5}
+.digest a{color:inherit}
+.status,.dcard,.dtile{background:var(--surface-1);border:1px solid var(--ring);border-radius:12px;padding:14px 16px}
+.status{margin:10px 0}.status.ok{border-left:6px solid var(--good)}.status.bad{border-left:6px solid var(--critical)}
+.status .head{font-size:22px;font-weight:700}.status.ok .head{color:var(--good-ink)}
+.status.bad .head{color:var(--bad-ink)}.status ul{margin:8px 0 0;padding-left:20px}.status li{margin:4px 0}
+.dtiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px;margin:10px 0}
+.dtile{display:block;text-decoration:none}.dtile .lbl{color:var(--ink-2);font-size:15px}
+.dtile .big{font-size:32px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}
+.dtile .row{display:flex;justify-content:space-between;gap:12px;font-size:22px;font-weight:600;
+font-variant-numeric:tabular-nums;margin-top:4px}
+.dtile .row small{display:block;font-size:13px;font-weight:400;color:var(--ink-2)}
+.dcard{margin:10px 0}.dcard p{margin:0 0 10px}.dcard p:last-child{margin-bottom:0}
+.dcard h2{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:19px;margin:0 0 10px}
+.dcard h2 a{font-size:14px;font-weight:400;color:var(--ink-2)}
+ul.plain{margin:0 0 6px;padding-left:20px}ul.plain li{margin:4px 0}
+ul.goals{list-style:none;padding:0;margin:0 0 10px}
+ul.goals li{display:flex;flex-wrap:wrap;gap:2px 10px;padding:7px 0;border-bottom:1px solid var(--grid)}
+.goals .mark{width:1.2em;font-weight:700}.goals .mark.met{color:var(--good-ink)}.goals .mark.missed{color:var(--bad-ink)}
+.goals .gname{flex:1 1 12em}.goals .gval{font-variant-numeric:tabular-nums;color:var(--ink-2)}
+.digest .plot svg text{font-size:13px}.startlabel{fill:var(--ink);font-weight:600;paint-order:stroke;stroke:var(--surface-1);stroke-width:4px;stroke-linejoin:round}
+.dot.ring{stroke:var(--surface-1);stroke-width:2}.status .note{margin:8px 0 0;font-size:13px;color:var(--ink-2)}
+.status .note a{color:var(--ink-2)}@media (max-width:560px){.digest .plot svg text{font-size:21px}}
 """ + "".join(f".line.s{i}{{stroke:var(--s{i})}}.area.s{i},.bar.s{i},.sw.s{i},.dot.s{i}{{fill:var(--s{i});"
               f"background:var(--s{i})}}" for i in range(1, 9))
 
@@ -83,7 +107,7 @@ SCRIPT = """
 document.querySelectorAll('.plot[data-chart]').forEach(function(p){
  var d=JSON.parse(p.dataset.chart),svg=p.querySelector('svg'),hit=p.querySelector('.hit'),
  ch=p.querySelector('.crosshair'),tip=p.querySelector('.tip');
- function fmt(v){return v==null?'-':(v>=0?'+':'')+(v*100).toFixed(2)+'%'}
+ function fmt(v){return v==null?'-':d.fmt==='index'?v.toFixed(1):(v>=0?'+':'')+(v*100).toFixed(2)+'%'}
  function move(e){var r=svg.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*d.w;
   var n=d.days.length-1,i=Math.round((x-d.x0)/(d.x1-d.x0)*n);i=Math.max(0,Math.min(n,i));
   var X=d.x0+(d.x1-d.x0)*i/Math.max(n,1);ch.setAttribute('x1',X);ch.setAttribute('x2',X);ch.setAttribute('visibility','visible');
@@ -185,6 +209,104 @@ def _series(feed: dict, key: str) -> dict[date, float]:
     return {date.fromisoformat(k): float(v) for k, v in ((feed.get("series") or {}).get(key) or {}).items()}
 
 
+# -- the Digest (the landing page) -----------------------------------------------------------
+
+def _signed(value: Optional[float]) -> str:
+    """A signed percentage, green or red (the sign carries it too)."""
+    if value is None:
+        return '<span class="muted">n/a</span>'
+    text = f"{value:+.2%}"
+    if abs(value) < 5e-5:
+        return text
+    return f'<span class="{"up" if value > 0 else "down"}">{text}</span>'
+
+
+def _start(text: Any) -> str:
+    d = _d(text)
+    return f"{d:%b} {d.day}" if d else "start"
+
+
+def _section(title: str, href: str, link: str, body: str) -> str:
+    return (f'<section class="dcard"><h2>{e(title)}<a href="{href}">{e(link)} &rarr;</a></h2>{body}</section>')
+
+
+def digest(src: views.Sources, q: dict, now: datetime) -> str:
+    feed = src.feed()
+    today = now.astimezone(views.NY).date()
+    out = []
+    # 1. status: red only for kill switches, production #urgent cards and production data gaps
+    st = dg.status(feed, now)
+    notes = ("<p class='note'>" + " &middot; ".join(f'<a href="{i.href}">{e(i.text)}</a>' for i in st.notes) + "</p>"
+             if st.notes else "")
+    if st.red:
+        n = sum(i.count for i in st.red)
+        out.append(f'<section class="status bad"><div class="head">&#10007; {n} thing{"s" if n != 1 else ""} '
+                   f'need{"s" if n == 1 else ""} you</div><ul>'
+                   + "".join(f'<li><a href="{i.href}">{e(i.text)}</a></li>' for i in st.red) + f"</ul>{notes}</section>")
+    else:
+        out.append('<section class="status ok"><div class="head">&#10003; All systems normal</div>'
+                   '<div class="small muted">No kill switch tripped or near, and no #urgent card or data gap from '
+                   f'production in the last 24 hours. <a href="/health">Health &rarr;</a></div>{notes}</section>')
+    # 2. tiles
+    tiles = []
+    for t in dg.tiles(feed):
+        big = f'<div class="big">{usd(t["value"])}</div>' if t["value"] is not None else ""
+        tiles.append(f'<a class="dtile" href="{t["href"]}"><div class="lbl">{e(t["title"])}</div>{big}'
+                     f'<div class="row"><span><small>Today</small>{_signed(t["today"])}</span>'
+                     f'<span><small>Since {e(_start(t["start"]))}</small>{_signed(t["since"])}</span></div></a>')
+    out.append(f'<div class="dtiles">{"".join(tiles)}</div>')
+    # 3. today
+    paper = src.ledger("ai-trader")
+    day = dg.session_day(paper, today) or today
+    rows = views.trades(paper, src.ledger("live-mirror"))
+    plan_day = next((p for p in views.plan_days(paper, {}, {}) if p.day == day), None)
+    sentences = dg.today_sentences(rows, plan_day, day)
+    title = "Today" if day == today else f"Last session, {day:%a %b} {day.day}"
+    out.append(_section(title, "/trades", "Trades", "".join(f"<p>{e(s.text)}</p>" for s in sentences)))
+    # 4. tomorrow
+    tm = dg.tomorrow(src.drafts(), today)
+    if tm is None:
+        body = "<p class='muted'>The next session's plan is written at 18:30 ET.</p>"
+        head = "Tomorrow"
+    else:
+        head = "Tomorrow" if tm["day"] == today + timedelta(days=1) else f"Next session, {tm['day']:%a %b} {tm['day'].day}"
+        body = (f"<p>{e(tm['regime'])}</p>" if tm["regime"] else "")
+        if tm["scenarios"]:
+            body += ("<p class='small muted'>Its top setups"
+                     + (f" ({len(tm['scenarios'])} of {tm['count']})" if tm["count"] > len(tm["scenarios"]) else "")
+                     + ":</p><ul class='plain'>" + "".join(f"<li>{e(s)}</li>" for s in tm["scenarios"]) + "</ul>")
+        else:
+            body += f"<p>No setups planned{': ' + e(tm['none_reason']) if tm['none_reason'] else '.'}</p>"
+    out.append(_section(head, "/plan", "Plan", body))
+    # 5. report card
+    rc = dg.report_card(feed)
+    if rc is None:
+        body = "<p class='muted'>No report card in the data yet.</p>"
+    else:
+        body = ("<p class='small muted'>AI trader (paper), this month so far</p><ul class='goals'>"
+                + "".join(f'<li><span class="mark {"met" if g["met"] else "na" if g["met"] is None else "missed"}">'
+                          f'{"&#10003;" if g["met"] else "&ndash;" if g["met"] is None else "&#10007;"}</span>'
+                          f'<span class="gname">{e(g["name"])}</span><span class="gval">{e(g["value"])}</span></li>'
+                          for g in rc["goals"]) + "</ul>"
+                + (f"<p>{e(rc['live'])}</p>" if rc["live"] else "")
+                + "<p class='small muted'>Judge these quarterly: a month is mostly noise.</p>")
+    out.append(_section("Report card", "/report-card", "Report card", body))
+    # 6. one chart: each account joins the SPY line at its own start
+    lines, marks = dg.chart(feed.get("series") or {})
+    note = ""
+    if marks:
+        note = ("<p class='small muted'>SPY starts at 100 on " + e(_start(min(m[1] for m in marks)))
+                + ". Each account joins the SPY line on its own first day, so the gap between a line and SPY is how "
+                "it has done against SPY since it started.</p>")
+    out.append(_section("Since each start, against SPY", "/returns", "Returns",
+                        svg.line_chart("Growth of 100", lines, fmt="index", chart_id="digest", marks=marks) + note))
+    # 7. lesson
+    text = dg.lesson(feed.get("learning") or {}, today)
+    out.append(_section("This week's lesson", "/learning", "Learning",
+                        f"<p>{e(text)}</p>" if text else "<p class='muted'>Nothing new yet.</p>"))
+    return layout("/", "Digest", f'<div class="digest">{"".join(out)}</div>', feed, now)
+
+
 # -- a. Home ---------------------------------------------------------------------------------
 
 def home(src: views.Sources, q: dict, now: datetime) -> str:
@@ -237,7 +359,7 @@ def home(src: views.Sources, q: dict, now: datetime) -> str:
           '<span class="badge b-good">yes</span>' if a.get("delivered") else f'<span class="badge b-bad">FAILED</span> {e(a.get("reason"))}']
          for a in urgent]) + '<p class="small muted">There is no acknowledgement in the card system, so "open" here '
         'means every #urgent card (and every failed delivery) of the last 72 hours.</p>')
-    return layout("/", "Home", accounts + kill + today_card + alerts, feed, now)
+    return layout("/home", "Home", accounts + kill + today_card + alerts, feed, now)
 
 
 def _et(stamp: str) -> str:
@@ -570,9 +692,7 @@ def learning(src: views.Sources, q: dict, now: datetime) -> str:
 
 # -- h. System health ------------------------------------------------------------------------
 
-def _data_gap(alert: dict) -> bool:
-    """A data-gap card (No Silent Data Gaps): typed DATA:..., or titled "data missing"."""
-    return str(alert.get("type", "")).startswith("DATA") or "data missing" in str(alert.get("title", "")).lower()
+_data_gap = dg.data_gap      # one definition: the Digest's status line counts the same cards
 
 
 def health(src: views.Sources, q: dict, now: datetime) -> str:
@@ -613,6 +733,6 @@ def health(src: views.Sources, q: dict, now: datetime) -> str:
 
 
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
-    "/": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/returns": returns,
+    "/": digest, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/returns": returns,
     "/momentum": momentum, "/learning": learning, "/health": health,
 }

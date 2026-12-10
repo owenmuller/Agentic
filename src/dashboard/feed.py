@@ -217,9 +217,26 @@ def learning_section(feed: dict) -> None:
                         "advantage": shadows[h.id].advantage, "ahead": shadows[h.id].ahead,
                         "eligible": shadows[h.id].eligible()} for h in hyps],
         "playbook": [{"id": l.get("id"), "account": l.get("account"), "lesson": l.get("lesson"),
-                      "evidence": l.get("evidence"), "rule_proposal": playbook.is_rule_proposal(l)}
+                      "evidence": l.get("evidence"), "rule_proposal": playbook.is_rule_proposal(l),
+                      "promoted": l.get("promoted")}
                      for l in playbook.active(book)],
+        "new_this_week": new_patterns(entries, today),
     }
+
+
+def new_patterns(entries: list, today: date) -> list[dict]:
+    """Patterns flagged on the journal today that were NOT flagged on the
+    journal as it stood seven days ago (cases resolved before then), in the
+    miner's own order: the week's new findings, dated by the cases."""
+    from learning import mining
+
+    cutoff = (today - timedelta(days=7)).isoformat()
+    before = {(kind, c.key) for kind, cells in
+              mining.tally_by_kind([x for x in entries if str(x.resolved_at) < cutoff]).items()
+              for c in cells if c.flagged}
+    return [{"kind": kind, "key": [list(pair) for pair in c.key], "n": c.n, "mean": c.mean}
+            for kind, cells in mining.tally_by_kind(entries).items() for c in cells
+            if c.flagged and (kind, c.key) not in before]
 
 
 def reviews_section(feed: dict) -> None:
@@ -329,9 +346,14 @@ def _state(account: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def _level(label: str, equity: Optional[float], trip: Optional[float], tripped: bool, basis: str) -> dict:
+def _level(label: str, equity: Optional[float], trip: Optional[float], tripped: bool, basis: str,
+           span: Optional[float] = None) -> dict:
+    """``span`` is how far below its reference the trip sits (0.12 for a 12%
+    switch), so a reader can say how near the equity is in the switch's own
+    terms."""
     distance = None if equity is None or trip is None or equity <= 0 else equity / trip - 1
-    return {"label": label, "equity": equity, "trip": trip, "distance": distance, "tripped": tripped, "basis": basis}
+    return {"label": label, "equity": equity, "trip": trip, "distance": distance, "tripped": tripped, "basis": basis,
+            "span": span}
 
 
 def kill_section(feed: dict) -> None:
@@ -361,12 +383,12 @@ def kill_section(feed: dict) -> None:
             fraction = float(account_limits(account).kill_switch.drawdown_from_high_water_mark)
             level = _level(f"{account.label}: kill switch", equity, None if hwm is None else hwm * (1 - fraction),
                            bool(state.get("kill_switch_tripped")), f"{fraction:.0%} below the high-water mark {hwm:,.2f}"
-                           if hwm else "no high-water mark yet")
+                           if hwm else "no high-water mark yet", span=fraction)
         else:
             alert = float(account.drawdown_alert) if account.drawdown_alert else None
             level = _level(f"{account.label}: no kill switch (the benchmark); urgent alert", equity,
                            None if hwm is None or alert is None else hwm * (1 - alert), False,
-                           f"alert {alert:.0%} below the high-water mark {hwm:,.2f}" if hwm and alert else "")
+                           f"alert {alert:.0%} below the high-water mark {hwm:,.2f}" if hwm and alert else "", span=alert)
         level["halted"] = halted
         out.append(level)
     live = config.live_mirror
@@ -378,18 +400,19 @@ def kill_section(feed: dict) -> None:
         hwm = float(state.get("high_water_mark") or 0) or None
         tripped = bool(state.get("kill_switch_tripped"))
         halted = (datasafety.lab_production_dir("live-mirror") / "HALT").exists()
-        for label, trip, basis in (
+        for label, trip, basis, span in (
                 ("Live mirror: kill switch on starting equity", None if start is None
                  else start * (1 - float(live.kill_fraction)),
                  f"{float(live.kill_fraction):.0%} below starting equity {start:,.2f} (deposits included)"
-                 if start else "no starting equity yet"),
+                 if start else "no starting equity yet", float(live.kill_fraction)),
                 ("Live mirror: the gate's kill switch", None if hwm is None else hwm * 0.88,
-                 f"12% below the high-water mark {hwm:,.2f}" if hwm else "no high-water mark yet"),
+                 f"12% below the high-water mark {hwm:,.2f}" if hwm else "no high-water mark yet", 0.12),
                 ("Live mirror: daily loss limit", None if not engine.get("day_start_equity")
                  else float(engine["day_start_equity"]) * (1 - float(live.daily_loss_fraction)),
                  f"{float(live.daily_loss_fraction):.0%} below the prior close {float(engine['day_start_equity']):,.2f}"
-                 f" (day {engine.get('day')})" if engine.get("day_start_equity") else "")):
-            level = _level(label, equity, trip, tripped if "daily" not in label else False, basis)
+                 f" (day {engine.get('day')})" if engine.get("day_start_equity") else "",
+                 float(live.daily_loss_fraction))):
+            level = _level(label, equity, trip, tripped if "daily" not in label else False, basis, span)
             level["halted"] = halted
             out.append(level)
     data = datasafety.production_data_dir()
@@ -399,7 +422,7 @@ def kill_section(feed: dict) -> None:
         fraction = float(RiskLimits.load().kill_switch.drawdown_from_high_water_mark)
         out.append(_level("Main book: kill switch (covers every sleeve, momentum included)", last("main"),
                           None if hwm is None else hwm * (1 - fraction), bool(state.get("kill_switch_tripped")),
-                          f"{fraction:.0%} below the high-water mark {hwm:,.2f}" if hwm else ""))
+                          f"{fraction:.0%} below the high-water mark {hwm:,.2f}" if hwm else "", span=fraction))
         mech = float(state.get("mechanical_high_water_mark") or 0) or None
         out.append({"label": "Main book: mechanical sleeve breaker", "equity": None, "trip": None, "distance": None,
                     "tripped": bool(state.get("mechanical_halted")),

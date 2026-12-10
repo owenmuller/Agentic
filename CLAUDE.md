@@ -517,7 +517,7 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
 ## Read-Only Dashboard (human ruling 2026-12-09)
 
 - **Strictly read-only.** No route places, halts, resumes, edits config or writes a data file.
-  - The web answers GET and HEAD on eight pages: Home, Report card, Plan, Trades, Returns, Momentum, Learning and Health. Every other method is 405. No file is served by path.
+  - The web answers GET and HEAD on nine pages: Digest (the landing page, `/`), Home (`/home`), Report card, Plan, Trades, Returns, Momentum, Learning and Health. Every other method is 405. No file is served by path.
   - Query parameters are whitelisted by name and shape.
   - No web module opens a file to write or imports a broker. Tests: `tests/test_dashboard.py`.
 - **Two processes, split by privilege** (`src/dashboard/`):
@@ -530,6 +530,24 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
     - The unit holds no keys and sees no `.env` or OAuth grant: `ProtectHome=tmpfs` binds only src, .venv, config, data-lab and the feed directory, read-only.
     - It binds 127.0.0.1:8050 only (the code refuses any other address), with IPAddressDeny=any except localhost and MemoryMax 256M.
     - Pages are scrubbed of secret shapes a second time.
+- **The Digest (human request 2026-12-09, later):** the landing page, readable on a phone in 30 seconds (`dashboard/digest.py`, templates over the same sources, no model call). Top to bottom:
+  - **Status line:** green, or red with "N things need you" and one linked line each. **Only three things turn it red (human ruling 2026-12-09, later):**
+    - a kill switch or loss limit tripped, halted, or near (within a quarter of its own span: 3% for a 12% switch, 1% for the 4% daily limit; the ladder's alert is excluded);
+    - #urgent cards from production in the last 24 hours;
+    - production data-gap cards in the last 24 hours, by source.
+
+    Everything else is a small grey note, never red:
+    - cards from hand runs and scheduled one-off checks (the alert ledger's `scratch` source), counted, e.g. "1 test-run data gap";
+    - failed deliveries;
+    - failed units;
+    - a stale or failed feed.
+  - **Three tiles:** the live account's $ value, today and since start; the AI trader, today and since start; SPY, today and since the AI trader's start. These are Home's own figures.
+  - **Today:** sentences on each trade, with its setup, a one-line reason and its result in $ and per unit of risk; what the live account did not copy, and why; or "No trades: nothing set up."
+  - **Tomorrow:** the evening draft's regime and its top 3 scenarios, in words.
+  - **Report card:** the paper AI trader's five goals for the month to date, with the "judge quarterly" note.
+  - **One chart:** the live account, the AI trader and the momentum sleeve against SPY. SPY is 100 on the earliest start. Each account JOINS the SPY line at its own first day, and its start point is labelled (ruling 2026-12-09, later), so the vertical gap is its performance relative to SPY since it started.
+  - **This week's lesson:** a lesson promoted, else a pattern newly flagged (flagged on today's journal but not on the journal of 7 days ago), else a hypothesis opened, all within 7 days; else "Nothing new yet."
+  - The tab never says "R" (tested).
 - **Access:** over Tailscale only (`tailscale serve` to the localhost port; never Funnel). No firewall port is opened. Install: `ops/dashboard/SETUP.md`; the human runs every sudo step.
 - **Golden:** Home's since-start, vs-SPY and max-drawdown figures are the Friday board's own rows. Today and month to date use the goals scorecard's window functions on the same series (`test_every_home_number_matches_the_friday_scoreboard`, `test_home_month_to_date_matches_the_goals_card`).
 - **For the human only:** nothing outside `src/dashboard/` imports it, and the goals fence admits only its feed.

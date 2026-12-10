@@ -1,7 +1,7 @@
 """The read-only dashboard (human ruling 2026-12-09).
 
 1. Strictly read-only: GET and HEAD only, every other method 405, no route
-   but the eight pages, no file served by path; no module of the web process
+   but the nine pages, no file served by path; no module of the web process
    opens a file for writing, and the data guard refuses its writes.
 2. Never serves a key, an .env value, a webhook URL or a token.
 3. Loopback only: the server refuses any other bind address.
@@ -26,13 +26,14 @@ import pytest
 
 import datasafety
 from dashboard import feed as feed_mod
+from dashboard import digest as dg
 from dashboard import pages, svg, views, web
 from lab import goals
 from lab import scoreboard as board_mod
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py")
+WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py", "digest.py")
 
 FAKE_WEBHOOK = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyzABCDEF0123456789"
 FAKE_ANTHROPIC = "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE"
@@ -228,8 +229,9 @@ def test_head_is_answered_without_a_body(server):
     assert status == 200 and body == ""
 
 
-def test_only_the_eight_pages_exist_and_the_handler_has_no_write_method():
-    assert set(pages.PAGES) == {"/", "/report-card", "/plan", "/trades", "/returns", "/momentum", "/learning", "/health"}
+def test_only_the_nine_pages_exist_and_the_handler_has_no_write_method():
+    assert set(pages.PAGES) == {"/", "/home", "/report-card", "/plan", "/trades", "/returns", "/momentum", "/learning",
+                                "/health"}
     for name in ("do_POST", "do_PUT", "do_PATCH", "do_DELETE"):
         assert getattr(web.Handler, name) is web.Handler._refuse
 
@@ -379,7 +381,7 @@ def test_home_month_to_date_matches_the_goals_card(site):
 
 def test_home_renders_the_board_figures_as_the_board_prints_them(server, site):
     _, feed = site
-    status, body = _get(server, "/")
+    status, body = _get(server, "/home")
     assert status == 200
     for h in feed["home"]:
         if h.get("since") is not None:
@@ -387,7 +389,7 @@ def test_home_renders_the_board_figures_as_the_board_prints_them(server, site):
 
 
 def test_the_home_page_shows_the_regime_the_armed_trigger_and_the_urgent_card(server):
-    status, body = _get(server, "/")
+    status, body = _get(server, "/home")
     assert "trend_down" in body and "QQQ" in body and "Live mirror: bought XLE" in body
     assert "LLY expired" in body                              # done today, not armed
 
@@ -464,3 +466,211 @@ def test_momentum_holdings_come_from_the_audit_log_as_written(tmp_path, monkeypa
     feed_mod.momentum_section(feed)
     (h,) = feed["momentum"]["holdings"]
     assert h["symbol"] == "TGT" and h["quantity"] == 6 and h["cost"] == 580 and h["value"] == pytest.approx(660)
+
+
+# -- the Digest (the landing page) ----------------------------------------------------------
+
+def _digest_body(html: str) -> str:
+    return html.split('<div class="digest">', 1)[1].split("<script>", 1)[0]
+
+
+def test_the_digest_is_the_landing_page_in_plain_words(server, site):
+    sources, feed = site
+    pinned = datetime(DAYS[-1].year, DAYS[-1].month, DAYS[-1].day, 18, 55, tzinfo=timezone.utc)
+    sources.feed_path.write_text(json.dumps(dict(feed, written_at=pinned.isoformat()), default=str), encoding="utf-8")
+    status, html = _get(server, "/")
+    assert status == 200 and "<title>Digest" in html
+    body = _digest_body(html)
+    # 1. status: the #urgent card and the data gap of the last 24 hours, each linked to its detail
+    assert "2 things need you" in body
+    assert "Live mirror: bought XLE" in body and 'href="/health?channel=urgent"' in body
+    assert "Data gap (main): Data gap: quotes" in body and 'href="/health?channel=data"' in body
+    # 2. three tiles, 3. today, 4. tomorrow, 5. report card, 6. one chart, 7. lesson
+    assert body.count('class="dtile"') == 3 and "Live account (Robinhood)" in body
+    assert "No trades: nothing set up. The plan watched 2 setups; none led to a trade." in body
+    assert "The next session's plan is written at 18:30 ET." in body
+    assert "Beat SPY" in body and "Judge these quarterly" in body
+    assert "-0.10 per unit of risk" in body
+    assert body.count("<svg") == 1 and "Growth of 100" in body
+    assert "Nothing new yet." in body
+    for href in ("/trades", "/plan", "/report-card", "/returns", "/learning"):
+        assert f'href="{href}"' in body
+
+
+def test_the_digest_never_says_r(server):
+    import re
+
+    _, html = _get(server, "/")
+    text = re.sub(r"<[^>]+>", " ", _digest_body(html))
+    assert not re.search(r"\d\s?R\b", text), re.search(r".{40}\d\s?R\b.{20}", text)
+    assert dg.plain("mean +0.84R over 3, -1.00 R once") == "mean +0.84 per unit of risk over 3, -1.00 per unit of risk once"
+
+
+def test_the_digest_tiles_are_the_home_rows():
+    feed = {"home": [{"key": "ai", "today": 0.01, "since": -0.03, "today_spy": 0.002, "since_spy": -0.06,
+                      "start": "2026-10-13"},
+                     {"key": "live", "today": 0.0, "since": -0.07, "start": "2026-11-05"}],
+            "series": {"live_close": {"2026-12-08": 970.0, "2026-12-09": 976.6}}}
+    live, ai, spy = dg.tiles(feed)
+    assert (live["value"], live["today"], live["since"], live["start"]) == (976.6, 0.0, -0.07, "2026-11-05")
+    assert (ai["today"], ai["since"]) == (0.01, -0.03)
+    assert (spy["today"], spy["since"], spy["start"]) == (0.002, -0.06, "2026-10-13")
+
+
+def _now() -> datetime:
+    return datetime(2026, 12, 9, 20, 0, tzinfo=timezone.utc)
+
+
+def test_the_status_is_green_when_nothing_needs_the_human():
+    feed = {"written_at": _now().isoformat(), "errors": [],
+            "kill": [{"label": "AI trader: kill switch", "distance": 0.07, "span": 0.12, "tripped": False, "halted": False},
+                     {"label": "LADDER: no kill switch (the benchmark); urgent alert", "distance": 0.01, "span": 0.25}],
+            "alerts": [{"at": (_now() - timedelta(hours=30)).isoformat(), "channel": "#urgent", "title": "old",
+                        "delivered": True}],
+            "units": {"system": [{"Id": "gone.service", "LoadState": "not-found", "Result": "", "ActiveState": "inactive"}]}}
+    st = dg.status(feed, _now())
+    assert st.red == [] and st.notes == []
+
+
+def test_only_kill_switches_production_urgent_cards_and_production_gaps_turn_it_red():
+    now = _now()
+    hour = lambda h: (now - timedelta(hours=h)).isoformat()  # noqa: E731
+    feed = {"written_at": hour(3), "market_open": False, "errors": ["board: KeyError: x"],
+            "kill": [{"label": "AI trader: kill switch", "distance": 0.02, "span": 0.12, "tripped": False, "halted": False},
+                     {"label": "Live mirror: kill switch on starting equity", "distance": 0.05, "span": 0.12,
+                      "tripped": True, "halted": True},
+                     {"label": "Live mirror: the gate's kill switch", "distance": 0.05, "span": 0.12, "tripped": True,
+                      "halted": True},
+                     {"label": "Live mirror: daily loss limit", "distance": -0.001, "span": 0.04, "tripped": False,
+                      "halted": True}],
+            "alerts": [{"at": hour(1), "source": "live-mirror", "channel": "#urgent", "title": f"card {i}",
+                        "delivered": i != 0} for i in range(5)]
+                      + [{"at": hour(2), "channel": "#reports", "type": "DATA:sec", "source": "main",
+                          "title": "SEC refused", "delivered": True}] * 2
+                      # hand runs and scheduled one-off checks: the scratch ledger, never red
+                      + [{"at": hour(1), "channel": "#reports", "type": "DATA:x", "source": "scratch",
+                          "title": "Earnings shadow: data missing", "delivered": True},
+                         {"at": hour(1), "channel": "#urgent", "type": "check", "source": "scratch",
+                          "title": "check failed", "delivered": True}],
+            "units": {"user": [{"Id": "agentic-lab-ai-prep.service", "LoadState": "loaded", "Result": "exit-code",
+                                "ActiveState": "failed"}]}}
+    st = dg.status(feed, now)
+    red, notes = [i.text for i in st.red], [i.text for i in st.notes]
+    assert "The AI trader is close to its kill switch: 2.0% above the level where it stops opening trades." in red
+    assert sum("The live account's kill switch has tripped" in t for t in red) == 1      # one per switch kind
+    assert sum("halted by hand" in t for t in red) == 1
+    assert "The live account hit its daily loss limit: no new trades today." in red
+    assert sum(t.startswith("#urgent at") for t in red) == dg.URGENT_SHOWN
+    assert "2 more #urgent cards in the last 24 hours." in red
+    assert "Data gap (main): SEC refused (2 cards)" in red
+    assert not any("check failed" in t or "Earnings shadow" in t or "scratch" in t for t in red)
+    assert len(red) == 4 + dg.URGENT_SHOWN + 2
+    assert sum(i.count for i in st.red) == len(st.red) + 1           # the "2 more" line counts its two cards
+    assert notes == ["1 test-run data gap", "1 test-run #urgent card", "1 alert card failed to deliver",
+                     "agentic-lab-ai-prep.service failed (exit-code)", "the dashboard's data is 180 minutes old",
+                     "part of the dashboard's data failed to load (board)"]
+    # test runs alone leave it green, with the grey note
+    quiet = {"written_at": hour(0), "alerts": feed["alerts"][-2:]}
+    st = dg.status(quiet, now)
+    assert st.red == [] and [i.text for i in st.notes] == ["1 test-run data gap", "1 test-run #urgent card"]
+
+
+def test_each_account_joins_the_spy_line_at_its_own_start():
+    d = DAYS
+    series = {"spy": {x.isoformat(): 600.0 * (1 + 0.01 * i) for i, x in enumerate(d[:10])},
+              "ai": {x.isoformat(): 100.0 * (1 - 0.01 * i) for i, x in enumerate(d[:10])},
+              "live_index": {x.isoformat(): 1000.0 * (1 + 0.02 * i) for i, x in enumerate(d[4:10])}}
+    lines, marks = dg.chart(series)
+    by = {label: pts for label, _, pts in lines}
+    assert by["SPY"][d[0]] == 100.0 and by["AI trader (paper)"][d[0]] == pytest.approx(100.0)
+    # the live account starts ON the SPY line at its own first day, not at 100
+    assert by["Live account"][d[4]] == pytest.approx(by["SPY"][d[4]]) == pytest.approx(104.0)
+    # so the gap at the end is its return relative to SPY since its start
+    assert by["Live account"][d[9]] / by["SPY"][d[9]] == pytest.approx((1.10 / 1.0) / (1.09 / 1.04))
+    assert [(m[1], round(m[2], 6), m[3]) for m in marks] == [(d[4], 104.0, f"Live {d[4]:%b} {d[4].day}"),
+                                                         (d[0], 100.0, f"AI trader {d[0]:%b} {d[0].day}")]
+    html = svg.line_chart("g", lines, fmt="index", marks=marks)
+    assert html.count('class="startlabel"') == 2 and f"Live {d[4]:%b} {d[4].day}" in html
+
+
+def test_today_tells_each_trade_and_what_live_did_not_copy(site):
+    sources, _ = site
+    paper = sources.ledger("ai-trader")
+    rows = views.trades(paper, sources.ledger("live-mirror"))
+    opened = [i.text for i in dg.today_sentences(rows, None, DAYS[30])]
+    assert opened[0].startswith("10:00: bought the XLE fund, on a break out of its opening range. Why: energy breakout")
+    assert "Closed" not in opened[0] and "Still open" not in opened[0]
+    assert opened[1] == "The live account did not copy XLE, because the copy would have been more than 5 minutes late."
+    closed = [i.text for i in dg.today_sentences(rows, None, DAYS[31])]
+    assert closed == [f"Closed the XLE fund at its profit target (bought {DAYS[30]:%a %b %d}): +$50.00, "
+                      "+0.50 per unit of risk."]
+    assert [i.text for i in dg.today_sentences(rows, None, DAYS[10])] == ["No trades: nothing set up."]
+
+
+def test_tomorrow_reads_the_evening_draft_in_words():
+    draft = {"for_session": "2026-12-10", "outlook": {"trend": "trend_down", "risk": "risk_off"},
+             "scenarios": [{"symbol": "QQQ", "branch": "gap_down", "setup": "orb", "direction": "down",
+                            "instrument": "put", "confidence": 62, "or_minutes": 15},
+                           {"symbol": "LLY", "branch": "flat", "setup": "trend_pullback", "direction": "up",
+                            "instrument": "stock", "level": "sma20", "confidence": 70},
+                           {"symbol": "SPY", "setup": "failed_breakout", "direction": "down", "instrument": "etf",
+                            "level": "prior_high", "confidence": 50},
+                           {"symbol": "XLE", "setup": "vwap_gap", "direction": "up", "instrument": "call", "confidence": 40}]}
+    tm = dg.tomorrow({"2026-12-09": {"for_session": "2026-12-09"}, "2026-12-10": draft}, date(2026, 12, 9))
+    assert tm["regime"] == "For Thursday, the plan expects a falling market, with investors cautious."
+    assert tm["count"] == 4 and tm["scenarios"] == [
+        "If LLY opens flat: buy shares if it dips to its 20-day average and turns back up.",
+        "If QQQ opens lower: buy a put (a bet it falls) if it breaks below its first-15-minutes low.",
+        "SPY: buy the fund if it breaks above yesterday's high and quickly turns back.",
+    ]
+    assert dg.tomorrow({"2026-12-09": {"for_session": "2026-12-09"}}, date(2026, 12, 9)) is None
+
+
+def test_the_report_card_reads_in_plain_words():
+    feed = {"goals": [{"account": "AI trader (paper)", "label": "month to date", "start": "2026-12-01", "goals": [
+        {"name": "return vs SPY", "met": False, "value": "-0.22 pts (-1.24% vs SPY -1.03%)"},
+        {"name": "mean R", "met": False, "value": "-0.04R over 8 closed (goal above +0.2R)"},
+        {"name": "chasing", "met": True, "value": "0% (0 of 5 entries over 1x ATR; goal under 10%)"},
+        {"name": "rule breaches", "met": True, "value": "0 (5 entries checked)"},
+        {"name": "max drawdown", "met": True, "value": "3.27% (goal under 8%)"}]},
+        {"account": "Live mirror", "label": "month to date", "goals": [
+            {"name": "return vs SPY", "met": True}, {"name": "mean R", "met": False}, {"name": "chasing", "met": None}]},
+        {"account": "AI trader (paper)", "label": "November 2026", "goals": []}]}
+    rc = dg.report_card(feed)
+    assert [(g["name"], g["value"]) for g in rc["goals"]] == [
+        ("Beat SPY", "-0.22 points"), ("Average result above +0.2 per unit of risk", "-0.04 per unit of risk over 8 trades"),
+        ("Chased under 10% of entries", "0%"), ("No rule broken", "0"), ("Worst drop under 8%", "3.27%")]
+    assert rc["live"] == "Live account: 1 of 2 goals met this month."
+
+
+def test_this_weeks_lesson_is_new_or_nothing():
+    today = date(2026, 12, 9)
+    cell = {"kind": "decline", "key": [["instrument", "stock"], ["source", "form_8k"]], "n": 84, "mean": -4.5}
+    assert dg.lesson({"new_this_week": [cell]}, today) == (
+        "Ideas the research passed on in stocks and from form 8k went on to trail SPY by 4.5 points on average "
+        "(84 cases): passing on them was right.")
+    assert dg.lesson({"playbook": [{"lesson": "Skip calls bought after a gap up (+0.3R)", "promoted": "2026-12-08"}],
+                      "new_this_week": [cell]}, today) == "New lesson: Skip calls bought after a gap up (+0.3 per unit of risk)"
+    assert dg.lesson({"playbook": [{"lesson": "old", "promoted": "2026-11-01"}],
+                      "hypotheses": [{"proposed_at": "2026-11-20", "rule": "old rule"}]}, today) is None
+
+
+def test_new_patterns_are_those_not_flagged_a_week_ago():
+    from learning.journal import Entry
+
+    def entries(resolved: str) -> list:
+        return [Entry(decision_id=f"d{i}", account="main", strategy="judged", kind="decline", resolved_at=resolved,
+                      thesis="", expected="", actual="", excess=-5.0 + 0.1 * (i % 5), process="right_reason",
+                      tags={"instrument": "stock"}) for i in range(25)]
+
+    today = date(2026, 12, 9)
+    fresh = feed_mod.new_patterns(entries("2026-12-07"), today)
+    assert {"kind": "decline", "key": [["instrument", "stock"]], "n": 25, "mean": pytest.approx(-4.8)} in fresh
+    assert feed_mod.new_patterns(entries("2026-11-25"), today) == []
+
+
+def test_the_digest_chart_is_indexed_to_100():
+    s = {DAYS[0]: 50.0, DAYS[1]: 55.0, DAYS[2]: 45.0}
+    assert svg.index(s) == {DAYS[0]: 100.0, DAYS[1]: pytest.approx(110.0), DAYS[2]: pytest.approx(90.0)}
+    html = svg.line_chart("g", [("a", 1, svg.index(s))], fmt="index")
+    assert "&quot;fmt&quot;: &quot;index&quot;" in html and "%" not in html.split("<svg", 1)[1].split("</svg>")[0]

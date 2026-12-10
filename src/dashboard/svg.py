@@ -37,18 +37,30 @@ def _pct(v: float) -> str:
     return f"{v:+.1%}" if abs(v) >= 0.001 or v == 0 else f"{v:+.2%}"
 
 
+def _index(v: float) -> str:
+    return f"{v:.0f}" if abs(v - round(v)) < 1e-9 else f"{v:.1f}"
+
+
 def line_chart(title: str, series: Sequence[tuple[str, int, dict[date, float]]], *, fmt: str = "pct",
-               area: bool = False, chart_id: str = "c") -> str:
-    """``series``: (label, slot 1-8, {day: value}). Values are fractions
-    (returns, drawdowns), drawn on one axis that always includes zero."""
+               area: bool = False, chart_id: str = "c",
+               marks: Sequence[tuple[int, date, float, str]] = ()) -> str:
+    """``series``: (label, slot 1-8, {day: value}). With ``fmt="pct"`` values
+    are fractions (returns, drawdowns), drawn on one axis that always
+    includes zero; with ``fmt="index"`` they are index levels, on an axis
+    that always includes 100. ``marks``: (slot, day, value, label) points
+    drawn as a dot with a label (the Digest's start points), stacked so no
+    two labels overlap."""
+    base = 100.0 if fmt == "index" else 0.0
+    label_of = _index if fmt == "index" else _pct
     series = [(label, slot, dict(sorted(points.items()))) for label, slot, points in series if points]
     if not series:
         return f'<figure class="chart"><figcaption>{escape(title)}</figcaption><p class="muted">no data</p></figure>'
     days = sorted({d for _, _, pts in series for d in pts})
     values = [v for _, _, pts in series for v in pts.values()]
-    lo, hi = min(values + [0.0]), max(values + [0.0])
+    lo, hi = min(values + [base]), max(values + [base])
     if hi - lo < 1e-9:
-        hi, lo = hi + 0.01, lo - 0.01
+        pad = 1.0 if fmt == "index" else 0.01
+        hi, lo = hi + pad, lo - pad
     span = hi - lo
     lo, hi = lo - span * 0.06, hi + span * 0.06
     x0, x1, y0, y1 = PAD_L, W - PAD_R, PAD_T, H - PAD_B
@@ -64,8 +76,8 @@ def line_chart(title: str, series: Sequence[tuple[str, int, dict[date, float]]],
     parts = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="{escape(title)}" preserveAspectRatio="none">']
     for t in _ticks(lo, hi):
         parts.append(f'<line class="grid" x1="{x0}" x2="{x1}" y1="{Y(t):.1f}" y2="{Y(t):.1f}"/>'
-                     f'<text class="tick" x="{x0 - 6}" y="{Y(t) + 4:.1f}" text-anchor="end">{escape(_pct(t))}</text>')
-    parts.append(f'<line class="axis" x1="{x0}" x2="{x1}" y1="{Y(0):.1f}" y2="{Y(0):.1f}"/>')
+                     f'<text class="tick" x="{x0 - 6}" y="{Y(t) + 4:.1f}" text-anchor="end">{escape(label_of(t))}</text>')
+    parts.append(f'<line class="axis" x1="{x0}" x2="{x1}" y1="{Y(base):.1f}" y2="{Y(base):.1f}"/>')
     for i in sorted({0, len(days) // 2, len(days) - 1}):
         d = days[i]
         anchor = "start" if i == 0 else "end" if i == len(days) - 1 else "middle"
@@ -75,7 +87,7 @@ def line_chart(title: str, series: Sequence[tuple[str, int, dict[date, float]]],
         path = " ".join(f"{'M' if j == 0 else 'L'}{X(d):.1f},{Y(v):.1f}" for j, (d, v) in enumerate(pts.items()))
         if area:
             first, last = min(pts), max(pts)
-            parts.append(f'<path class="area s{slot}" d="{path} L{X(last):.1f},{Y(0):.1f} L{X(first):.1f},{Y(0):.1f} Z"/>')
+            parts.append(f'<path class="area s{slot}" d="{path} L{X(last):.1f},{Y(base):.1f} L{X(first):.1f},{Y(base):.1f} Z"/>')
         parts.append(f'<path class="line s{slot}" d="{path}"/>')
         last_day = max(pts)
         labels.append([Y(pts[last_day]), label, pts[last_day], slot, X(last_day)])
@@ -83,19 +95,32 @@ def line_chart(title: str, series: Sequence[tuple[str, int, dict[date, float]]],
     if len(series) <= 4:
         labels.sort()
         for k in range(1, len(labels)):
-            labels[k][0] = max(labels[k][0], labels[k - 1][0] + 13)
+            labels[k][0] = max(labels[k][0], labels[k - 1][0] + 20)
         for yy, label, value, slot, xx in labels:
             parts.append(f'<circle class="dot s{slot}" cx="{xx:.1f}" cy="{Y(value):.1f}" r="3"/>'
-                         f'<text class="endlabel" x="{x1 + 6}" y="{yy + 4:.1f}">{escape(_pct(value))}</text>')
+                         f'<text class="endlabel" x="{x1 + 6}" y="{yy + 4:.1f}">{escape(label_of(value))}</text>')
+    placed: list[tuple[float, float]] = []
+    for slot, d, value, text in sorted(marks, key=lambda m: (m[1], -m[2])):
+        if d not in index:
+            continue
+        cx, cy = X(d), Y(value)
+        ty = cy - 10
+        while any(abs(cx - px) < 140 and abs(ty - py) < 24 for px, py in placed):
+            ty -= 24
+        placed.append((cx, ty))
+        anchor = "end" if cx > x1 - 130 else "start"
+        parts.append(f'<circle class="dot ring s{slot}" cx="{cx:.1f}" cy="{cy:.1f}" r="4"/>'
+                     f'<text class="startlabel" x="{cx + (-4 if anchor == "end" else 4):.1f}" y="{ty:.1f}" '
+                     f'text-anchor="{anchor}">{escape(text)}</text>')
     parts.append(f'<line class="crosshair" x1="0" x2="0" y1="{y0}" y2="{y1}" visibility="hidden"/>'
                  f'<rect class="hit" x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}"/></svg>')
-    data = {"x0": x0, "x1": x1, "w": W, "days": [d.isoformat() for d in days],
+    data = {"x0": x0, "x1": x1, "w": W, "fmt": fmt, "days": [d.isoformat() for d in days],
             "series": [{"label": label, "slot": slot, "values": [pts.get(d) for d in days]}
                        for label, slot, pts in series]}
     legend = "".join(f'<span class="key"><i class="sw s{slot}"></i>{escape(label)}</span>' for label, slot, _ in series) \
         if len(series) >= 2 else ""
     table = _table(["day"] + [label for label, _, _ in series],
-                   [[d.isoformat()] + [("" if pts.get(d) is None else _pct(pts[d])) for _, _, pts in series]
+                   [[d.isoformat()] + [("" if pts.get(d) is None else label_of(pts[d])) for _, _, pts in series]
                     for d in days])
     return (f'<figure class="chart" id="{escape(chart_id)}"><figcaption>{escape(title)}</figcaption>'
             f'<div class="legend">{legend}</div>'
@@ -167,6 +192,11 @@ def rebase(points: dict[date, float], start: Optional[date] = None) -> dict[date
         return {}
     base = points[days[0]]
     return {d: points[d] / base - 1 for d in days}
+
+
+def index(points: dict[date, float], start: Optional[date] = None) -> dict[date, float]:
+    """A value series as an index: 100 at its first point on or after ``start``."""
+    return {d: 100.0 * (1 + r) for d, r in rebase(points, start).items()}
 
 
 def drawdown(points: dict[date, float]) -> dict[date, float]:

@@ -1,0 +1,508 @@
+"""The Digest: the landing page's content in plain English, readable on a
+phone in 30 seconds.
+
+Pure functions over what the other pages already read: the feed, the AI
+trader's and the live mirror's ledgers, and the evening drafts. No model
+call and no new source: every sentence is a template filled from the
+record. The digest never says "R": a trade's result reads "per unit of risk"
+(``plain`` rewrites any figure that slips through, including model-worded
+lesson text).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Optional
+
+from dashboard import views
+
+#: a switch is NEAR once the equity has used three quarters of its room:
+#: within a quarter of the switch's own span of the level where it trips
+#: (3% for a 12% switch, 1% for the 4% daily loss limit)
+NEAR_SHARE = 0.25
+DEFAULT_SPAN = 0.12
+URGENT_SHOWN = 3
+TODAY_TRADES_SHOWN = 3
+SCENARIOS_SHOWN = 3
+
+
+@dataclass(frozen=True)
+class Item:
+    text: str
+    href: str
+    count: int = 1
+
+
+_R = re.compile(r"([+\-−]?\d+(?:\.\d+)?)\s?R\b")
+
+
+def plain(text: str) -> str:
+    """Any "+0.84R" becomes "+0.84 per unit of risk"."""
+    return _R.sub(r"\1 per unit of risk", text)
+
+
+def _at(stamp: Any) -> Optional[datetime]:
+    try:
+        at = datetime.fromisoformat(str(stamp))
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo else datetime.combine(at.date(), at.time(), timezone.utc)
+
+
+def data_gap(alert: dict) -> bool:
+    """A data-gap card (No Silent Data Gaps): typed DATA:..., or titled "data missing"."""
+    return str(alert.get("type", "")).startswith("DATA") or "data missing" in str(alert.get("title", "")).lower()
+
+
+def _urgent(alert: dict) -> bool:
+    return "urgent" in str(alert.get("channel", "")).lower()
+
+
+# -- 1. status -------------------------------------------------------------------------------
+
+def _who(label: str) -> str:
+    low = label.lower()
+    if "live mirror" in low:
+        return "The live account"
+    if "ai trader" in low:
+        return "The AI trader"
+    if "main book" in low:
+        return "The main book"
+    return label.split(":")[0].strip().title()
+
+
+def _switch(label: str) -> tuple[str, str]:
+    """(category, plain name) of a kill-switch row."""
+    low = label.lower()
+    if "daily loss" in low:
+        return "daily", "daily loss limit"
+    if "breaker" in low:
+        return "breaker", "congressional-copy sleeve's loss breaker"
+    return "kill", "kill switch"
+
+
+def _kill_items(kill: list[dict]) -> list[Item]:
+    found: dict[tuple, tuple[int, Item]] = {}
+
+    def keep(key: tuple, severity: int, item: Item) -> None:
+        if key not in found or severity > found[key][0]:
+            found[key] = (severity, item)
+
+    for k in kill:
+        label = str(k.get("label", ""))
+        if "no kill switch" in label.lower():
+            continue          # the ladder's drawdown alert: the benchmark, informational
+        who = _who(label)
+        category, name = _switch(label)
+        dist = k.get("distance")
+        span = float(k.get("span") or DEFAULT_SPAN)
+        if k.get("halted"):
+            keep((who, "halt"), 3, Item(f"{who} is halted by hand: it opens nothing until a human resumes it.",
+                                        "/home"))
+        if k.get("tripped") or (dist is not None and dist <= 0):
+            text = (f"{who} hit its daily loss limit: no new trades today." if category == "daily" else
+                    f"The main book's {name} tripped: that sleeve buys nothing until a human resets it."
+                    if category == "breaker" else
+                    f"{who}'s {name} has tripped: no new trades until a human resets it.")
+            keep((who, category), 2, Item(text, "/home"))
+        elif dist is not None and dist <= span * NEAR_SHARE:
+            keep((who, category), 1, Item(f"{who} is close to its {name}: {dist:.1%} above the level where it "
+                                          "stops opening trades.", "/home"))
+    return [item for _, item in found.values()]
+
+
+#: the alert ledger's source for hand runs and scheduled one-off checks
+#: (non-production processes: the scratch ledger)
+TEST_RUN_SOURCE = "scratch"
+
+
+@dataclass(frozen=True)
+class Status:
+    red: list[Item]          # what needs the human: kill switches, production #urgent cards and data gaps
+    notes: list[Item]        # small grey notes, never red
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}{'s' if n != 1 else ''}"
+
+
+def status(feed: dict, now: datetime) -> Status:
+    """Red (human ruling 2026-12-09, later): only kill-switch states
+    (tripped, halted or near), #urgent cards from production and production
+    data gaps, in the last 24 hours. Everything else is a grey note: cards
+    from hand runs and scheduled one-off checks (the scratch ledger), failed
+    deliveries, failed units, and a stale or failed feed."""
+    red: list[Item] = list(_kill_items(feed.get("kill") or []))
+    notes: list[Item] = []
+    since = now - timedelta(hours=24)
+    recent = [a for a in feed.get("alerts") or [] if (_at(a.get("at")) or since) > since]
+    production = [a for a in recent if a.get("source") != TEST_RUN_SOURCE]
+    tests = [a for a in recent if a.get("source") == TEST_RUN_SOURCE]
+    urgent: dict[str, dict] = {}
+    for a in production:                   # newest first (the feed's order)
+        if _urgent(a) and not data_gap(a):
+            urgent.setdefault(str(a.get("title") or a.get("type") or "card"), a)
+    for title, a in list(urgent.items())[:URGENT_SHOWN]:
+        when = _at(a.get("at"))
+        red.append(Item(f"#urgent at {when.astimezone(views.NY):%H:%M} ET: {title}", "/health?channel=urgent"))
+    if len(urgent) > URGENT_SHOWN:
+        extra = len(urgent) - URGENT_SHOWN
+        red.append(Item(f"{_plural(extra, 'more #urgent card')} in the last 24 hours.", "/health?channel=urgent",
+                        extra))
+    gaps: dict[str, list[dict]] = {}
+    for a in production:
+        if data_gap(a):
+            gaps.setdefault(str(a.get("source") or "unknown"), []).append(a)
+    for source, cards in gaps.items():
+        red.append(Item(f"Data gap ({source}): {cards[0].get('title')}"
+                        + (f" ({len(cards)} cards)" if len(cards) > 1 else ""), "/health?channel=data"))
+    # grey notes
+    test_gaps = sum(1 for a in tests if data_gap(a))
+    test_urgent = sum(1 for a in tests if _urgent(a) and not data_gap(a))
+    if test_gaps:
+        notes.append(Item(_plural(test_gaps, "test-run data gap"), "/health?channel=data"))
+    if test_urgent:
+        notes.append(Item(_plural(test_urgent, "test-run #urgent card"), "/health?channel=urgent"))
+    failed = [a for a in recent if not a.get("delivered")]
+    if failed:
+        notes.append(Item(f"{_plural(len(failed), 'alert card')} failed to deliver", "/health?channel=failed"))
+    for scope in ("system", "user"):
+        for u in (feed.get("units") or {}).get(scope) or []:
+            if u.get("LoadState") == "not-found":
+                continue
+            if u.get("ActiveState") == "failed" or u.get("Result") not in ("success", "", None):
+                notes.append(Item(f"{u.get('Id')} failed ({u.get('Result') or u.get('ActiveState')})", "/health"))
+    stamp = _at(feed.get("written_at"))
+    if stamp is None:
+        notes.append(Item("the dashboard's data has not been written yet", "/health"))
+    else:
+        age = (now - stamp).total_seconds() / 60
+        if age > (20 if feed.get("market_open") else 90):
+            notes.append(Item(f"the dashboard's data is {age:.0f} minutes old", "/health"))
+    for error in feed.get("errors") or []:
+        notes.append(Item(f"part of the dashboard's data failed to load ({str(error).split(':')[0]})", "/health"))
+    return Status(red, notes)
+
+
+# -- 2. tiles --------------------------------------------------------------------------------
+
+def tiles(feed: dict) -> list[dict]:
+    """Live account $ value with today and since start; the AI trader today
+    and since start; SPY today and since the AI trader's start."""
+    home = {h.get("key"): h for h in feed.get("home") or []}
+    live, ai = home.get("live") or {}, home.get("ai") or {}
+    closes = (feed.get("series") or {}).get("live_close") or {}
+    value = float(closes[max(closes)]) if closes else None
+    return [
+        {"title": "Live account (Robinhood)", "value": value, "today": live.get("today"),
+         "since": live.get("since"), "start": live.get("start"), "href": "/returns"},
+        {"title": "AI trader (paper)", "value": None, "today": ai.get("today"), "since": ai.get("since"),
+         "start": ai.get("start"), "href": "/returns"},
+        {"title": "SPY", "value": None, "today": ai.get("today_spy"), "since": ai.get("since_spy"),
+         "start": ai.get("start"), "href": "/returns"},
+    ]
+
+
+# -- 3. today --------------------------------------------------------------------------------
+
+SETUP_WORDS = {
+    "scheduled_catalyst": "ahead of a scheduled event",
+    "consolidation_continuation": "a breakout after a pause",
+    "trend_pullback": "a dip within its trend",
+    "extended_negative_put": "a bet against a stretched stock with bad news",
+    "news_reaction": "a reaction to news",
+    "orb": "a break out of its opening range",
+    "vwap_gap": "a gap that turned back through the day's average price",
+    "failed_breakout": "a failed breakout",
+    "catalyst_positioning": "positioning before a scheduled event",
+}
+
+EXIT_WORDS = {
+    "stop": "at its stop-loss", "target": "at its profit target", "horizon_end": "when its time ran out",
+    "option_expiry_close": "before the option expired", "intraday_close": "at the end of the day",
+}
+
+SKIP_WORDS = {
+    "kill switch": "its kill switch was on",
+    "daily loss limit": "it had hit its daily loss limit",
+    "operator halt": "it was halted by hand",
+    "path tests not finished": "its start-up tests were not finished",
+    "an untracked holding": "it held a position it did not recognise",
+    "copy too late": "the copy would have been more than 5 minutes late",
+    "leveraged or inverse fund": "leveraged and inverse funds are not allowed live",
+    "put over the premium cap, no stand-in": "the put cost too much for the account and has no stand-in fund",
+    "option over the premium cap": "the option cost too much for the account",
+    "refused by the broker": "Robinhood refused the order",
+    "live order not filled": "the live order did not fill",
+    "no skip recorded": "no reason was recorded",
+}
+
+
+def _money(v: Optional[float]) -> str:
+    if v is None:
+        return "n/a"
+    return f"-${-v:,.2f}" if v < 0 else f"+${v:,.2f}"
+
+
+def _what(row: dict) -> str:
+    sym, kind = row.get("symbol") or "?", row.get("instrument") or "stock"
+    return {"call": f"a call option on {sym} (a bet it rises)", "put": f"a put option on {sym} (a bet it falls)",
+            "etf": f"the {sym} fund"}.get(kind, f"{sym} shares")
+
+
+def _reason(thesis: str, limit: int = 110) -> str:
+    first = re.split(r"(?<=[.;!?])\s", (thesis or "").strip(), maxsplit=1)[0].rstrip(".;!? ")
+    if len(first) > limit:
+        first = first[:limit].rsplit(" ", 1)[0].rstrip(",;: ") + "..."
+    return plain(first)
+
+
+def _result(row: dict) -> str:
+    out = _money(row.get("pnl"))
+    if row.get("r") is not None:
+        out += f", {row['r']:+.2f} per unit of risk"
+    return out
+
+
+def session_day(paper: list[dict], today: date) -> Optional[date]:
+    """The latest session day the AI trader recorded, today or before."""
+    days = [d for d in (views._local_day(e.get("at")) for e in paper
+                        if e.get("event") in ("snapshot", "position_opened", "position_closed", "plan_pass"))
+            if d is not None and d <= today]
+    return max(days) if days else None
+
+
+def today_sentences(rows: list[dict], plan_day: Optional[views.PlanDay], day: date) -> list[Item]:
+    """3-5 sentences on the day: trades opened and closed (setup, one-line
+    reason, result in dollars and per unit of risk), what the live account
+    did not copy and why, or that nothing set up."""
+    opened = sorted((r for r in rows if r["opened"].date() == day), key=lambda r: r["opened"])
+    closed = sorted((r for r in rows if r.get("closed") and r["closed"].date() == day and r["opened"].date() != day),
+                    key=lambda r: r["closed"])
+    out: list[Item] = []
+    for r in opened:
+        setup = SETUP_WORDS.get(r.get("setup") or "")
+        text = f"{r['opened']:%H:%M}: bought {_what(r)}" + (f", on {setup}" if setup else "")
+        reason = _reason(r.get("thesis") or "")
+        text += f". Why: {reason}." if reason else "."
+        if r.get("closed") and r["closed"].date() == day:
+            text += f" Closed {EXIT_WORDS.get(r.get('exit_reason'), 'later')}: {_result(r)}."
+        elif not r.get("closed"):
+            text += " Still open."
+        out.append(Item(text, "/trades"))
+    for r in closed:
+        how = " ".join(x for x in ("Closed", _what(r), EXIT_WORDS.get(r.get("exit_reason"), "")) if x)
+        out.append(Item(f"{how} (bought {r['opened']:%a %b %d}): {_result(r)}.", "/trades"))
+    if len(out) > TODAY_TRADES_SHOWN:
+        extra = len(out) - TODAY_TRADES_SHOWN
+        out = out[:TODAY_TRADES_SHOWN] + [Item(f"And {extra} more on the Trades tab.", "/trades")]
+    if opened:
+        copied = [r for r in opened if not r["live"].get("skip")]
+        skipped = [r for r in opened if r["live"].get("skip") and r["live"]["skip"] != "before mirroring began"]
+        if skipped:
+            why = "; ".join(f"{r['symbol']}, because {SKIP_WORDS.get(r['live']['skip'], r['live'].get('why') or r['live']['skip'])}"
+                            for r in skipped[:2])
+            more = f" (and {len(skipped) - 2} more)" if len(skipped) > 2 else ""
+            out.append(Item(f"The live account did not copy {why}{more}.", "/trades"))
+        if copied:
+            if len(opened) == 1:
+                text = "The live account copied it."
+            elif len(copied) == len(opened):
+                text = f"The live account copied all {len(opened)}."
+            else:
+                text = f"The live account copied {len(copied)} of {len(opened)}."
+            out.append(Item(text, "/trades"))
+    if not opened and not closed:
+        text = "No trades: nothing set up."
+        triggers = plan_day.triggers if plan_day else []
+        if triggers:
+            n = len(triggers)
+            text += f" The plan watched {n} setup{'s' if n > 1 else ''}; none led to a trade."
+        out.append(Item(text, "/plan"))
+    return out
+
+
+# -- 4. tomorrow -----------------------------------------------------------------------------
+
+TREND_WORDS = {"trend_up": "a rising market", "trend_down": "a falling market", "range": "a sideways market"}
+RISK_WORDS = {"risk_on": "investors leaning in", "risk_off": "investors cautious"}
+BRANCH_WORDS = {"gap_up": "opens higher", "gap_down": "opens lower", "flat": "opens flat"}
+LEVEL_WORDS = {"sma20": "its 20-day average", "vwap": "the day's average price", "prior_high": "yesterday's high",
+               "prior_low": "yesterday's low", "or_high": "its opening-range high", "or_low": "its opening-range low"}
+
+
+def trigger_words(s: dict) -> str:
+    setup, up = s.get("setup"), s.get("direction") != "down"
+    level = LEVEL_WORDS.get(str(s.get("level")))
+    if setup == "orb":
+        minutes = s.get("or_minutes") or 15
+        return f"if it breaks {'above' if up else 'below'} its first-{minutes}-minutes {'high' if up else 'low'}"
+    if setup == "vwap_gap":
+        return f"if it crosses back {'above' if up else 'below'} the day's average price after its opening gap"
+    if setup == "trend_pullback":
+        return (f"if it {'dips' if up else 'rises'} to {level or 'its 20-day average'} and turns "
+                f"{'back up' if up else 'back down'}")
+    if setup == "failed_breakout":
+        default = LEVEL_WORDS["prior_low"] if up else LEVEL_WORDS["prior_high"]
+        return f"if it breaks {'below' if up else 'above'} {level or default} and quickly turns back"
+    if setup == "catalyst_positioning":
+        return (f"ahead of {s.get('catalyst') or 'its scheduled event'}"
+                + (f", at {s['entry_time']}" if s.get("entry_time") else ""))
+    return f"on {SETUP_WORDS.get(str(setup), ' '.join(str(setup).split('_')))}"
+
+
+def scenario_sentence(s: dict) -> str:
+    sym = s.get("symbol") or "?"
+    verb = {"call": "buy a call (a bet it rises)", "put": "buy a put (a bet it falls)",
+            "etf": "buy the fund"}.get(str(s.get("instrument")), "buy shares")
+    branch = BRANCH_WORDS.get(str(s.get("branch")))
+    lead = f"If {sym} {branch}: {verb}" if branch else f"{sym}: {verb}"
+    return f"{lead} {trigger_words(s)}."
+
+
+def tomorrow(drafts: dict[str, dict], today: date) -> Optional[dict]:
+    """The evening draft for the next session after ``today``, in words."""
+    future = sorted(k for k in drafts if k > today.isoformat())
+    if not future:
+        return None
+    draft = drafts[future[0]]
+    try:
+        day = date.fromisoformat(future[0])
+    except ValueError:
+        return None
+    outlook = views._obj(draft.get("outlook")) or {}
+    regime = None
+    if isinstance(outlook, dict) and outlook:
+        trend = TREND_WORDS.get(str(outlook.get("trend")))
+        risk = RISK_WORDS.get(str(outlook.get("risk")))
+        if trend:
+            regime = f"For {day:%A}, the plan expects {trend}" + (f", with {risk}." if risk else ".")
+    scenarios = [s for s in views._obj(draft.get("scenarios")) or [] if isinstance(s, dict)]
+    top = sorted(scenarios, key=lambda s: -float(s.get("confidence") or 0))[:SCENARIOS_SHOWN]
+    return {"day": day, "regime": regime, "scenarios": [scenario_sentence(s) for s in top],
+            "count": len(scenarios), "none_reason": draft.get("no_scenario_reason") or ""}
+
+
+# -- 5. report card --------------------------------------------------------------------------
+
+GOAL_WORDS = {"return vs SPY": "Beat SPY", "mean R": "Average result above +0.2 per unit of risk",
+              "chasing": "Chased under 10% of entries", "rule breaches": "No rule broken",
+              "max drawdown": "Worst drop under 8%"}
+
+
+def goal_value(value: str) -> str:
+    short = str(value).split(" (")[0]
+    short = re.sub(r"over (\d+) closed$", r"over \1 trades", short)
+    return plain(re.sub(r" pts\b", " points", short))
+
+
+def report_card(feed: dict) -> Optional[dict]:
+    cards = feed.get("goals") or []
+    paper = next((c for c in cards if c.get("label") == "month to date" and "paper" in str(c.get("account")).lower()),
+                 None)
+    live = next((c for c in cards if c.get("label") == "month to date" and "live" in str(c.get("account")).lower()),
+                None)
+    if paper is None:
+        return None
+    goals = [{"name": GOAL_WORDS.get(g["name"], g["name"]), "met": g.get("met"), "value": goal_value(g.get("value"))}
+             for g in paper.get("goals") or []]
+    live_line = None
+    if live is not None:
+        met = sum(1 for g in live.get("goals") or [] if g.get("met") is True)
+        judged = sum(1 for g in live.get("goals") or [] if g.get("met") is not None)
+        live_line = f"Live account: {met} of {judged} goals met this month."
+    return {"start": paper.get("start"), "goals": goals, "live": live_line}
+
+
+# -- 6. chart --------------------------------------------------------------------------------
+
+CHART_LINES = (("Live account", 1, "live_index", "Live"), ("AI trader (paper)", 2, "ai", "AI trader"),
+               ("Momentum sleeve", 3, "momentum", "Momentum"))
+
+
+def _dated(points: dict) -> dict[date, float]:
+    out = {}
+    for k, v in (points or {}).items():
+        try:
+            out[k if isinstance(k, date) else date.fromisoformat(str(k)[:10])] = float(v)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def chart(series: dict) -> tuple[list, list]:
+    """SPY at 100 on the earliest account start; each account JOINS the SPY
+    line at its own first day (human ruling 2026-12-09, later), so the
+    vertical gap is its performance relative to SPY since it started.
+    Returns (lines, start marks); a mark is (slot, day, level, label)."""
+    spy = _dated(series.get("spy"))
+    accounts = [(label, slot, short, s) for label, slot, key, short in CHART_LINES
+                if len(s := _dated(series.get(key))) >= 2]
+    if not accounts or not spy:
+        return [], []
+
+    def spy_at(d: date) -> float:
+        before = [x for x in spy if x <= d]
+        return spy[max(before)] if before else spy[min(spy)]
+
+    first = min(min(s) for *_, s in accounts)
+    base = spy_at(first)
+    spy_line = {d: 100.0 * v / base for d, v in spy.items() if d >= first}
+    spy_line[first] = 100.0
+    lines, marks = [], []
+    for label, slot, short, s in accounts:
+        start = min(s)
+        if s[start] <= 0:
+            continue
+        level = 100.0 * spy_at(start) / base
+        lines.append((label, slot, {d: level * v / s[start] for d, v in s.items()}))
+        marks.append((slot, start, level, f"{short} {start:%b} {start.day}"))
+    lines.append(("SPY", 4, spy_line))
+    return lines, marks
+
+
+# -- 7. lesson -------------------------------------------------------------------------------
+
+KIND_SUBJECT = {"trade": "Trades", "decline": "Ideas the research passed on",
+                "veto": "Momentum names the AI vetoed", "refusal": "Ideas the AI trader's rules refused"}
+KIND_RIGHT = {"decline": "passing on them was right", "veto": "vetoing them was right",
+              "refusal": "refusing them was right"}
+KIND_WRONG = {"decline": "passing on them cost us", "veto": "vetoing them cost us", "refusal": "refusing them cost us"}
+NOUNS = {"etf": "fund"}
+TAG_WORDS = {"sector": "in {v}", "setup": "on {v} setups", "catalyst": "after {v} news", "regime": "in a {v} market",
+             "confidence_band": "at {v} confidence", "source": "from {v}", "instrument": "in {v}s",
+             "entry": "entered {v}"}
+
+
+def pattern_sentence(cell: dict) -> str:
+    kind = str(cell.get("kind"))
+    words = " and ".join(TAG_WORDS.get(tag, tag + " {v}").format(v=" ".join(NOUNS.get(str(value), str(value)).split("_")))
+                         for tag, value in cell.get("key") or [])
+    mean = float(cell.get("mean") or 0)
+    if kind == "trade":
+        verb = "beat" if mean > 0 else "trailed"
+    else:
+        verb = "went on to beat" if mean > 0 else "went on to trail"
+    text = (f"{KIND_SUBJECT.get(kind, kind.title() + 's')} {words} {verb} SPY by {abs(mean):.1f} points on "
+            f"average ({cell.get('n')} cases)")
+    if kind in KIND_RIGHT:
+        text += ": " + (KIND_WRONG if mean > 0 else KIND_RIGHT)[kind]
+    return plain(text) + "."
+
+
+def lesson(learning: dict, today: date) -> Optional[str]:
+    """This week's: a lesson promoted in the last 7 days, else a pattern the
+    miner flagged this week (flagged now, not on the journal of a week ago),
+    else a hypothesis opened this week."""
+    week = (today - timedelta(days=7)).isoformat()
+    fresh = [p for p in learning.get("playbook") or [] if str(p.get("promoted") or "") >= week]
+    if fresh:
+        return plain(f"New lesson: {fresh[-1].get('lesson')}")
+    new = learning.get("new_this_week") or []
+    if new:
+        return pattern_sentence(new[0])
+    hyps = [h for h in learning.get("hypotheses") or [] if str(h.get("proposed_at") or "")[:10] >= week]
+    if hyps:
+        return plain(f"Now testing: {hyps[-1].get('rule')}")
+    return None

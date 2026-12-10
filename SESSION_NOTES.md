@@ -4167,6 +4167,32 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-09 (night) — The Digest tab: the dashboard's landing page
+
+Built on the human's request, approved with two changes after review of the 390px and desktop screenshots, then
+deployed. `src/dashboard/digest.py` holds the logic: templates over the same sources, no model call. Home moved to
+`/home`; the Digest is `/`.
+
+- **Status:** only three things turn it red (the human's change 1):
+  - kill-switch states: tripped, halted, or near (within a quarter of the switch's own span);
+  - production #urgent cards in the last 24 hours;
+  - production data gaps in the last 24 hours.
+
+  Everything else is a grey note: cards from the alert ledger's `scratch` source (hand runs and one-off checks, e.g.
+  "3 test-run data gaps"), failed deliveries, failed units, and a stale or failed feed. My reading, flagged to the
+  human: "never red" covers every card from hand runs and checks, so a scheduled check's #urgent failure card is a
+  grey note too. On 12-09 that left one red item (the main book's quote-quality data gap).
+- **Chart** (the human's change 2): SPY is 100 on the earliest start. Each account joins the SPY line at its own
+  first day, and its start point is labelled. On 12-09 the live account (joined Nov 5) ended at 87.6 against SPY's
+  93.1, which matches its −7.05% against SPY's −1.20% over its own days.
+- **This week's lesson:** the feed now records `learning.new_this_week`, the patterns flagged on today's journal that
+  were not flagged on the journal as it stood 7 days ago. On 12-09 there were none, so it reads "Nothing new yet."
+- Kill entries in the feed carry `span`.
+- The svg line chart gained an index format and labelled marks.
+- Tests: 12 Digest tests, including that the tab never says "R". The full suite passes.
+- **Screenshots at 390px:** Edge cannot size a window below about 500px, and the site refuses framing. The phone shot
+  renders a saved copy of the page in a 390px iframe (`C:/Users/Public/dashshots/phone390.html`).
+
 ### 2026-12-09 — The read-only dashboard: built, NOT deployed (design summary and screenshots to the human first)
 
 **Ruling (human, 2026-12-09):** a read-only dashboard over Tailscale. The full rules are in CLAUDE.md § Read-Only Dashboard; install steps are in `ops/dashboard/SETUP.md`.
