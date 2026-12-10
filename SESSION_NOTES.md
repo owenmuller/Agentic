@@ -4167,6 +4167,12 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-10 (evening) — Rulings on the three designs; step 1 (the dashboard look) built
+
+- **Design:** `docs/design/2026-12-10-library-selfheal-ux.md` (trade library, self-healing and action inbox, UX pass). All 16 decisions ruled as recommended; recorded in CLAUDE.md § Trade Library, Self-Healing and the Dashboard Look, with the scoped n >= 20 exception noted in § Standards item 2. Build in six steps, each reported with screenshots and approved before the next.
+- **Step 1 built:** Direction A (light cards, warm grey page), automatic dark mode in the cockpit colours; the Inbox at the top ("All clear" when empty, no buttons yet); trend lines in the three tiles; the session timeline under Today's sentences; rings for goals met and the two nearest decisions; a phone bottom nav (Digest with the red count, Trades, Experiments, More) and a `/more` page; one script for chart hover, 60 s live updates through the read-only `/api/digest` (market hours, swap only when the feed changed), and pull-to-refresh in the home-screen app; a `<noscript>` refresh fallback. CSP adds `connect-src 'self'`. Digest weighs 41 KB on real data.
+- **Seen in the screenshots:** the live tile read "-0.00%" (fixed: flat figures read "0.00%"). The Today card now tells the same entries twice (sentences, then the timeline), which is open for the human to call. Today's real red item was an #urgent at 14:53 ET: a Form 8-K fetch ReadTimeout (a measurement-only source), the case the Tier-1 retry is meant to absorb.
+
 ### 2026-12-10 — Ruling: wider stops CLOSED, no change; the dashboard's readings approved
 
 - **Wider stops (replay B of 2026-12-02) closed by human ruling:** no fixed stop width beat the model's own stops, and fixed 1.0x ATR was clearly worse; the model keeps setting its own stops within the existing 1%-25% bounds. The Experiments card moved to the closed list with that verdict (replay A, options against stock, was already ruled 2026-12-02: option risk stays at 2%). Eight active cards remain.

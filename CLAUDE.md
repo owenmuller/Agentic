@@ -518,7 +518,7 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
 ## Read-Only Dashboard (human ruling 2026-12-09)
 
 - **Strictly read-only.** No route places, halts, resumes, edits config or writes a data file.
-  - The web answers GET and HEAD on eleven pages: Digest (the landing page, `/`), Guide (`/guide`), Experiments (`/experiments`), Home (`/home`), Report card, Plan, Trades, Returns, Momentum, Learning and Health. Every other method is 405. No file is served by path.
+  - The web answers GET and HEAD on twelve pages: Digest (the landing page, `/`), Guide (`/guide`), Experiments (`/experiments`), Home (`/home`), Report card, Plan, Trades, Returns, Momentum, Learning, Health and More (`/more`, the phone's fourth tab). One read-only JSON probe, `/api/digest` (when the feed was written, the red count), serves live updates (ruling 2026-12-10, item 16). Every other method is 405. No file is served by path.
   - Query parameters are whitelisted by name and shape.
   - No web module opens a file to write or imports a broker. Tests: `tests/test_dashboard.py`.
 - **Two processes, split by privilege** (`src/dashboard/`):
@@ -532,7 +532,7 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
     - It binds 127.0.0.1:8050 only (the code refuses any other address), with IPAddressDeny=any except localhost and MemoryMax 256M.
     - Pages are scrubbed of secret shapes a second time.
 - **The Digest (human request 2026-12-09, later):** the landing page, readable on a phone in 30 seconds (`dashboard/digest.py`, templates over the same sources, no model call). Top to bottom:
-  - **Status line:** green, or red with "N things need you" and one linked line each. **Red is reserved for what the human must act on (human rulings 2026-12-09, later and night):**
+  - **Status line, shown as the Inbox at the top (ruling 2026-12-10):** "All clear", or red with "Inbox · N things need you" and one linked line each (no buttons until the action inbox is built and ruled). **Red is reserved for what the human must act on (human rulings 2026-12-09, later and night):**
     - a kill switch or loss limit tripped, halted, or near (within a quarter of its own span: 3% for a 12% switch, 1% for the 4% daily limit; the ladder's alert is excluded);
     - #urgent cards from production in the last 24 hours (the live account's faults among them);
     - failed units;
@@ -544,8 +544,8 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
     - cards from hand runs and scheduled one-off checks (the alert ledger's `scratch` source), counted, e.g. "1 test-run data gap";
     - failed deliveries;
     - a stale or failed feed.
-  - **Three tiles:** the live account's $ value, today and since start; the AI trader, today and since start; SPY, today and since the AI trader's start. These are Home's own figures.
-  - **Today:** sentences on each trade, with its setup, a one-line reason and its result in $ and per unit of risk; what the live account did not copy, and why; or "No trades: nothing set up."
+  - **Three tiles:** the live account's $ value, today and since start; the AI trader, today and since start; SPY, today and since the AI trader's start. These are Home's own figures. Each carries its trend line since that start (the live account's time-weighted index, so a deposit is no jump), its end dot green or red by the since-start sign.
+  - **Today:** sentences on each trade, with its setup, a one-line reason and its result in $ and per unit of risk; what the live account did not copy, and why; or "No trades: nothing set up." Then the **timeline** (ruling 2026-12-10): the evening draft, each plan pass with its call and setups armed, each entry and its live copy or skip, each exit per unit of risk, each setup that ended without a trade; at most 12 lines. Green and red only for a closed trade's result, every other dot grey.
   - **Tomorrow:** the evening draft's regime and its top 3 scenarios, in words.
   - **Report card:** the paper AI trader's five goals for the month to date, with the "judge quarterly" note.
   - **One chart:** the live account, the AI trader and the momentum sleeve against SPY. SPY is 100 on the earliest start. Each account JOINS the SPY line at its own first day, and its start point is labelled (ruling 2026-12-09, later), so the vertical gap is its performance relative to SPY since it started.
@@ -560,6 +560,31 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
 - **Access:** over Tailscale only (`tailscale serve` to the localhost port; never Funnel). No firewall port is opened. Install: `ops/dashboard/SETUP.md`; the human runs every sudo step.
 - **Golden:** Home's since-start, vs-SPY and max-drawdown figures are the Friday board's own rows. Today and month to date use the goals scorecard's window functions on the same series (`test_every_home_number_matches_the_friday_scoreboard`, `test_home_month_to_date_matches_the_goals_card`).
 - **For the human only:** nothing outside `src/dashboard/` imports it, and the goals fence admits only its feed and the two builders the feed calls (Experiments, the letter), which import no prompt, engine or sizing code (tested).
+
+## Trade Library, Self-Healing and the Dashboard Look (human rulings 2026-12-10)
+
+Design: `docs/design/2026-12-10-library-selfheal-ux.md`. Built in steps, each reported with screenshots and approved before the next: (1) the dashboard look, (2) case files and the lesson field, (3) self-healing Tier 1, (4) thesis checks, past cases in plans, the weekly memo, (5) the buttons and the fixer, (6) the investigating agent.
+
+- **Trade library:**
+  1. **Past cases in plans: a deliberate, scoped exception to the n ≥ 20 rule** (§ Standards, item 2). Before each AI-trader plan and re-plan, up to 5 similar past cases (same setup and regime, then setup, then instrument type and direction), 3 lines each (thesis, outcome, lesson), with counts ("4 of 6 lost"), labelled as anecdotes, not a measured record. Never dollars, account value, P&L totals or anything from the live account: per-decision results per unit of risk and against SPY only. Measured by an A/B; the exception covers this block alone.
+  2. The case A/B arm is drawn once per session day (the evening draft, the morning update and both re-plans share it).
+  3. The daily thesis check never sees the entry price, P&L or the return since entry; code tests price-based invalidations and states the result.
+  4. "Broken thesis → exit" is log-only: each broken verdict records the exit it would have made; a live rule is proposed after 20 broken verdicts. A main-book broken verdict triggers no review until ruled.
+  5. The post-mortem writer gains a `lesson` field; luck cases are set by code to "nothing to learn". Golden replay and live round trip first.
+  6. The weekly portfolio memo: percentages only, no dollars, never fed to any prompt.
+- **Self-healing and the action inbox:**
+  7. The 2026-12-09 read-only ruling is reversed for the action inbox, built LAST: POST routes and one queue directory; the web still executes nothing; a separate fixer validates and executes.
+  8. The web moves to a Unix socket behind `tailscale serve unix:`; before building, a forged identity header sent from another device must be shown stripped.
+  9. High-risk buttons require a 6-digit authenticator (TOTP) code held by the fixer, never by the web.
+  10. Risk limits from the phone: tighten only; loosening stays a laptop ruling.
+  11. Golden replays on agent-written fixes run only after the human approves the diff.
+  12. Phone deploys only 16:30-08:00 ET, and never for the risk gate, risk limits, CLAUDE.md, broker code, the live mirror or the data guard.
+  13. The investigator runs on its own separate API key with a $5/day cap; the human creates the key.
+- **The dashboard look (step 1, BUILT 2026-12-10):**
+  14. Direction A, calm cards; B's in-timeline story card on Trades (step 2); the dark cockpit's colours as automatic dark mode (`prefers-color-scheme`).
+  15. Blue only for links and progress; otherwise grey, green and red. Chart series keep the dataviz palette (colour names a line there, it never grades it).
+  16. Approved: the one small script (chart hover; live updates every 60 s in market hours through `/api/digest`, swapping the page only when the feed changed and never while a field has focus or a "?" is open; pull-to-refresh in the home-screen app only) and the read-only data route. Without the script every page is complete as served and refreshes itself in market hours.
+  - Phone (≤ 700 px): a bottom nav (Digest with the red count, Trades, Experiments, More); the desktop keeps the full tab row. The page title and the data's age sit in the top bar.
 
 ## Market Calendar (sweep 2026-11-10)
 
@@ -660,7 +685,7 @@ Every sleeve and every lab account learns through ONE shared, structured loop, g
 Two standing constraints, each proven by a topology test, each a change to this file if ever revisited:
 
 1. **No threshold, prompt, or sizing input may be a function of realized P&L, distance from any return target, or elapsed time without a trade.** The opportunity set may move the bar — the reward hurdle scales with judged deployment and dispatch-queue pressure (`orchestrator/hurdle.py`) — but the scoreboard may not. The confidence floor, boundary confirmation, the reward hurdle's base and absolute floor, the catalyst gate, verification requirements, stops and the kill switch never read performance. Tested the way the regime scalar is tested: structurally unreachable (the hurdle, the sizing scalars and the prompt builders import nothing from attribution, spend, P&L or any target module — `tests/test_scoreboard_constraint.py`). **Ruled 2026-10-06 (post-ship): Constraint #6 governs, permanently.** The 1.3× deployment multiplier approved earlier that day is RETIRED, not deferred — it was a sizing input that is a function of distance from a return target. The weekly 0–1% beta-adjusted target survives as a REPORTING LINE ONLY (the weekly and health may state it) and may never feed any threshold, prompt, or sizing input; a future ruling that wants it to would be a change to this section, not a config value.
-2. **The research and review prompts are never told about the weekly target, performance, or any shortfall.** A model that knows it is behind has a motive to rationalize. The target lives in allocation, not in judgment: a measured record (hit rate and forward excess by source, band and horizon, n ≥ 20) may be rendered as evidence to weigh; a target, a P&L, or a deficit may not be rendered at all. **Built 2026-10-07 (human ruling, item 4 — approved 2026-10-06 and missed at that build):** the `MEASURED RECORD` block (`orchestrator/calibration.py`) renders, per signal, this system's own forward returns for the signal's source by **voted-median** confidence band (the self-consistency vote's median, never a single-pass confidence), stated horizon and direction — n, 5d hit rate, mean 5d and 20d excess over SPY — fenced as data, only where a cell has n ≥ 20 marks. Below n the block is empty and the prompt is byte-identical to one without it. The module reads the funnel and the forward engine's cached rows and nothing from attribution, spend, the audit log or any target module (fenced in `tests/test_calibration.py`).
+2. **The research and review prompts are never told about the weekly target, performance, or any shortfall.** A model that knows it is behind has a motive to rationalize. The target lives in allocation, not in judgment: a measured record (hit rate and forward excess by source, band and horizon, n ≥ 20) may be rendered as evidence to weigh; a target, a P&L, or a deficit may not be rendered at all. **Built 2026-10-07 (human ruling, item 4 — approved 2026-10-06 and missed at that build):** the `MEASURED RECORD` block (`orchestrator/calibration.py`) renders, per signal, this system's own forward returns for the signal's source by **voted-median** confidence band (the self-consistency vote's median, never a single-pass confidence), stated horizon and direction — n, 5d hit rate, mean 5d and 20d excess over SPY — fenced as data, only where a cell has n ≥ 20 marks. Below n the block is empty and the prompt is byte-identical to one without it. The module reads the funnel and the forward engine's cached rows and nothing from attribution, spend, the audit log or any target module (fenced in `tests/test_calibration.py`). **One scoped exception (human ruling 2026-12-10, item 1):** the AI trader's plans may carry up to 5 similar past cases with counts below n = 20, labelled as anecdotes and measured by an A/B (§ Trade Library); nothing else below n = 20 may be rendered.
 
 ## Requires Explicit Human Approval (agent must stop and ask)
 

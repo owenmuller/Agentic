@@ -1,7 +1,8 @@
 """The dashboard's web process: GET and HEAD only, on 127.0.0.1 only.
 
 There is no route that writes, places, halts, resumes or edits anything:
-the server knows its page paths (``pages.PAGES``) and serves nothing else (no file is
+the server knows its page paths (``pages.PAGES``) and one read-only JSON
+probe for live updates (``API_DIGEST``), and serves nothing else (no file is
 served by path; there is no static directory). Every other method is 405.
 Query parameters are whitelisted by name and shape before a page sees them.
 Reached from outside only through Tailscale (``tailscale serve`` on the
@@ -9,6 +10,7 @@ droplet proxies the tailnet to this port); no port is opened.
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 import threading
@@ -22,6 +24,8 @@ from urllib.parse import parse_qs, urlsplit
 from dashboard import pages, views
 
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
+#: the live-update probe: when the feed was written, and the red count
+API_DIGEST = "/api/digest"
 #: query parameters a page may receive, and the shape each must have
 PARAMS = {
     "day": re.compile(r"^\d{4}-\d{2}-\d{2}$"),
@@ -37,7 +41,8 @@ PARAMS = {
 CLOCK = lambda: datetime.now(timezone.utc)  # noqa: E731
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-                               "img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+                               "img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; "
+                               "frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
@@ -72,6 +77,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _page(self, head: bool) -> None:
         parts = urlsplit(self.path)
+        if parts.path == API_DIGEST:
+            try:
+                body = json.dumps(pages.api_digest(self.sources, CLOCK())).encode("utf-8")
+            except Exception:  # noqa: BLE001
+                traceback.print_exc(file=sys.stderr)
+                self._send(500, b"{}", "application/json", head)
+                return
+            self._send(200, body, "application/json", head)
+            return
         page = pages.PAGES.get(parts.path)
         if page is None:
             self._send(404, b"not found", "text/plain; charset=utf-8", head)

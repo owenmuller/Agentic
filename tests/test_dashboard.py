@@ -1,7 +1,7 @@
 """The read-only dashboard (human ruling 2026-12-09).
 
 1. Strictly read-only: GET and HEAD only, every other method 405, no route
-   but the eleven pages, no file served by path; no module of the web process
+   but the twelve pages and the read-only /api/digest probe, no file served by path; no module of the web process
    opens a file for writing, and the data guard refuses its writes.
 2. Never serves a key, an .env value, a webhook URL or a token.
 3. Loopback only: the server refuses any other bind address.
@@ -244,7 +244,7 @@ def test_head_is_answered_without_a_body(server):
 
 def test_only_the_pages_exist_and_the_handler_has_no_write_method():
     assert set(pages.PAGES) == {"/", "/guide", "/experiments", "/home", "/report-card", "/plan", "/trades", "/returns", "/momentum", "/learning",
-                                "/health"}
+                                "/health", "/more"}
     for name in ("do_POST", "do_PUT", "do_PATCH", "do_DELETE"):
         assert getattr(web.Handler, name) is web.Handler._refuse
 
@@ -499,12 +499,13 @@ def test_the_digest_is_the_landing_page_in_plain_words(server, site):
     assert "Live mirror: bought XLE" in body and 'href="/health?channel=urgent"' in body
     assert "Data gap (main): Data gap: quotes" in body and 'href="/health?channel=data"' in body
     # 2. three tiles, 3. today, 4. tomorrow, 5. report card, 6. one chart, 7. lesson
-    assert body.count('class="dtile"') == 3 and "Live account (Robinhood)" in body
+    assert body.count('<a class="dtile') == 3 and "Live account (Robinhood)" in body
+    assert body.count('class="spark"') == 3
     assert "No trades: nothing set up. The plan watched 2 setups; none led to a trade." in body
     assert "The next session's plan is written at 18:30 ET." in body
     assert "Beat SPY" in body and "Judge these quarterly" in body
     assert "-0.10 per unit of risk" in body
-    assert body.count("<svg") == 1 and "Growth of 100" in body
+    assert body.count('class="plot"') == 1 and "Growth of 100" in body
     assert "Nothing new yet." in body
     for href in ("/trades", "/plan", "/report-card", "/returns", "/learning"):
         assert f'href="{href}"' in body
@@ -728,6 +729,114 @@ def test_new_patterns_are_those_not_flagged_a_week_ago():
     fresh = feed_mod.new_patterns(entries("2026-12-07"), today)
     assert {"kind": "decline", "key": [["instrument", "stock"]], "n": 25, "mean": pytest.approx(-4.8)} in fresh
     assert feed_mod.new_patterns(entries("2026-11-25"), today) == []
+
+
+def test_the_timeline_tells_the_session_in_order_with_green_and_red_only_for_results(site):
+    sources, _ = site
+    paper, live = sources.ledger("ai-trader"), sources.ledger("live-mirror")
+    rows = views.trades(paper, live)
+    days = {p.day: p for p in views.plan_days(paper, sources.drafts(), {})}
+    # the plan day: the evening draft, the morning update with its call, a setup that expired
+    events = dg.timeline(rows, days[DAYS[-1]], live, DAYS[-1])
+    assert [(ev.when, ev.text, ev.tone) for ev in events] == [
+        (f"{DAYS[-2]:%a} 18:00", "The evening plan drafted 1 scenario.", "flat"),
+        ("09:00", "Morning update: expects a falling market, investors cautious; 2 setups armed.", "flat"),
+        ("13:00", "The LLY pullback expired without firing.", "flat")]
+    # the entry day: bought, and the live account's skip at its own time
+    opened = dg.timeline(rows, None, live, DAYS[30])
+    assert [(ev.when, ev.text) for ev in opened] == [
+        ("10:00", "Bought the XLE fund, on a break out of its opening range."),
+        ("10:00", "The live account did not copy XLE: the copy would have been more than 5 minutes late.")]
+    # the exit day: green for a win, per unit of risk, never "R"
+    closed = dg.timeline(rows, None, live, DAYS[31])
+    assert [(ev.text, ev.tone) for ev in closed] == [
+        ("The XLE fund closed at its profit target: +0.50 per unit of risk.", "up")]
+
+
+def test_the_timeline_keeps_the_newest_count_and_says_how_many_more(site):
+    sources, _ = site
+    day = DAYS[-1]
+    plan_day = views.PlanDay(day, triggers=[{"symbol": f"S{i}", "setup": "orb", "outcome": "expired",
+                                             "done": f"{10 + i // 6}:{(i * 7) % 60:02d}", "plan": "x"}
+                                            for i in range(20)])
+    events = dg.timeline([], plan_day, [], day)
+    assert len(events) == dg.TIMELINE_SHOWN
+    assert events[-1].text == f"And {20 - dg.TIMELINE_SHOWN + 1} more on the Plan and Trades tabs."
+
+
+def test_a_flat_figure_reads_unsigned():
+    assert pages._signed(-0.00001) == "0.00%" == pages._signed(0.0)
+    assert pages._signed(-0.0706) == '<span class="down">-7.06%</span>'
+
+
+def test_sparklines_and_rings_carry_their_sign_and_their_share():
+    up = svg.sparkline({DAYS[0]: 1.0, DAYS[1]: 1.2, DAYS[2]: 1.1}, "up", label="AI trader since Oct 20")
+    assert 'class="sparkdot up"' in up and 'aria-label="AI trader since Oct 20"' in up
+    assert svg.sparkline({DAYS[0]: 1.0}, "up", label="x") == ""            # one point is no line
+    assert dg.tone(0.01) == "up" and dg.tone(-0.01) == "down" and dg.tone(0.00001) == "flat" and dg.tone(None) == "flat"
+    ring = svg.ring(0.6, "3/5", "good", label="3 of 5 goals met")
+    import re
+
+    dash = re.search(r'stroke-dasharray="([\d.]+) ([\d.]+)"', ring)
+    assert float(dash.group(1)) / float(dash.group(2)) == pytest.approx(0.6, abs=1e-3)
+    assert 'class="ringarc good"' in ring and ">3/5<" in ring
+    assert "ringarc" not in svg.ring(0.0, "0%", "progress", label="x")
+    # blue only for links and progress (ruling 2026-12-10, item 15): the goals ring is green
+    assert "--link" in pages.CSS and ".ringarc.progress{stroke:var(--link)}" in pages.CSS
+    assert ".ringarc.good{stroke:var(--good)}" in pages.CSS
+
+
+def test_the_digest_rings_show_goals_met_and_the_nearest_decisions(server):
+    _, html = _get(server, "/")
+    body = _digest_body(html)
+    assert 'aria-label="1 of 2 goals met"' in body and ">1/2<" in body
+    # the fund book is due ahead; the wider-stops card has no due date
+    assert "Fund ideas against single names: 35% of the way" in body and ">35%<" in body
+    assert body.count('<svg class="ring"') == 2
+
+
+def test_the_phone_has_a_bottom_nav_with_the_red_count_and_more_holds_the_rest(server):
+    _, html = _get(server, "/")
+    nav = html.split('<nav class="bottom"', 1)[1].split("</nav>", 1)[0]
+    assert [label for _, label, _ in pages.PHONE_NAV] == ["Digest", "Trades", "Experiments", "More"]
+    for href, label, _ in pages.PHONE_NAV:
+        assert f'href="{href}"' in nav and label in nav
+    assert '<span class="n" aria-label="2 need you">2</span>' in nav
+    _, more = _get(server, "/more")
+    for href, label in pages.MORE:
+        assert f'href="{href}"><b>{label}</b>' in more
+    assert {label for _, label in pages.MORE} == {"Guide", "Home", "Report card", "Plan", "Returns", "Momentum",
+                                                  "Learning", "Health"}
+    # the desktop keeps every tab
+    tabs = html.split('<nav class="tabs">', 1)[1].split("</nav>", 1)[0]
+    assert all(f'href="{href}"' in tabs for href, _ in pages.NAV)
+
+
+def test_the_live_update_probe_is_a_read_only_get(server, site):
+    sources, feed = site
+    status, body = _get(server, "/api/digest")
+    data = json.loads(body)
+    assert status == 200 and data == {"written_at": feed["written_at"], "market_open": False, "needs_you": 2}
+    assert _get(server, "/api/digest", "HEAD") == (200, "")
+    for method in ("POST", "PUT", "DELETE"):
+        assert _get(server, "/api/digest", method)[0] == 405
+    assert _get(server, "/api/other")[0] == 404
+    # the page names the written stamp the script compares, and polls only in market hours
+    _, html = _get(server, "/")
+    assert f'data-written="{feed["written_at"]}"' in html and 'data-poll="1"' in html   # 14:00 ET on a weekday
+    after = pages.layout("/", "x", "", feed, datetime(DAYS[-1].year, DAYS[-1].month, DAYS[-1].day, 23, 0,
+                                                       tzinfo=timezone.utc))
+    assert 'data-poll="0"' in after and "http-equiv" not in after
+    assert "connect-src 'self'" in web.HEADERS["Content-Security-Policy"]
+
+
+def test_the_script_sends_nothing_but_gets_to_this_site():
+    import re
+
+    calls = re.findall(r"fetch\(([^,)]+)", pages.SCRIPT)
+    assert calls == ["location.href", "'/api/digest'"]
+    assert "method" not in pages.SCRIPT and "innerHTML" not in pages.SCRIPT and "eval(" not in pages.SCRIPT
+    assert "standalone" in pages.SCRIPT                  # pull-to-refresh only where the browser has none
 
 
 def test_the_digest_chart_is_indexed_to_100():

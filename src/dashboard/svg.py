@@ -179,6 +179,43 @@ def histogram(title: str, groups: Sequence[tuple[str, int, Sequence[float]]], *,
             f'<div class="plot">{"".join(parts)}</div><details><summary>table</summary>{table}</details></figure>')
 
 
+def sparkline(points: dict[date, float], tone: str, *, label: str) -> str:
+    """A tile's small trend line: one grey line, no axis, the last point a
+    dot whose colour carries the sign (``tone``: up, down or flat). The dot is
+    a zero-length round-capped stroke, so it stays round however the tile
+    stretches the line. ``label`` is the accessible name (the figures it
+    sums up are printed beside it)."""
+    pts = [points[d] for d in sorted(points)]
+    if len(pts) < 2:
+        return ""
+    w, h, pad = 300.0, 34.0, 4.0
+    lo, hi = min(pts), max(pts)
+    span = (hi - lo) or 1.0
+
+    def y(v: float) -> float:
+        return h - pad - (h - 2 * pad) * (v - lo) / span
+
+    xs = [w * i / (len(pts) - 1) for i in range(len(pts))]
+    line = " ".join(f"{x:.1f},{y(v):.1f}" for x, v in zip(xs, pts))
+    ex, ey = xs[-1] - 3, y(pts[-1])
+    return (f'<svg class="spark" viewBox="0 0 {w:.0f} {h:.0f}" preserveAspectRatio="none" role="img" '
+            f'aria-label="{escape(label)}"><polyline class="sparkline" points="{line}"/>'
+            f'<path class="sparkdot {escape(tone)}" d="M{ex:.1f},{ey:.1f} h0"/></svg>')
+
+
+def ring(fraction: float, text: str, tone: str, *, label: str) -> str:
+    """A progress ring: ``fraction`` of the circle drawn in ``tone`` (good for
+    goals met, progress for an experiment's way to its decision), ``text`` in
+    the middle."""
+    r, c = 26.0, 2 * math.pi * 26.0
+    f = max(0.0, min(1.0, fraction))
+    arc = (f'<circle class="ringarc {escape(tone)}" cx="32" cy="32" r="{r:.0f}" stroke-dasharray="{c * f:.1f} {c:.1f}" '
+           f'transform="rotate(-90 32 32)"/>' if f > 0 else "")
+    return (f'<svg class="ring" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="{escape(label)}">'
+            f'<circle class="ringbg" cx="32" cy="32" r="{r:.0f}"/>{arc}'
+            f'<text x="32" y="37" text-anchor="middle">{escape(text)}</text></svg>')
+
+
 def _table(head: list[str], rows: list[list[str]]) -> str:
     th = "".join(f"<th>{escape(h)}</th>" for h in head)
     body = "".join("<tr>" + "".join(f"<td>{escape(c)}</td>" for c in row) + "</tr>" for row in rows)

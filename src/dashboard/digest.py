@@ -242,21 +242,44 @@ def status(feed: dict, now: datetime) -> Status:
 
 # -- 2. tiles --------------------------------------------------------------------------------
 
+def _from(points: dict, start: Any) -> dict[date, float]:
+    """A feed series from ``start`` on (all of it when there is no start)."""
+    s = _dated(points)
+    try:
+        first = date.fromisoformat(str(start)[:10]) if start else None
+    except ValueError:
+        first = None
+    return {d: v for d, v in s.items() if first is None or d >= first}
+
+
 def tiles(feed: dict) -> list[dict]:
     """Live account $ value with today and since start; the AI trader today
-    and since start; SPY today and since the AI trader's start."""
+    and since start; SPY today and since the AI trader's start. Each carries
+    its trend line since that start (``spark``): the live account's
+    time-weighted index (so a deposit is not a jump), the AI trader's equity,
+    SPY's closes."""
     home = {h.get("key"): h for h in feed.get("home") or []}
     live, ai = home.get("live") or {}, home.get("ai") or {}
-    closes = (feed.get("series") or {}).get("live_close") or {}
+    series = feed.get("series") or {}
+    closes = series.get("live_close") or {}
     value = float(closes[max(closes)]) if closes else None
     return [
         {"title": "Live account (Robinhood)", "value": value, "today": live.get("today"),
-         "since": live.get("since"), "start": live.get("start"), "href": "/returns"},
+         "since": live.get("since"), "start": live.get("start"), "href": "/returns",
+         "spark": _from(series.get("live_index"), live.get("start"))},
         {"title": "AI trader (paper)", "value": None, "today": ai.get("today"), "since": ai.get("since"),
-         "start": ai.get("start"), "href": "/returns"},
+         "start": ai.get("start"), "href": "/returns", "spark": _from(series.get("ai"), ai.get("start"))},
         {"title": "SPY", "value": None, "today": ai.get("today_spy"), "since": ai.get("since_spy"),
-         "start": ai.get("start"), "href": "/returns"},
+         "start": ai.get("start"), "href": "/returns", "spark": _from(series.get("spy"), ai.get("start"))},
     ]
+
+
+def tone(value: Optional[float]) -> str:
+    """up, down or flat: the colour role of a signed figure (flat inside half
+    a basis point, the pages' own rounding)."""
+    if value is None or abs(value) < 5e-5:
+        return "flat"
+    return "up" if value > 0 else "down"
 
 
 # -- 3. today --------------------------------------------------------------------------------
@@ -375,6 +398,117 @@ def today_sentences(rows: list[dict], plan_day: Optional[views.PlanDay], day: da
             n = len(triggers)
             text += f" The plan watched {n} setup{'s' if n > 1 else ''}; none led to a trade."
         out.append(Item(text, "/plan"))
+    return out
+
+
+TIMELINE_SHOWN = 12
+
+SETUP_SHORT = {"orb": "opening-range break", "vwap_gap": "gap turn", "trend_pullback": "pullback",
+               "failed_breakout": "failed breakout", "catalyst_positioning": "pre-event position"}
+OUTCOME_WORDS = {"expired": "expired without firing", "refused": "fired but the rules refused the trade",
+                 "skipped": "fired but was skipped (the move had already run)", "missed": "fired too late and was let go",
+                 "cancelled": "was cancelled"}
+
+
+@dataclass(frozen=True)
+class Event:
+    at: datetime        # New York time
+    when: str           # "09:52", or "Wed 18:30" for the evening before
+    text: str
+    tone: str           # up, down or flat: the dot's colour (green, red, grey)
+
+
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _ny(stamp: Any) -> Optional[datetime]:
+    at = _at(stamp)
+    return at.astimezone(views.NY) if at else None
+
+
+def _pass_name(scan: Any) -> str:
+    scan = str(scan)
+    if scan == "morning":
+        return "Morning update"
+    if scan in ("pre-open", "09:21", "premarket"):
+        return "Plan"
+    return f"Re-plan {scan}"
+
+
+def timeline(rows: list[dict], plan_day: Optional[views.PlanDay], live: list[dict], day: date) -> list[Event]:
+    """The session in order, one line an event: the evening draft, each plan
+    pass with its call and the setups it armed, each entry and its live copy
+    or skip, each exit with its result per unit of risk, and each setup that
+    ended without a trade. Green and red only for a closed trade's result;
+    everything else grey."""
+    out: list[Event] = []
+
+    def add(at: Optional[datetime], text: str, tone_: str = "flat") -> None:
+        if at is None:
+            return
+        when = f"{at:%H:%M}" if at.date() == day else f"{at:%a %H:%M}"
+        out.append(Event(at, when, text, tone_))
+
+    if plan_day is not None:
+        draft = plan_day.draft or {}
+        if draft:
+            n = len([s for s in views._obj(draft.get("scenarios")) or [] if isinstance(s, dict)])
+            add(_ny(draft.get("written_at")),
+                f"The evening plan drafted {n} scenario{'s' if n != 1 else ''}." if n else
+                "The evening plan drafted no scenario.")
+        for p in plan_day.passes:
+            regime = views._obj(p.get("regime")) or {}
+            call = ""
+            if isinstance(regime, dict) and TREND_WORDS.get(str(regime.get("trend"))):
+                call = f": expects {TREND_WORDS[str(regime.get('trend'))]}"
+                if RISK_WORDS.get(str(regime.get("risk"))):
+                    call += f", {RISK_WORDS[str(regime.get('risk'))]}"
+            armed = sum(1 for t in plan_day.triggers if str(t.get("plan")) == str(p.get("scan")))
+            cancelled = len(views._obj(p.get("cancel")) or []) if p.get("cancel") else 0
+            tail = f"; {armed} setup{'s' if armed != 1 else ''} armed" if armed else "; nothing armed"
+            if cancelled:
+                tail += f", {cancelled} cancelled"
+            add(_ny(p.get("at")), f"{_pass_name(p.get('scan'))}{call}{tail}.")
+        for t in plan_day.triggers:
+            outcome = str(t.get("outcome"))
+            if outcome in OUTCOME_WORDS and t.get("done"):
+                hh, mm = (int(x) for x in str(t["done"]).split(":"))
+                at = datetime(day.year, day.month, day.day, hh, mm, tzinfo=views.NY)
+                setup = SETUP_SHORT.get(str(t.get("setup")), " ".join(str(t.get("setup") or "setup").split("_")))
+                add(at, f"The {t.get('symbol') or '?'} {setup} {OUTCOME_WORDS[outcome]}.")
+    copies: dict[str, datetime] = {}
+    for e in live:
+        pid = e.get("pid")
+        if pid and pid not in copies and (e.get("event") == "skip" or
+                                          (e.get("event") in ("order", "settled") and e.get("kind") == "entry")):
+            at = _ny(e.get("at"))
+            if at is not None:
+                copies[pid] = at
+    for r in rows:
+        if r["opened"].date() == day:
+            setup = SETUP_WORDS.get(r.get("setup") or "")
+            add(r["opened"], f"Bought {_what(r)}" + (f", on {setup}." if setup else "."))
+            lv = r.get("live") or {}
+            skip = lv.get("skip")
+            if skip != "before mirroring began":
+                at = copies.get(r["pid"]) or r["opened"]
+                if skip:
+                    why = SKIP_WORDS.get(skip, lv.get("why") or skip)
+                    add(at, f"The live account did not copy {r['symbol']}: {why}.")
+                else:
+                    add(at, f"The live account copied {r['symbol']}.")
+        if r.get("closed") and r["closed"].date() == day:
+            how = EXIT_WORDS.get(r.get("exit_reason"), "")
+            result = (f": {r['r']:+.2f} per unit of risk" if r.get("r") is not None else
+                      f": {_money(r.get('pnl'))}" if r.get("pnl") is not None else "")
+            add(r["closed"], _capital(f"{_what(r)} closed{' ' + how if how else ''}{result}."),
+                tone(r["r"] if r.get("r") is not None else r.get("pnl")))
+    out.sort(key=lambda ev: ev.at)
+    if len(out) > TIMELINE_SHOWN:
+        extra = len(out) - TIMELINE_SHOWN + 1
+        last = out[TIMELINE_SHOWN - 2]
+        out = out[:TIMELINE_SHOWN - 1] + [Event(last.at, "", f"And {extra} more on the Plan and Trades tabs.", "flat")]
     return out
 
 

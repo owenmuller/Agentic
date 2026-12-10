@@ -29,23 +29,44 @@ _SECRET_SHAPES = (
     re.compile(r"(?i)\b(?:bearer|token|secret|api[_-]?key|password|webhook)\s*[=:]\s*[^\s,;\"'<]{8,}"),
 )
 
+#: Direction A, calm cards (human ruling 2026-12-10, item 14), light by default
+#: and the dark cockpit's colours when the phone or browser asks for dark.
+#: Colour roles (item 15): green good, red bad, grey neutral; blue (--link) only
+#: for links and progress. The chart series keep the dataviz palette: there
+#: colour names a line, it never grades it.
 CSS = """
-:root{color-scheme:light;--surface-1:#fff;--page:#f9f9f9;--ink:#191919;--ink-2:#666;--grid:#e7e7e7;--axis:#c2c2c2;
---ring:rgba(11,11,11,.10);--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;
+:root{color-scheme:light;--surface-1:#fff;--page:#f4f4f2;--ink:#191919;--ink-2:#6b6b6b;--grid:#e6e6e3;--axis:#c2c2c2;
+--ring:rgba(11,11,11,.08);--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;
 --s7:#6a4ce2;--s8:#ec4647;--good:#0aac23;--good-ink:#006c10;--warn:#fbb315;--serious:#f18a59;--critical:#dc3c3d;
---bad-ink:#b42318}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--surface-1:#191919;--page:#0b0b0b;--ink:#efefef;
---ink-2:#9c9c9c;--grid:#303030;--axis:#474747;--ring:rgba(255,255,255,.10);--s1:#338ced;--s2:#e76624;--s3:#00a888;
---s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--good-ink:#53c556;--bad-ink:#f97066}}
+--bad-ink:#b42318;--neutral:#9c9c9c;--link:#257de0;--shadow:0 1px 2px rgba(0,0,0,.06)}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--surface-1:#17181a;--page:#0b0b0c;--ink:#efefef;
+--ink-2:#9a9a9a;--grid:#2b2c2f;--axis:#474747;--ring:#2b2c2f;--s1:#338ced;--s2:#e76624;--s3:#00a888;
+--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263;--good:#2fbf4a;--good-ink:#53c556;
+--critical:#eb6263;--bad-ink:#f97066;--neutral:#6f6f6f;--link:#338ced;--shadow:none}}
 *{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);
 font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--surface-1);border-bottom:1px solid var(--ring)}
-nav{display:flex;gap:2px;overflow-x:auto;padding:6px 8px;white-space:nowrap}
-nav a{color:var(--ink-2);text-decoration:none;padding:6px 10px;border-radius:6px}
-nav a.on{color:var(--ink);background:var(--page);font-weight:600}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 16px;max-width:1100px;margin:0 auto}
+.top h1{font-size:18px;margin:0}.fresh{font-size:12px;color:var(--ink-2);white-space:nowrap}
+.fresh i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;background:var(--neutral)}
+.fresh i.live{background:var(--good)}.fresh i.stale{background:var(--critical)}
+nav.tabs{display:flex;gap:2px;overflow-x:auto;padding:0 8px 6px;white-space:nowrap;max-width:1100px;margin:0 auto}
+nav.tabs a{color:var(--ink-2);text-decoration:none;padding:6px 10px;border-radius:6px}
+nav.tabs a.on{color:var(--ink);background:var(--page);font-weight:600}
+nav.bottom{display:none}
+nav.bottom a{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;
+color:var(--ink-2);text-decoration:none;min-width:64px;padding:2px 0}nav.bottom a.on{color:var(--ink);font-weight:600}
+nav.bottom svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav.bottom .n{position:absolute;top:-3px;left:calc(50% + 6px);background:var(--critical);color:#fff;border-radius:9px;
+font-size:10px;line-height:16px;padding:0 5px;font-weight:600}
+@media (max-width:700px){nav.tabs{display:none}body{padding-bottom:76px}
+nav.bottom{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:6;background:var(--surface-1);
+border-top:1px solid var(--ring);justify-content:space-around;padding:6px 0 calc(8px + env(safe-area-inset-bottom))}}
+#ptr{height:0;overflow:hidden;display:flex;align-items:flex-end;justify-content:center;font-size:12px;color:var(--ink-2)}
 main{max-width:1100px;margin:0 auto;padding:12px}
 h1{font-size:20px;margin:8px 0}h2{font-size:16px;margin:18px 0 8px}h3{font-size:14px;margin:12px 0 6px}
-.card{background:var(--surface-1);border:1px solid var(--ring);border-radius:10px;padding:12px;margin:10px 0}
+.card{background:var(--surface-1);border:1px solid var(--ring);border-radius:14px;padding:14px;margin:10px 0;
+box-shadow:var(--shadow)}
 .muted,.tick,.endlabel{color:var(--ink-2);fill:var(--ink-2)}.small{font-size:13px}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{padding:5px 8px;border-bottom:1px solid var(--grid);text-align:left;vertical-align:top}
@@ -80,16 +101,36 @@ border-radius:6px;padding:6px 8px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0
 .tip b{font-weight:600}
 main:has(>.digest){max-width:784px}.digest{font-size:17px;line-height:1.5}
 .digest a{color:inherit}
-.status,.dcard,.dtile{background:var(--surface-1);border:1px solid var(--ring);border-radius:12px;padding:14px 16px}
-.status{margin:10px 0}.status.ok{border-left:6px solid var(--good)}.status.bad{border-left:6px solid var(--critical)}
-.status .head{font-size:22px;font-weight:700}.status.ok .head{color:var(--good-ink)}
-.status.bad .head{color:var(--bad-ink)}.status ul{margin:8px 0 0;padding-left:20px}.status li{margin:4px 0}
-.dtiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px;margin:10px 0}
-.dtile{display:block;text-decoration:none}.dtile .lbl{color:var(--ink-2);font-size:15px}
-.dtile .big{font-size:32px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}
-.dtile .row{display:flex;justify-content:space-between;gap:12px;font-size:22px;font-weight:600;
-font-variant-numeric:tabular-nums;margin-top:4px}
-.dtile .row small{display:block;font-size:13px;font-weight:400;color:var(--ink-2)}
+.status,.dcard,.dtile{background:var(--surface-1);border:1px solid var(--ring);border-radius:14px;padding:14px 16px;
+box-shadow:var(--shadow)}
+.status{margin:10px 0}.status .head{font-size:20px;font-weight:700;margin:0}
+.status.ok .head{color:var(--good-ink)}.status.bad .head{color:var(--bad-ink)}
+.inbox .item{border-left:4px solid var(--critical);padding:2px 0 2px 10px;margin:10px 0 0}
+.inbox .item a{color:var(--ink);text-decoration:none;font-weight:600}.inbox .clear{margin:6px 0 0;font-size:15px}
+.dtiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.dtile.wide{grid-column:1/-1}
+.dtile{display:block;text-decoration:none;color:inherit;min-width:0}.dtile .lbl{color:var(--ink-2);font-size:14px}
+.dtile .big{font-size:30px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}
+.dtile .row{display:flex;justify-content:space-between;gap:8px;font-size:17px;font-weight:600;
+font-variant-numeric:tabular-nums;margin-top:2px}.dtile.wide .row{font-size:20px}
+.dtile .row small{display:block;font-size:12px;font-weight:400;color:var(--ink-2)}
+.dtile .row span:last-child{text-align:right}
+svg.spark{width:100%;height:34px;display:block;margin:6px 0 2px}
+.sparkline{fill:none;stroke:var(--neutral);stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.sparkdot{stroke-width:7;stroke-linecap:round;vector-effect:non-scaling-stroke}.sparkdot.up{stroke:var(--good)}
+.sparkdot.down{stroke:var(--critical)}.sparkdot.flat{stroke:var(--neutral)}
+ol.tl{list-style:none;margin:12px 0 0;padding:12px 0 0;border-top:1px solid var(--grid)}
+ol.tl li{display:grid;grid-template-columns:64px 10px 1fr;gap:8px;align-items:start;font-size:15px;padding:3px 0}
+ol.tl .tm{color:var(--ink-2);font-variant-numeric:tabular-nums;font-size:13px;padding-top:2px;white-space:nowrap}
+.tdot{width:10px;height:10px;border-radius:50%;margin-top:6px;background:var(--neutral)}
+.tdot.up{background:var(--good)}.tdot.down{background:var(--critical)}
+.rings{display:flex;justify-content:space-around;gap:6px;text-align:center;font-size:13px;line-height:1.3;
+color:var(--ink-2);margin:0 0 12px}.rings a{color:inherit;text-decoration:none;flex:1 1 0;min-width:0}
+svg.ring{display:block;margin:0 auto 4px}.ringbg{fill:none;stroke:var(--grid);stroke-width:7}
+.ringarc{fill:none;stroke-width:7;stroke-linecap:round}.ringarc.good{stroke:var(--good)}
+.ringarc.progress{stroke:var(--link)}svg.ring text{fill:var(--ink);font-size:14px;font-weight:700}
+ul.more{list-style:none;margin:0;padding:0}ul.more li{border-bottom:1px solid var(--grid)}
+ul.more li:last-child{border:0}ul.more a{display:block;padding:12px 0;color:var(--ink);text-decoration:none}
+ul.more a b{display:block;font-size:17px}ul.more a span{color:var(--ink-2);font-size:14px}
 .dcard{margin:10px 0}.dcard p{margin:0 0 10px}.dcard p:last-child{margin-bottom:0}
 .dcard h2{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:19px;margin:0 0 10px}
 .dcard h2 a{font-size:14px;font-weight:400;color:var(--ink-2)}
@@ -119,8 +160,17 @@ dl.terms dt{font-weight:700;margin-top:12px}dl.terms dd{margin:2px 0 0}dl.terms 
 """ + "".join(f".line.s{i}{{stroke:var(--s{i})}}.area.s{i},.bar.s{i},.sw.s{i},.dot.s{i}{{fill:var(--s{i});"
               f"background:var(--s{i})}}" for i in range(1, 9))
 
+#: the one script (human ruling 2026-12-10, item 16), progressive: with it
+#: off every page is complete as served. (1) chart hover; (2) live updates in
+#: market hours: every 60 s it asks /api/digest (a read-only GET) when the
+#: feed was last written, and only when that changed re-reads this same page
+#: and swaps its main part, the top bar and the bottom nav (never while a
+#: field has focus or a "?" is open); (3) pull-to-refresh where the browser
+#: has none of its own: the home-screen (standalone) app. textContent and
+#: DOMParser only; nothing is sent but GETs to this site.
 SCRIPT = """
-document.querySelectorAll('.plot[data-chart]').forEach(function(p){
+(function(){
+function charts(root){root.querySelectorAll('.plot[data-chart]').forEach(function(p){
  var d=JSON.parse(p.dataset.chart),svg=p.querySelector('svg'),hit=p.querySelector('.hit'),
  ch=p.querySelector('.crosshair'),tip=p.querySelector('.tip');
  function fmt(v){return v==null?'-':d.fmt==='index'?v.toFixed(1):(v>=0?'+':'')+(v*100).toFixed(2)+'%'}
@@ -132,7 +182,28 @@ document.querySelectorAll('.plot[data-chart]').forEach(function(p){
    row.appendChild(b);row.appendChild(document.createTextNode(' '+s.label));tip.appendChild(row)});
   tip.hidden=false;var px=X/d.w*r.width;tip.style.left=(px>r.width/2?px-tip.offsetWidth-10:px+10)+'px'}
  hit.addEventListener('pointermove',move);hit.addEventListener('pointerleave',function(){tip.hidden=true;
-  ch.setAttribute('visibility','hidden')})});
+  ch.setAttribute('visibility','hidden')})})}
+charts(document);
+var B=document.body;
+function busy(){var a=document.activeElement;return (a&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))||
+ document.querySelector('main details[open]')}
+function swap(){fetch(location.href,{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.ok?r.text():null})
+ .then(function(t){if(!t||busy())return;var doc=new DOMParser().parseFromString(t,'text/html');
+  ['main','header','nav.bottom'].forEach(function(s){var a=document.querySelector(s),b=doc.querySelector(s);if(a&&b)a.replaceWith(b)});
+  B.dataset.written=doc.body.dataset.written||'';charts(document)}).catch(function(){})}
+function check(){if(document.hidden)return;fetch('/api/digest',{cache:'no-store',credentials:'same-origin'})
+ .then(function(r){return r.ok?r.json():null}).then(function(d){if(d&&d.written_at!==B.dataset.written&&!busy())swap()})
+ .catch(function(){})}
+if(B.dataset.poll==='1'){setInterval(check,60000);document.addEventListener('visibilitychange',check)}
+var standalone=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
+var ind=document.getElementById('ptr');
+if(standalone&&ind){var y0=null,go=false;
+ addEventListener('touchstart',function(e){y0=scrollY<=0?e.touches[0].clientY:null;go=false},{passive:true});
+ addEventListener('touchmove',function(e){if(y0===null)return;var d=e.touches[0].clientY-y0;
+  ind.style.height=Math.max(0,Math.min(d/2,48))+'px';go=d>110;ind.textContent=go?'Release to refresh':'Pull to refresh'},{passive:true});
+ addEventListener('touchend',function(){if(y0!==null&&go){ind.textContent='Refreshing';location.reload()}
+  else{ind.style.height='0'}y0=null})}
+})();
 """
 
 
@@ -191,34 +262,72 @@ def card(title: str, body: str, help_key: str) -> str:
     return f'<section class="card"><h2>{e(title)}</h2>{qmark(help_key)}{body}</section>'
 
 
-def freshness(feed: dict, now: datetime) -> str:
+def freshness(feed: dict, now: datetime, live: bool) -> tuple[str, str]:
+    """(the top bar's note, a line for the page when sections failed). The
+    dot is green while the page updates itself (market hours, data fresh),
+    grey outside them, red when the data is stale or missing."""
     stamp = feed.get("written_at")
+    errors = feed.get("errors") or []
+    failed = (f'<p class="small"><span class="badge b-warn">{len(errors)} section(s) of the data failed to load: '
+              f'see Health</span></p>' if errors else "")
     if not stamp:
-        return '<p class="badge b-bad">the feed has not been written yet</p>'
+        return '<span class="fresh"><i class="stale"></i>no data yet</span>', failed
     at = datetime.fromisoformat(stamp)
     age = (now - at).total_seconds() / 60
-    local = at.astimezone(views.NY).strftime("%Y-%m-%d %H:%M ET")
-    stale = age > (20 if feed.get("market_open") else 90)
-    errors = feed.get("errors") or []
-    out = (f'<p class="small muted">Feed written {e(local)} ({age:.0f} min ago)'
-           + (' <span class="badge b-bad">stale</span>' if stale else "")
-           + (f' <span class="badge b-warn">{len(errors)} section(s) failed: see Health</span>' if errors else "")
-           + "</p>")
-    return out
+    local = at.astimezone(views.NY)
+    if age > (20 if feed.get("market_open") else 90):
+        return (f'<span class="fresh" title="written {local:%Y-%m-%d %H:%M} ET"><i class="stale"></i>'
+                f'data {age:.0f} min old</span>'), failed
+    return (f'<span class="fresh" title="written {local:%Y-%m-%d %H:%M} ET"><i class="{"live" if live else ""}"></i>'
+            f'{"live &middot; " if live else ""}updated {local:%H:%M} ET</span>'), failed
+
+
+#: the phone's bottom nav (human ruling 2026-12-10, UX item 1); the desktop
+#: keeps the full tab row (``NAV``). Icons are inline strokes, no font.
+PHONE_NAV = (
+    ("/", "Digest", '<path d="M4 11l8-7 8 7v9H4z"/>'),
+    ("/trades", "Trades", '<path d="M4 18l5-6 4 3 7-9"/>'),
+    ("/experiments", "Experiments", '<path d="M9 3v6l-5 9h16l-5-9V3M8 3h8"/>'),
+    ("/more", "More", '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'),
+)
+#: the tabs the phone reaches through More
+MORE = tuple((href, label) for href, label in NAV if href not in {p for p, _, _ in PHONE_NAV})
+
+
+def market_hours(now: datetime) -> bool:
+    local = now.astimezone(views.NY)
+    return local.weekday() < 5 and (9, 25) <= (local.hour, local.minute) <= (16, 15)
+
+
+def needs_you(feed: dict, now: datetime) -> int:
+    """The Digest's red count: the inbox's own number (``digest.status``)."""
+    return sum(i.count for i in dg.status(feed, now).red)
 
 
 def layout(path: str, title: str, body: str, feed: dict, now: datetime) -> str:
     links = "".join(f'<a href="{href}" class="{"on" if href == path else ""}">{e(label)}</a>' for href, label in NAV)
-    local = now.astimezone(views.NY)
-    in_hours = local.weekday() < 5 and (9, 25) <= (local.hour, local.minute) <= (16, 15)
-    refresh = f'<meta http-equiv="refresh" content="{REFRESH_SECONDS}">' if in_hours else ""
+    live = market_hours(now)
+    count = needs_you(feed, now)
+    more = {href for href, _ in MORE} | {"/more"}
+    bottom = "".join(
+        f'<a href="{href}" class="{"on" if href == path or (href == "/more" and path in more) else ""}">'
+        f'<svg viewBox="0 0 24 24" aria-hidden="true">{icon}</svg>{e(label)}'
+        + (f'<span class="n" aria-label="{count} need you">{count}</span>' if href == "/" and count else "")
+        + "</a>" for href, label, icon in PHONE_NAV)
+    note, failed = freshness(feed, now, live)
+    # without the script the page still refreshes itself in market hours
+    refresh = f'<noscript><meta http-equiv="refresh" content="{REFRESH_SECONDS}"></noscript>' if live else ""
     html = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
-            f'<meta name="viewport" content="width=device-width,initial-scale=1">{refresh}'
-            f'<meta name="robots" content="noindex"><title>{e(title)} - trading dashboard</title>'
-            f'<style>{CSS}</style></head><body><header><nav>{links}</nav></header><main>'
-            f'<h1>{e(title)}</h1>{freshness(feed, now)}{body}'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{refresh}'
+            f'<meta name="robots" content="noindex"><meta name="apple-mobile-web-app-capable" content="yes">'
+            f'<meta name="apple-mobile-web-app-title" content="Trading"><title>{e(title)} - trading dashboard</title>'
+            f'<style>{CSS}</style></head>'
+            f'<body data-written="{e(feed.get("written_at") or "")}" data-poll="{"1" if live else "0"}">'
+            f'<div id="ptr" aria-hidden="true"></div>'
+            f'<header><div class="top"><h1>{e(title)}</h1>{note}</div><nav class="tabs">{links}</nav></header><main>'
+            f'{failed}{body}'
             f'<p class="small muted">Read-only. Nothing on this site places, halts, resumes or edits anything.</p>'
-            f'</main><script>{SCRIPT}</script></body></html>')
+            f'</main><nav class="bottom" aria-label="Main">{bottom}</nav><script>{SCRIPT}</script></body></html>')
     return scrub(html)
 
 
@@ -239,10 +348,9 @@ def _signed(value: Optional[float]) -> str:
     """A signed percentage, green or red (the sign carries it too)."""
     if value is None:
         return '<span class="muted">n/a</span>'
-    text = f"{value:+.2%}"
     if abs(value) < 5e-5:
-        return text
-    return f'<span class="{"up" if value > 0 else "down"}">{text}</span>'
+        return "0.00%"                # never "-0.00%": flat is grey and unsigned
+    return f'<span class="{"up" if value > 0 else "down"}">{value:+.2%}</span>'
 
 
 def _start(text: Any) -> str:
@@ -259,40 +367,48 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
     feed = src.feed()
     today = now.astimezone(views.NY).date()
     out = []
-    # 1. status: red only for kill switches, production #urgent cards and production data gaps
+    # 1. the inbox: red only for what the human must act on (kill switches, production #urgent cards,
+    #    failed units, production data gaps); grey notes beneath; "All clear" when empty
     st = dg.status(feed, now)
     notes = ("<p class='note'>" + " &middot; ".join(f'<a href="{i.href}">{e(i.text)}</a>' for i in st.notes) + "</p>"
              if st.notes else "")
     if st.red:
         n = sum(i.count for i in st.red)
-        out.append(f'<section class="status bad"><div class="head">&#10007; {n} thing{"s" if n != 1 else ""} '
-                   f'need{"s" if n == 1 else ""} you</div>{qmark("digest_status")}<ul>'
-                   + "".join(f'<li><a href="{i.href}">{e(i.text)}</a></li>' for i in st.red) + f"</ul>{notes}</section>")
+        out.append(f'<section class="status inbox bad"><h2 class="head">Inbox &middot; {n} thing{"s" if n != 1 else ""} '
+                   f'need{"s" if n == 1 else ""} you</h2>{qmark("digest_status")}'
+                   + "".join(f'<div class="item"><a href="{i.href}">{e(i.text)}</a></div>' for i in st.red)
+                   + f"{notes}</section>")
     else:
-        out.append('<section class="status ok"><div class="head">&#10003; All systems normal</div>'
+        out.append('<section class="status inbox ok"><h2 class="head">&#10003; All clear</h2>'
                    f'{qmark("digest_status")}'
-                   '<div class="small muted">No kill switch tripped or near, and no #urgent card or data gap from '
-                   f'production in the last 24 hours. <a href="/health">Health &rarr;</a></div>{notes}</section>')
-    # 2. tiles
+                   '<p class="clear muted">Nothing needs you: no kill switch tripped or near, and no #urgent card, '
+                   f'failed program or data gap from production in the last 24 hours.</p>{notes}</section>')
+    # 2. tiles, each with its trend line since its start
     tiles = []
-    for t in dg.tiles(feed):
+    for k, t in enumerate(dg.tiles(feed)):
         big = f'<div class="big">{usd(t["value"])}</div>' if t["value"] is not None else ""
-        tiles.append(f'<a class="dtile" href="{t["href"]}"><div class="lbl">{e(t["title"])}</div>{big}'
-                     f'<div class="row"><span><small>Today</small>{_signed(t["today"])}</span>'
+        spark = svg.sparkline(t["spark"], dg.tone(t["since"]), label=f"{t['title']} since {_start(t['start'])}")
+        tiles.append(f'<a class="dtile{" wide" if k == 0 else ""}" href="{t["href"]}"><div class="lbl">{e(t["title"])}</div>'
+                     f'{big}{spark}<div class="row"><span><small>Today</small>{_signed(t["today"])}</span>'
                      f'<span><small>Since {e(_start(t["start"]))}</small>{_signed(t["since"])}</span></div></a>')
     out.append(f'<section class="dgroup"><h2 class="dsub">Where the money stands</h2>{qmark("digest_tiles")}'
                f'<div class="dtiles">{"".join(tiles)}</div></section>')
     letter = _letter(feed, today)
     if letter and letter[0]:                     # the finished week's letter leads, Friday evening to Monday
         out.append(letter[1])
-    # 3. today
+    # 3. today: the sentences, then the session as a timeline
     paper = src.ledger("ai-trader")
+    live = src.ledger("live-mirror")
     day = dg.session_day(paper, today) or today
-    rows = views.trades(paper, src.ledger("live-mirror"))
-    plan_day = next((p for p in views.plan_days(paper, {}, {}) if p.day == day), None)
+    rows = views.trades(paper, live)
+    plan_day = next((p for p in views.plan_days(paper, src.drafts(), {}) if p.day == day), None)
     sentences = dg.today_sentences(rows, plan_day, day)
+    events = dg.timeline(rows, plan_day, live, day)
+    line = ("<ol class='tl'>" + "".join(f"<li><span class='tm'>{e(ev.when)}</span><i class='tdot {ev.tone}'></i>"
+                                         f"<span>{e(ev.text)}</span></li>" for ev in events) + "</ol>" if events else "")
     title = "Today" if day == today else f"Last session, {day:%a %b} {day.day}"
-    out.append(_section(title, "/trades", "Trades", "".join(f"<p>{e(s.text)}</p>" for s in sentences), "digest_today"))
+    out.append(_section(title, "/trades", "Trades", "".join(f"<p>{e(s.text)}</p>" for s in sentences) + line,
+                        "digest_today"))
     # 4. tomorrow
     tm = dg.tomorrow(src.drafts(), today)
     if tm is None:
@@ -310,17 +426,18 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
     out.append(_section(head, "/plan", "Plan", body, "digest_tomorrow"))
     # 5. report card
     rc = dg.report_card(feed)
+    rings = _rings(rc, feed, today)
     if rc is None:
-        body = "<p class='muted'>No report card in the data yet.</p>"
+        body = rings + "<p class='muted'>No report card in the data yet.</p>"
     else:
-        body = ("<p class='small muted'>AI trader (paper), this month so far</p><ul class='goals'>"
+        body = (rings + "<p class='small muted'>AI trader (paper), this month so far</p><ul class='goals'>"
                 + "".join(f'<li><span class="mark {"met" if g["met"] else "na" if g["met"] is None else "missed"}">'
                           f'{"&#10003;" if g["met"] else "&ndash;" if g["met"] is None else "&#10007;"}</span>'
                           f'<span class="gname">{e(g["name"])}</span><span class="gval">{e(g["value"])}</span></li>'
                           for g in rc["goals"]) + "</ul>"
                 + (f"<p>{e(rc['live'])}</p>" if rc["live"] else "")
                 + "<p class='small muted'>Judge these quarterly: a month is mostly noise.</p>")
-    out.append(_section("Report card", "/report-card", "Report card", body, "digest_report"))
+    out.append(_section("Report card and experiments", "/report-card", "Report card", body, "digest_report"))
     # 6. one chart: each account joins the SPY line at its own start
     lines, marks = dg.chart(feed.get("series") or {})
     note = ""
@@ -339,6 +456,30 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
     if letter and not letter[0]:
         out.append(letter[1])
     return layout("/", "Digest", f'<div class="digest">{"".join(out)}</div>', feed, now)
+
+
+RINGS_EXPERIMENTS = 2
+
+
+def _rings(rc: Optional[dict], feed: dict, today: date) -> str:
+    """Goals met this month (green: good) and the nearest decisions' way to
+    their decision point (blue: progress), each a ring with its label."""
+    out = []
+    if rc is not None:
+        judged = [g for g in rc["goals"] if g["met"] is not None]
+        met = sum(1 for g in judged if g["met"])
+        if judged:
+            n = len(judged)
+            ring = svg.ring(met / n, f"{met}/{n}", "good", label=f"{met} of {n} goals met")
+            out.append(f'<a href="/report-card">{ring}goals met</a>')
+    cards = [c for c in (feed.get("experiments") or {}).get("active") or []
+             if c.get("fraction") is not None and c.get("due") and str(c["due"]) >= today.isoformat()]
+    for c in sorted(cards, key=lambda c: str(c["due"]))[:RINGS_EXPERIMENTS]:
+        frac = float(c["fraction"])
+        title = str(c.get("title") or "")
+        ring = svg.ring(frac, f"{min(frac, 1.0):.0%}", "progress", label=f"{title}: {frac:.0%} of the way")
+        out.append(f'<a href="/experiments">{ring}{e(title)}</a>')
+    return f'<div class="rings">{"".join(out)}</div>' if out else ""
 
 
 def _letter(feed: dict, today: date) -> Optional[tuple[bool, str]]:
@@ -842,7 +983,26 @@ def experiments(src: views.Sources, q: dict, now: datetime) -> str:
     return layout("/experiments", "Experiments", '<div class="prose">' + "".join(out) + "</div>", feed, now)
 
 
+# -- More (the phone's fourth tab) -----------------------------------------------------------
+
+def more(src: views.Sources, q: dict, now: datetime) -> str:
+    """Every tab the phone's bottom nav does not carry, with what it answers."""
+    feed = src.feed()
+    answers = dict(explain.TABS)
+    items = "".join(f'<li><a href="{href}"><b>{e(label)}</b><span>{e(answers[label])}</span></a></li>'
+                    for href, label in MORE)
+    return layout("/more", "More", card("The other tabs", f"<ul class='more'>{items}</ul>", "more"), feed, now)
+
+
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
     "/": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/returns": returns,
-    "/momentum": momentum, "/learning": learning, "/health": health,
+    "/momentum": momentum, "/learning": learning, "/health": health, "/more": more,
 }
+
+
+def api_digest(src: views.Sources, now: datetime) -> dict:
+    """The live-update probe (human ruling 2026-12-10, item 16): when the feed
+    was last written and the inbox's red count. Read-only, like every page."""
+    feed = src.feed()
+    return {"written_at": feed.get("written_at"), "market_open": bool(feed.get("market_open")),
+            "needs_you": needs_you(feed, now)}

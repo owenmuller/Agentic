@@ -15,17 +15,20 @@ from __future__ import annotations
 HELP: dict[str, str] = {
     # -- Digest --
     "digest_status": (
-        "The one line that says whether anything needs you. It turns red only for things you must act on: a safety "
-        "switch that stopped trading or is close to it, an urgent alert, a failed program, or missing data that "
-        "blocks a trade. Good looks like green, with at most a few grey notes the rules already handle."),
+        "The inbox: everything that needs you, one line each, and \"All clear\" when nothing does. It lists only "
+        "what you must act on (a safety switch that stopped trading or is close to it, an urgent alert, a failed "
+        "program, or missing data that blocks a trade); grey notes beneath are things the rules already handle. "
+        "Good looks like \"All clear\", with at most a few grey notes."),
     "digest_tiles": (
         "Where the money stands: the live account in dollars, and the paper AI trader and SPY (the S&P 500 index "
-        "fund, the market) as percentage changes. Today runs from yesterday's close; since start runs from each "
-        "account's first day. Good looks like the accounts ahead of SPY since their start, not on any single day."),
+        "fund, the market) as percentage changes, each with a small line of its path since its start (the end dot "
+        "is green when up since the start, red when down). Today runs from yesterday's close; since start runs from "
+        "each account's first day. Good looks like the accounts ahead of SPY since their start, not on any single day."),
     "digest_today": (
-        "Each trade of the latest session in a sentence: what was bought, why, and how it ended, with the result "
-        "per unit of risk (the gain or loss divided by what the trade stood to lose at its stop). It also says "
-        "what the live account did not copy. Good looks like losses near one unit of risk or less, and some wins "
+        "Each trade of the latest session in a sentence (what was bought, why, how it ended, with the result per "
+        "unit of risk: the gain or loss divided by what the trade stood to lose at its stop), then the whole "
+        "session as a timeline: the plans, each entry, what the live account copied or skipped, and each exit, "
+        "green for a win and red for a loss. Good looks like losses near one unit of risk or less, and some wins "
         "of two or more."),
     "digest_tomorrow": (
         "The plan written the evening before the next session: the market call and the top setups the AI trader "
@@ -33,10 +36,11 @@ HELP: dict[str, str] = {
         "it trades its own levels instead of chasing the news. Good looks like a few clear setups, or none on a "
         "day with nothing worth trading."),
     "digest_report": (
-        "The paper AI trader's five goals this month: beat SPY, a positive average result per unit of risk, "
-        "little chasing (buying after the move already happened), no broken rules, and a drawdown (fall from its "
-        "peak) under 8%. A month is short and noisy, so judge these by the quarter. Good looks like all five met "
-        "over three months."),
+        "The rings: the paper AI trader's goals met this month (green), and how far the nearest experiments are "
+        "toward their decision (blue); below them the five goals in words: beat SPY, a positive average result per "
+        "unit of risk, little chasing (buying after the move already happened), no broken rules, and a drawdown "
+        "(fall from its peak) under 8%. A month is short and noisy, so judge the goals by the quarter. Good looks "
+        "like all five met over three months."),
     "digest_chart": (
         "Growth of 100 since each account started, against SPY. SPY starts at 100 on the earliest start, and each "
         "account joins SPY's line on its own first day, so the gap between a line and SPY is how it has done "
@@ -177,6 +181,10 @@ HELP: dict[str, str] = {
     "guide_experiments": (
         "The three questions this whole system is asking. Every account and report exists to answer one of them. "
         "Good looks like knowing which question a number answers before reading it."),
+    "more": (
+        "Every tab the phone's bottom bar does not carry, each with the question it answers. The bottom bar keeps "
+        "the three you need most: the Digest, the trades and the experiments. Good looks like finding any figure "
+        "in two taps."),
     "guide_tabs": (
         "What each tab of the dashboard is for, in one line. Good looks like finding any number in one tap."),
     "guide_glossary": (
