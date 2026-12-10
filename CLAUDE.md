@@ -536,10 +536,11 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
     - a kill switch or loss limit tripped, halted, or near (within a quarter of its own span: 3% for a 12% switch, 1% for the 4% daily limit; the ladder's alert is excluded);
     - #urgent cards from production in the last 24 hours (the live account's faults among them);
     - failed units;
-    - production data-gap cards in the last 24 hours, by source, EXCEPT wide quotes.
+    - production data-gap cards in the last 24 hours, by source, EXCEPT wide quotes and missing quotes nothing waits on (below).
 
     Everything else is a small grey note, never red:
     - **wide quotes** (the main book's quote-quality card), with the count, e.g. "wide quotes on 39 holdings, handled by the rules": the quote rule already handles them (valuation skipped, the last mark stands, stops on the last trade);
+    - **a missing quote nothing waits on** (human ruling 2026-12-09, late night), naming it, e.g. "no quote for MSB, nothing due on it". The main session decides, not the dashboard: the gap is carded as "Alpaca quotes, nothing due" only when the symbol is held by the mechanical arm or the momentum sleeve and by no other sleeve, with no option on it, no order working, no mechanical time exit due by the end of the day, and the month's momentum rebalance done (`orchestrator.quotes.quote_gap_test`). Otherwise, the gap stays the red "Alpaca quotes" card. That covers judged, aggressive, baseline, a name not held, a rebalance day, an engine not running, a failed test, and every other process. A nothing-due gap that falls due later the same day is carded again, red;
     - cards from hand runs and scheduled one-off checks (the alert ledger's `scratch` source), counted, e.g. "1 test-run data gap";
     - failed deliveries;
     - a stale or failed feed.

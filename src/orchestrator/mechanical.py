@@ -41,9 +41,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from typing import Callable, Iterable, Optional
+from zoneinfo import ZoneInfo
 
 from audit.log import AuditLog
 from audit.records import AuditTrail, ExitReason, RejectedStage
@@ -58,6 +59,7 @@ from orchestrator.quotes import MAIN_BOOK_WIDE, QuoteReader
 
 ZERO = Decimal("0")
 CENTS = Decimal("0.01")
+NY = ZoneInfo("America/New_York")
 
 logger = logging.getLogger("orchestrator.mechanical")
 
@@ -614,6 +616,17 @@ class MechanicalEngine:
             if bid is not None and bid > ZERO:
                 limit = bid.quantize(CENTS, rounding=ROUND_DOWN)
         return max(limit, CENTS)
+
+    def exit_due(self, symbol: str, now: datetime) -> bool:
+        """True when a slice of ``symbol`` reaches its time exit by the end of
+        ``now``'s New York day, or a close is already working on it (the
+        quote-gap test, human ruling 2026-12-09, late night)."""
+        if any(w.symbol == symbol and w.side == "close" for w in self._working.values()):
+            return True
+        local = now.astimezone(NY)
+        end_of_day = datetime.combine(local.date(), time(23, 59, 59), NY)
+        return any(position.symbol == symbol and (end_of_day - position.opened_at).days >= self._caps.hold_days
+                   for position in self._tracked.values())
 
     def _check_time_exits(self, now: datetime) -> int:
         started = 0

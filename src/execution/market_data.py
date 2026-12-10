@@ -176,6 +176,26 @@ class AlpacaPriceSource:
     #: outage, reported once a symbol a day (data-health rule 2026-10-15; daily cap 2026-11-04).
     QUOTE_GAP = timedelta(minutes=15)
 
+    #: The main session's test (human ruling 2026-12-09, late night): a reason
+    #: when nothing waits on a symbol's missing quote this session (held only by
+    #: the mechanical arm or the momentum sleeve, no order, rebalance or exit
+    #: due), else None. Such a gap is carded under its own source, "Alpaca
+    #: quotes, nothing due" (a grey note on the Digest); every other gap, and
+    #: every gap in a process that sets no test, is "Alpaca quotes" (red). A
+    #: gap carded as nothing-due is carded again if something falls due on it
+    #: the same day.
+    quote_gap_routine: Optional[Callable[[str], Optional[str]]] = None
+
+    def _routine_gap(self, symbol: str) -> Optional[str]:
+        test = self.quote_gap_routine
+        if test is None:
+            return None
+        try:
+            return test(symbol)
+        except Exception:  # noqa: BLE001 - an error is "something may wait": the red card
+            logger.exception("quote-gap test failed for %s", symbol)
+            return None
+
     def _fresh_quote(self, symbol: str) -> Optional[dict]:
         """The latest quote body if it is fresh and well-formed, else None;
         a long gap in market hours raises a yellow card."""
@@ -197,15 +217,26 @@ class AlpacaPriceSource:
             return None
         first, reported = gaps.get(symbol, (now, False))
         # once a symbol a day (2026-11-04 triage: MSB, a thin IEX name, re-armed
-        # each time a quote flickered back and carded five or six times a day)
+        # each time a quote flickered back and carded five or six times a day);
+        # a nothing-due card is followed by a red one if something falls due
+        # (ruling 2026-12-09, late night). ``carded``: symbol -> (day, nothing_due)
         carded = self.__dict__.setdefault("_carded", {})
-        if carded.get(symbol) == local.date():
-            reported = True
-        if not reported and now - first >= self.QUOTE_GAP:
-            carded[symbol] = local.date()
-            datahealth.report("Alpaca quotes", f"no usable quote for {symbol} for "
-                                               f"{int((now - first).total_seconds() // 60)} minutes in market hours; "
-                                               f"anything priced off it (a stop, a mark, an order) waits")
+        done = carded.get(symbol)
+        today = done if done is not None and done[0] == local.date() else None
+        if now - first >= self.QUOTE_GAP and (today is None or today[1]):
+            routine = self._routine_gap(symbol)
+            if today is None or routine is None:
+                carded[symbol] = (local.date(), routine is not None)
+                minutes = int((now - first).total_seconds() // 60)
+                if routine is None:
+                    datahealth.report("Alpaca quotes", f"no usable quote for {symbol} for {minutes} minutes in "
+                                                       f"market hours; anything priced off it (a stop, a mark, "
+                                                       f"an order) waits")
+                else:
+                    datahealth.report("Alpaca quotes, nothing due",
+                                      f"no usable quote for {symbol} for {minutes} minutes in market hours; "
+                                      f"{routine}: only its valuation waits")
+        if now - first >= self.QUOTE_GAP:
             reported = True
         gaps[symbol] = (first, reported)
         return None

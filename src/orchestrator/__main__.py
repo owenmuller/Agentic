@@ -1892,6 +1892,12 @@ def run() -> int:
             atr_fraction=AtrSource(daily_bars),
         )
         loop = startup.loop
+        # a missing quote nothing waits on is its own card, a grey note on the Digest
+        # (human ruling 2026-12-09, late night); every other gap stays red
+        from orchestrator.quotes import quote_gap_test
+
+        prices.quote_gap_routine = quote_gap_test(startup.gate, mechanical=startup.mechanical,
+                                                  momentum=startup.momentum)
 
         # Startup conditions worth a phone buzz (ruling 2026-09-02): a broker
         # position with no audit trail behind it has no stops armed, and an

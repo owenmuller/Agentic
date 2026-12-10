@@ -77,6 +77,22 @@ def wide_quote_count(cards: list[dict]) -> int:
     return len(symbols) or len(cards)
 
 
+_NOTHING_DUE = re.compile(r"no usable quote for (\S+)")
+
+
+def quote_gap_nothing_due(alert: dict) -> bool:
+    """A missing quote nothing waits on (human ruling 2026-12-09, late night):
+    the main session's own test found the symbol held only by the mechanical
+    arm or the momentum sleeve, with no order, rebalance or exit due on it.
+    Every other missing-quote card ("Alpaca quotes") stays red."""
+    return (str(alert.get("type", "")).startswith("DATA:Alpaca quotes, nothing due")
+            or "(alpaca quotes, nothing due)" in str(alert.get("title", "")).lower())
+
+
+def _handled(alert: dict) -> bool:
+    return wide_quotes(alert) or quote_gap_nothing_due(alert)
+
+
 def _urgent(alert: dict) -> bool:
     return "urgent" in str(alert.get("channel", "")).lower()
 
@@ -155,7 +171,10 @@ def status(feed: dict, now: datetime) -> Status:
     from production (the live account's faults among them), failed units, and
     production data gaps, in the last 24 hours. Wide quotes are NOT red: the
     quote rule already handles them (valuation skipped, the last mark stands,
-    stops on the last trade), so they are a grey note with the count. The
+    stops on the last trade), so they are a grey note with the count. Nor is a
+    missing quote the session found nothing waiting on (held only by the
+    mechanical arm or the momentum sleeve, no order, rebalance or exit due):
+    a grey note naming it. Any other missing quote is red. The
     other grey notes: cards from hand runs and scheduled one-off checks (the
     scratch ledger), failed deliveries, and a stale or failed feed."""
     red: list[Item] = list(_kill_items(feed.get("kill") or []))
@@ -177,8 +196,9 @@ def status(feed: dict, now: datetime) -> Status:
                         extra))
     gaps: dict[str, list[dict]] = {}
     wide = [a for a in production if data_gap(a) and wide_quotes(a)]
+    idle = [a for a in production if data_gap(a) and quote_gap_nothing_due(a)]
     for a in production:
-        if data_gap(a) and not wide_quotes(a):
+        if data_gap(a) and not _handled(a):
             gaps.setdefault(str(a.get("source") or "unknown"), []).append(a)
     for source, cards in gaps.items():
         red.append(Item(f"Data gap ({source}): {cards[0].get('title')}"
@@ -194,6 +214,11 @@ def status(feed: dict, now: datetime) -> Status:
         n = wide_quote_count(wide)
         notes.append(Item(f"wide quotes on {_plural(n, 'holding')}, handled by the rules", "/health?channel=data",
                           n))
+    if idle:
+        names = sorted({m.group(1) for a in idle if (m := _NOTHING_DUE.search(str(a.get("type", ""))))})
+        which = ", ".join(names) or _plural(len(idle), "holding")
+        notes.append(Item(f"no quote for {which}, nothing due on {'it' if len(names) <= 1 else 'them'}",
+                          "/health?channel=data", max(len(names), 1)))
     test_gaps = sum(1 for a in tests if data_gap(a))
     test_urgent = sum(1 for a in tests if _urgent(a) and not data_gap(a))
     if test_gaps:

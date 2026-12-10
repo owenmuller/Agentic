@@ -602,6 +602,28 @@ def test_wide_quotes_alone_leave_it_green_with_the_daily_summary_count():
     assert [(i.text, i.count) for i in st.notes] == [("wide quotes on 39 holdings, handled by the rules", 39)]
 
 
+def test_a_missing_quote_nothing_waits_on_is_grey_and_any_other_is_red():
+    """Ruling 2026-12-09, late night: the session's own test labels the card."""
+    now = _now()
+    at = (now - timedelta(hours=2)).isoformat()
+
+    def card(source: str, symbol: str) -> dict:
+        detail = f"{source}: no usable quote for {symbol} for 15 minutes in market hours; ..."
+        return {"at": at, "channel": "#reports", "type": f"DATA:{detail[:60]}", "source": "main",
+                "title": f"Main book: data missing ({source}), worth a look", "delivered": True}
+
+    quiet = {"written_at": now.isoformat(), "alerts": [card("Alpaca quotes, nothing due", "MSB")]}
+    st = dg.status(quiet, now)
+    assert st.red == [] and [i.text for i in st.notes] == ["no quote for MSB, nothing due on it"]
+    two = {"written_at": now.isoformat(),
+           "alerts": [card("Alpaca quotes, nothing due", "MSB"), card("Alpaca quotes, nothing due", "ESE")]}
+    assert [i.text for i in dg.status(two, now).notes] == ["no quote for ESE, MSB, nothing due on them"]
+    loud = {"written_at": now.isoformat(), "alerts": [card("Alpaca quotes", "NUE"), *quiet["alerts"]]}
+    st = dg.status(loud, now)
+    assert [i.text for i in st.red] == ["Data gap (main): Main book: data missing (Alpaca quotes), worth a look"]
+    assert [i.text for i in st.notes] == ["no quote for MSB, nothing due on it"]
+
+
 def test_each_account_joins_the_spy_line_at_its_own_start():
     d = DAYS
     series = {"spy": {x.isoformat(): 600.0 * (1 + 0.01 * i) for i, x in enumerate(d[:10])},

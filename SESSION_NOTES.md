@@ -4167,6 +4167,43 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-09 (late night, later) — Missing quotes nothing waits on: a grey note, decided by the session
+
+After the wide-quote change, the Digest's one red item was "Alpaca quotes: no usable quote for MSB for 15
+minutes". That card has come once a session day, always for MSB, since 2026-11-06 (97 cards since 2026-10-16).
+MSB is a mechanical copy of a congressional purchase bought 2026-09-08. That arm has no price stop, and the
+holding's time exit falls about 2027-09. The human's ruling: option (a), with a refinement. A missing-quote card is
+grey only when the symbol is held only by the mechanical arm or the momentum sleeve AND no order, rebalance or exit
+is due on it that session. Everything else stays red: judged, aggressive, the AI trader, and any name with an order
+due, including momentum on its rebalance days.
+
+- **The session decides, not the dashboard.** `orchestrator.quotes.quote_gap_test(gate, mechanical=, momentum=)` is
+  installed on the main session's price source (`AlpacaPriceSource.quote_gap_routine`).
+- **The test's checks**, in order:
+  - The symbol must be held by the mechanical or momentum sleeve and by no other sleeve.
+  - No option on it may be held (the contract symbol's root, then 6 digits, C or P, 8 digits).
+  - No order may be working on it (`reserved_close`, `pending_open_units`).
+  - The mechanical arm reports no time exit due: `MechanicalEngine.exit_due`, a slice that reaches 367 days by
+    23:59 New York today, or a close already working.
+  - The momentum sleeve's `rebalance_due` is false: this month's rebalance is recorded as done. On the first trading
+    day before it starts, while a rebalance carries, and in a month without a usable plan, it is due.
+  - A name not held, an engine not running, or an error in the test reads as "something may wait".
+- **The card when the test passes:** source "Alpaca quotes, nothing due", ending "...; held only by the mechanical
+  arm, with no order, rebalance or exit due on it this session: only its valuation waits". Otherwise the old red
+  "Alpaca quotes" card goes out, as it does in every process with no test installed (the lab).
+- **Once a symbol a day, with escalation.** A nothing-due gap is re-tested while it lasts. If something falls due the
+  same day, the red card goes out once.
+- **Digest:** the grey note reads "no quote for MSB, nothing due on it"; any other "Alpaca quotes" card stays red.
+- **Tests:** `tests/test_quote_gap.py`, 19 cases:
+  - every red path;
+  - both sleeves together;
+  - the engines' due checks, including the 367-day boundary and a New York date at the turn of the year;
+  - the price source's two cards and the escalation;
+  - a failing test;
+  - the session wiring.
+
+  Plus a Digest test in `test_dashboard.py`.
+
 ### 2026-12-09 (late night) — Wide quotes: one card a day, a grey note on the Digest
 
 The Digest's only red item was "Data gap (main): Main book: data missing (Quote quality), 7 cards". The human asked

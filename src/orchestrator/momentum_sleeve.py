@@ -290,6 +290,14 @@ class MomentumSleeve:
     def working(self) -> int:
         return len(self._working)
 
+    def rebalance_due(self, now: datetime) -> bool:
+        """True unless this month's rebalance is recorded as done: on a
+        rebalance day, while a started rebalance carries, and when the month
+        has no usable plan yet, the sleeve may still trade any name it holds
+        (the quote-gap test, human ruling 2026-12-09, late night)."""
+        month = now.astimezone(NY).strftime("%Y-%m")
+        return not (self._state.month == month and self._state.done)
+
     def held(self) -> dict[str, Decimal]:
         """symbol -> quantity the gate holds in this sleeve."""
         return {
