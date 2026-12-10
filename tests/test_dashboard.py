@@ -243,8 +243,8 @@ def test_head_is_answered_without_a_body(server):
 
 
 def test_only_the_pages_exist_and_the_handler_has_no_write_method():
-    assert set(pages.PAGES) == {"/", "/guide", "/experiments", "/home", "/report-card", "/plan", "/trades", "/returns", "/momentum", "/learning",
-                                "/health", "/more"}
+    assert set(pages.PAGES) == {"/", "/guide", "/experiments", "/home", "/report-card", "/plan", "/trades", "/case",
+                                "/returns", "/momentum", "/learning", "/health", "/more"}
     for name in ("do_POST", "do_PUT", "do_PATCH", "do_DELETE"):
         assert getattr(web.Handler, name) is web.Handler._refuse
 
@@ -655,18 +655,18 @@ def test_each_account_joins_the_spy_line_at_its_own_start():
     assert html.count('class="startlabel"') == 2 and f"Live {d[4]:%b} {d[4].day}" in html
 
 
-def test_today_tells_each_trade_and_what_live_did_not_copy(site):
+def test_today_says_nothing_set_up_only_when_no_trade_was_entered(site):
+    """Human instruction 2026-12-10: each trade is told once, on the timeline;
+    the line above it says only that nothing set up."""
     sources, _ = site
     paper = sources.ledger("ai-trader")
     rows = views.trades(paper, sources.ledger("live-mirror"))
-    opened = [i.text for i in dg.today_sentences(rows, None, DAYS[30])]
-    assert opened[0].startswith("10:00: bought the XLE fund, on a break out of its opening range. Why: energy breakout")
-    assert "Closed" not in opened[0] and "Still open" not in opened[0]
-    assert opened[1] == "The live account did not copy XLE, because the copy would have been more than 5 minutes late."
-    closed = [i.text for i in dg.today_sentences(rows, None, DAYS[31])]
-    assert closed == [f"Closed the XLE fund at its profit target (bought {DAYS[30]:%a %b %d}): +$50.00, "
-                      "+0.50 per unit of risk."]
+    assert dg.today_sentences(rows, None, DAYS[30]) == []                     # an entry: the timeline tells it
+    assert [i.text for i in dg.today_sentences(rows, None, DAYS[31])] == ["No new trades: nothing set up."]
     assert [i.text for i in dg.today_sentences(rows, None, DAYS[10])] == ["No trades: nothing set up."]
+    watched = views.PlanDay(DAYS[10], triggers=[{"symbol": "LLY"}, {"symbol": "QQQ"}])
+    assert [i.text for i in dg.today_sentences(rows, watched, DAYS[10])] == [
+        "No trades: nothing set up. The plan watched 2 setups; none led to a trade."]
 
 
 def test_tomorrow_reads_the_evening_draft_in_words():
@@ -745,12 +745,13 @@ def test_the_timeline_tells_the_session_in_order_with_green_and_red_only_for_res
     # the entry day: bought, and the live account's skip at its own time
     opened = dg.timeline(rows, None, live, DAYS[30])
     assert [(ev.when, ev.text) for ev in opened] == [
-        ("10:00", "Bought the XLE fund, on a break out of its opening range."),
+        ("10:00", "Bought the XLE fund, on a break out of its opening range. Why: energy breakout."),
         ("10:00", "The live account did not copy XLE: the copy would have been more than 5 minutes late.")]
     # the exit day: green for a win, per unit of risk, never "R"
     closed = dg.timeline(rows, None, live, DAYS[31])
     assert [(ev.text, ev.tone) for ev in closed] == [
-        ("The XLE fund closed at its profit target: +0.50 per unit of risk.", "up")]
+        (f"The XLE fund (bought {DAYS[30]:%a %b} {DAYS[30].day}) closed at its profit target: "
+         "+0.50 per unit of risk.", "up")]
 
 
 def test_the_timeline_keeps_the_newest_count_and_says_how_many_more(site):
@@ -1095,3 +1096,95 @@ def test_the_letter_and_the_experiments_import_no_prompt_engine_or_sizing_code()
                 assert m.split(".")[0] in allowed_roots, (name, m)
                 if m.startswith("lab."):
                     assert m in ("lab.goals", "lab.twins"), (name, m)
+
+
+# -- trade library: story cards and the case file (human rulings 2026-12-10) -----------------
+
+def _with_library(sources, review=None):
+    """Write the fixture's case files the way the AI trader's unit does."""
+    from lab import library
+
+    paper, live = sources.ledger("ai-trader"), sources.ledger("live-mirror")
+    journal = [review] if review else []
+    grades = [{"idea_id": f"{DAYS[30]}-10:45-PANW", "day": DAYS[30].isoformat(), "scan": "10:45", "symbol": "PANW",
+               "status": "refused", "reason": "concentration", "thesis": "cyber spend; a second bet", "direction": "long",
+               "instrument": "stock", "excess": -2.5, "return_pct": -1.5, "spy_pct": 1.0, "sessions": 5,
+               "resolved": DAYS[35].isoformat()}]
+    library.sync(sources.root / "data-lab" / "ai-trader", library.build(paper, live, journal, grades))
+
+
+REVIEW = {"account": "ai-trader", "decision_id": "p1", "kind": "trade", "process": "right_reason",
+          "lesson": "Take opening-range breaks in energy when the sector leads the open.", "expected": "a break",
+          "actual": "it ran", "post_mortem": "The break held.", "written_at": DAYS[32].isoformat()}
+
+
+def test_trades_are_story_cards_with_the_lesson_the_live_copy_and_the_case_link(server, site):
+    sources, _ = site
+    _with_library(sources, REVIEW)
+    status, html = _get(server, "/trades")
+    assert status == 200 and "<ol class='story'>" in html
+    assert "Why:</b> energy breakout." in html and "Closed at its profit target" in html
+    assert "Take opening-range breaks in energy" in html and "right for the right reason" in html
+    assert "Live: not copied" in html and "href='/case?id=p1'" in html
+    assert "class='tdot up'" in html                       # green for a closed win, nothing else coloured
+
+
+def test_before_the_library_is_written_the_cards_show_what_the_ledger_holds(server):
+    status, html = _get(server, "/trades")
+    assert status == 200 and "energy breakout" in html and "Lesson:" not in html
+    _, ideas = _get(server, "/trades?show=ideas")
+    assert "from its next session start" in ideas
+
+
+def test_the_case_page_shows_every_part_and_reads_only_a_folder_name(server, site):
+    sources, _ = site
+    _with_library(sources, REVIEW)
+    status, html = _get(server, "/case?id=p1")
+    assert status == 200
+    for heading in ("XLE: AI trader trade", "Before the trade", "Fills", "Exit", "Live copy", "Post-mortem",
+                    "The record as written"):
+        assert heading in html, heading
+    assert "+0.50R" in html and "Take opening-range breaks" in html
+    assert FAKE_WEBHOOK not in html and "/api/webhooks/" not in html      # scrubbed like every page
+    # a path is never read: the parameter is refused, the page says there is no such case
+    for bad in ("../ledger.jsonl", "..", ".hidden", "p1/../p1", "%2e%2e"):
+        status, page = _get(server, "/case?id=" + bad)
+        assert status == 200 and "No such case file" in page, bad
+    assert sources.library_case("../ai-trader") == [] and sources.library_case("") == []
+
+
+def test_ideas_not_taken_and_the_main_book_have_their_own_views(server, site):
+    sources, feed = site
+    _with_library(sources)
+    _, ideas = _get(server, "/trades?show=ideas")
+    assert "PANW" in ideas and "not taken: concentration" in ideas and "-2.50 points against SPY" in ideas
+    assert f"href='/case?id=idea-{DAYS[30]}-1045-PANW'" in ideas
+    _, case_page = _get(server, f"/case?id=idea-{DAYS[30]}-1045-PANW")
+    assert "PANW: Idea not taken" in case_page and "Graded at its horizon" in case_page
+    planted = dict(feed, learning=dict(feed.get("learning") or {}, main_cases=[
+        {"decision_id": "d1", "symbol": "CELH", "source": "form4_insiders", "direction": "long", "confidence": 60,
+         "opened": "2026-09-16", "resolved_at": "2026-11-20", "thesis": "insider cluster; recovery", "excess": 124.2,
+         "actual": "CELH rallied", "process": "right_reason", "lesson": "Buy insider clusters into deep discounts."}]))
+    sources.feed_path.write_text(json.dumps(planted, default=str), encoding="utf-8")
+    _, main = _get(server, "/trades?show=main")
+    assert "CELH" in main and "+124.20 points" in main and "Buy insider clusters" in main
+
+
+def test_the_feed_joins_main_book_post_mortems_to_their_decision_records(tmp_path):
+    from learning.journal import Entry
+
+    audit = tmp_path / "audit.jsonl"
+    audit.write_text("\n".join(json.dumps(r) for r in [
+        {"kind": "decision", "decision_id": "d1", "recorded_at": "2026-09-16T13:40:27Z",
+         "signal": {"source_id": "form4_insiders"}, "research": {"tickers": ["CELH"], "direction": "long",
+                                                                 "confidence": 60},
+         "gate": {"order": {"symbol": "CELH"}}},
+        {"kind": "fill", "decision_id": "d1"}]) + "\n", encoding="utf-8")
+    entry = Entry(decision_id="d1", account="main", strategy="judged", kind="trade", resolved_at="2026-11-20",
+                  thesis="insider cluster", expected="", actual="", excess=124.2, process="right_reason",
+                  lesson="Buy insider clusters into deep discounts.")
+    decline = Entry(decision_id="d2", account="main", strategy="judged", kind="decline", resolved_at="2026-11-20",
+                    thesis="", expected="", actual="", excess=1.0, process="right_reason")
+    [case] = feed_mod.main_cases([entry, decline], audit)
+    assert case["symbol"] == "CELH" and case["source"] == "form4_insiders" and case["opened"] == "2026-09-16"
+    assert case["lesson"].startswith("Buy insider") and case["excess"] == 124.2

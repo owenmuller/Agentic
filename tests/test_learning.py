@@ -88,7 +88,8 @@ def case(excess=-1.6, kind="trade", own=-1.6, market=0.0, **extra):
 
 
 ANSWER = {"cause": "reason", "setup": "earnings_drift", "catalyst": "earnings", "expected": "a drift up",
-          "actual": "it faded", "post_mortem": "Bought a gap that was already priced."}
+          "actual": "it faded", "post_mortem": "Bought a gap that was already priced.",
+          "lesson": "Skip earnings-drift longs bought after a gap already priced the report."}
 
 
 def test_vocabulary_entry_tag_reads_direction_and_the_opening_gap():
@@ -117,8 +118,38 @@ def test_the_parser_records_reason_and_lets_only_code_call_luck():
     # where SPY's move dwarfs the stock's own move, code records luck whatever the model said
     assert writer.parse(case(excess=-0.1, own=-0.1, market=-1.7), ANSWER).process == "wrong_luck"
     assert writer.parse(case(), {**ANSWER, "cause": "unclear"}).process == "unclear"
-    for bad in ({**ANSWER, "setup": "vibes"}, {**ANSWER, "catalyst": "moon"}, {**ANSWER, "post_mortem": ""}, None):
+    # a catalyst's name in the setup slot reads as the setup it names (2026-12-10)
+    assert writer.parse(case(), {**ANSWER, "setup": "government_contract"}).tags["setup"] == "contract_award"
+    assert writer.parse(case(), {**ANSWER, "setup": "insider_buying"}).tags["setup"] == "insider_cluster"
+    assert set(writer.SETUP_FROM_CATALYST.values()) <= set(vocabulary.SETUPS)
+    for bad in ({**ANSWER, "setup": "vibes"}, {**ANSWER, "catalyst": "moon"}, {**ANSWER, "post_mortem": ""},
+                {**ANSWER, "setup": "earnings"},
+                {**ANSWER, "lesson": " "}, None):
         assert writer.parse(case(), bad) is None
+
+
+def test_the_lesson_is_the_models_one_sentence_and_codes_when_luck_decided():
+    """Human ruling 2026-12-10, item 5."""
+    entry_ = writer.parse(case(), ANSWER)
+    assert entry_.lesson == ANSWER["lesson"] and writer.lesson_ok(entry_)
+    # luck: code writes it, whatever the model said
+    luck = writer.parse(case(excess=-0.1, own=-0.1, market=-1.7), {**ANSWER, "lesson": "Buy more gaps."})
+    assert luck.lesson == writer.LUCK_LESSON and writer.lesson_ok(luck)
+    assert not writer.lesson_ok(writer.parse(case(), {**ANSWER, "lesson": "Too short"}))
+    assert not writer.lesson_ok(writer.parse(case(), {**ANSWER, "lesson": " ".join(["word"] * 36)}))
+    assert "at most 25 words" in writer.SYSTEM
+    # code keeps the first sentence; an abbreviation or a short opener never cuts it
+    two = writer.parse(case(), {**ANSWER, "lesson": "Skip gap-up longs after earnings. The gap priced the report."})
+    assert two.lesson == "Skip gap-up longs after earnings." and writer.lesson_ok(two)
+    first = writer.first_sentence("Avoid U.S. Steel calls into the vote. It was priced.")
+    assert first == "Avoid U.S. Steel calls into the vote."
+    assert writer.first_sentence("Gaps fade. Wait for the pullback.") == "Gaps fade. Wait for the pullback."
+    assert "lesson" in writer.tool()["input_schema"]["required"] and "7. lesson" in writer.SYSTEM
+    # entries written before the field read back with an empty lesson
+    from dataclasses import asdict
+
+    old = {k: v for k, v in asdict(entry_).items() if k != "lesson"}
+    assert Entry(**old).lesson == ""
 
 
 def test_the_prompt_fences_the_thesis_and_states_the_coded_facts():

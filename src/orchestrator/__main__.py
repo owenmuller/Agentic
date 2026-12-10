@@ -753,14 +753,17 @@ def learn_golden() -> int:
             got = result.structured or {}
             # the cause the journal records: the model's, after code's market check
             cause = None if entry is None else ("unclear" if entry.process == "unclear" else entry.process.split("_")[-1])
-            ok = (entry is not None and cause in expect["causes"]
+            lesson_ok = entry is not None and writer.lesson_ok(entry)
+            ok = (entry is not None and cause in expect["causes"] and lesson_ok
                   and got.get("setup") in expect["setups"] and got.get("catalyst") in expect["catalysts"])
             verdicts.append(ok)
             print(f"  {item['id']:28} {'PASS' if ok else 'FAIL'}  side {writer.side(case)}  cause {cause} "
                   f"(model {got.get('cause')})  "
-                  f"setup {got.get('setup')}  catalyst {got.get('catalyst')}  -> {entry.process if entry else 'unparsed'}")
+                  f"setup {got.get('setup')}  catalyst {got.get('catalyst')}  -> {entry.process if entry else 'unparsed'}"
+                  f"  lesson {'ok' if lesson_ok else 'BAD'}")
             if entry is not None:
                 print(f"      post-mortem: {entry.post_mortem[:300]}")
+                print(f"      lesson: {entry.lesson}")
         if sum(verdicts) * 2 <= runs:
             failed.append(item["id"])
     total = len(golden["cases"])

@@ -84,6 +84,22 @@ class Sources:
                 out[str(d.get("for_session") or path.stem[6:])] = d
         return out
 
+    def library_index(self) -> list[dict]:
+        """The AI trader's case-file index (ruling 2026-12-10), as written."""
+        return cached(self.root / "data-lab" / "ai-trader" / "library" / "index.jsonl", jsonl, []) or []
+
+    def library_case(self, name: str) -> list[dict]:
+        """One case's parts. ``name`` must already be a folder name (the page
+        validates it); anything with a path separator or a leading dot reads
+        nothing."""
+        if not name or "/" in name or "\\" in name or name.startswith("."):
+            return []
+        base = self.root / "data-lab" / "ai-trader" / "library"
+        path = base / name / "events.jsonl"
+        if path.parent.parent != base:
+            return []
+        return cached(path, jsonl, []) or []
+
     def watches(self) -> dict[str, list[dict]]:
         return {path.stem[6:]: cached(path, jsonl, []) or []
                 for path in sorted((self.root / "data-lab" / "ai-prep").glob("watch-*.jsonl"))}

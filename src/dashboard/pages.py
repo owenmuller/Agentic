@@ -7,6 +7,7 @@ validated by ``dashboard.web``) and returns HTML.
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import date, datetime, timedelta, timezone
 from html import escape
@@ -131,6 +132,13 @@ svg.ring{display:block;margin:0 auto 4px}.ringbg{fill:none;stroke:var(--grid);st
 ul.more{list-style:none;margin:0;padding:0}ul.more li{border-bottom:1px solid var(--grid)}
 ul.more li:last-child{border:0}ul.more a{display:block;padding:12px 0;color:var(--ink);text-decoration:none}
 ul.more a b{display:block;font-size:17px}ul.more a span{color:var(--ink-2);font-size:14px}
+ol.story{list-style:none;margin:8px 0 0;padding:0 0 0 16px;border-left:2px solid var(--grid)}
+ol.story>li{position:relative;margin:0 0 12px}ol.story>li>.tdot{position:absolute;left:-22px;top:14px;margin:0}
+.scard{background:var(--surface-1);border:1px solid var(--ring);border-radius:12px;padding:10px 12px}
+.scard h3{font-size:16px;margin:0 0 4px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.scard p{margin:4px 0;font-size:14px}.scard .lesson{border-left:3px solid var(--grid);padding-left:8px}
+.seg{font-size:14px;margin:0 0 10px}dl.facts{display:grid;grid-template-columns:minmax(90px,max-content) 1fr;gap:6px 12px;margin:0;font-size:14px}
+dl.facts dt{color:var(--ink-2)}dl.facts dd{margin:0;overflow-wrap:anywhere}
 .dcard{margin:10px 0}.dcard p{margin:0 0 10px}.dcard p:last-child{margin-bottom:0}
 .dcard h2{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:19px;margin:0 0 10px}
 .dcard h2 a{font-size:14px;font-weight:400;color:var(--ink-2)}
@@ -690,14 +698,173 @@ def plan(src: views.Sources, q: dict, now: datetime) -> str:
     return layout("/plan", "Plan and thesis", "".join(out), feed, now)
 
 
-# -- d. Trades -------------------------------------------------------------------------------
+# -- d. Trades: story cards and the case file (human rulings 2026-12-10, items 14 and steps 1-2) ----
+
+PROCESS_WORDS = {"right_reason": ("right for the right reason", "b-good"), "right_luck": ("right, by luck", "b-na"),
+                 "wrong_reason": ("wrong: the thesis failed", "b-bad"), "wrong_luck": ("wrong, by luck", "b-na"),
+                 "unclear": ("unclear", "b-na")}
+SHOW = (("trades", "AI trader trades"), ("ideas", "Ideas not taken"), ("main", "Main book"))
+
+
+def _words(text: Any) -> str:
+    """snake_case as words (split and join: the web modules never call a
+    method named replace, by fence)."""
+    return " ".join(str(text or "").split("_"))
+
+
+def _part(parts: list[dict], name: str) -> Optional[dict]:
+    return next(((x.get("data") or {}) for x in parts if x.get("part") == name), None)
+
+
+def _folder(case: str) -> str:
+    from lab.library import folder
+
+    return folder(case)
+
+
+def _review_line(review: Optional[dict]) -> str:
+    if not review:
+        return ""
+    words, badge = PROCESS_WORDS.get(str(review.get("process")), (str(review.get("process") or ""), "b-na"))
+    lesson = str(review.get("lesson") or "")
+    text = (f"<b>Lesson:</b> {e(lesson)}" if lesson else
+            "<span class='muted'>No lesson: written before the lesson field.</span>")
+    return f"<p class='lesson'>{text} <span class='badge {badge}'>{e(words)}</span></p>"
+
+
+def _live_line(live: dict) -> str:
+    skip = live.get("skip")
+    if skip == "before mirroring began":
+        return "<p class='small muted'>Live: before mirroring began.</p>"
+    if skip:
+        return f"<p class='small'>Live: not copied, because {e(dg.SKIP_WORDS.get(skip, live.get('why') or skip))}.</p>"
+    copy = {"stock": "the same stock", "proxy": "its stock (a stand-in for the option)",
+            "inverse": "an inverse fund (a stand-in for the put)", "native": "the same option"}.get(
+        str(live.get("copy")), str(live.get("copy") or "a copy"))
+    result = rr(live.get("r")) if live.get("closed") else "still open"
+    return f"<p class='small'>Live: copied as {e(copy)}, {result}.</p>"
+
+
+def _when(at: datetime) -> str:
+    return f"{at:%a %b} {at.day}, {at:%H:%M}"
+
+
+def _trade_story(r: dict, parts: list[dict]) -> str:
+    closed = r["closed"] is not None
+    tone_ = dg.tone(r["r"]) if closed and r["r"] is not None else "flat"
+    setup = dg.SETUP_WORDS.get(r["setup"]) or _words(r["setup"])
+    head = f"<h3><span><b>{e(r['symbol'])}</b></span><span class='small muted'>{e(_when(r['opened']))}</span></h3>"
+    what = dg._capital(dg._what(r)) + (f", on {setup}" if setup else "") + "."
+    badges = "".join(f" <span class='badge'>{e(b)}</span>" for b in
+                     (("contrarian",) if r["contrarian"] else ()) + ((_words(r["origin"]),) if r["origin"] else ()))
+    reason = dg._reason(r["thesis"], 160)
+    under = "underlying " if r["instrument"] in ("call", "put") else ""
+    plan = (f"Plan: in at {_num(r['entry'])}, {under}stop {_num(r['stop'])}, {under}target {_num(r['target'])}"
+            + (f", {e(r['horizon'])} horizon" if r["horizon"] else "")
+            + (f", confidence {e(r['confidence'])}" if r["confidence"] is not None else "") + ".")
+    if closed:
+        how = dg.EXIT_WORDS.get(r["exit_reason"], _words(r["exit_reason"]))
+        happened = f"<p>Closed {e(how)}: {rr(r['r'])} ({usd(r['pnl'])}).</p>"
+    else:
+        happened = "<p><span class='badge b-warn'>open</span> Still open.</p>"
+    return (f"<li><i class='tdot {tone_}'></i><article class='scard'>{head}<p>{e(what)}{badges}</p>"
+            + (f"<p><b>Why:</b> {e(reason)}.</p>" if reason else "")
+            + f"<p class='small muted'>{plan}</p>{happened}{_review_line(_part(parts, 'review'))}{_live_line(r['live'])}"
+            + f"<p class='small'><a href='/case?id={e(_folder(r['pid']))}'>Full case file &rarr;</a></p></article></li>")
+
+
+def _idea_story(row: dict, parts: list[dict]) -> str:
+    pre = _part(parts, "pre_trade") or {}
+    prop = pre.get("proposal") or {}
+    refusal = pre.get("refusal") or {}
+    grade = _part(parts, "grade")
+    at = views._local_time(row.get("at")) if row.get("at") else ""
+    head = (f"<h3><span><b>{e(prop.get('symbol') or row.get('symbol'))}</b></span>"
+            f"<span class='small muted'>{e(prop.get('day') or '')} {e(prop.get('scan') or at)}</span></h3>")
+    kind = {"call": "a call option", "put": "a put option", "etf": "a fund", "stock": "shares"}.get(
+        str(prop.get("instrument")), str(prop.get("instrument") or ""))
+    lines = [f"<p>Proposed {e(prop.get('direction') or '')} through {e(kind)}; "
+             f"not taken: {e(refusal.get('reason') or prop.get('reason') or 'no reason recorded')}.</p>"]
+    reason = dg._reason(str(prop.get("thesis") or ""), 160)
+    if reason:
+        lines.append(f"<p><b>Why it was proposed:</b> {e(reason)}.</p>")
+    if grade and grade.get("excess") is not None:
+        points = float(grade["excess"])
+        made, spy = pct(_pc(grade.get("return_pct"))), pct(_pc(grade.get("spy_pct")), color=False)
+        lines.append(f"<p>At its horizon ({e(grade.get('sessions'))} session(s), to {e(grade.get('resolved'))}) the idea "
+                     f"made {made} against SPY's {spy}: {points:+.2f} points against SPY.</p>")
+    else:
+        lines.append("<p class='small muted'>Not graded yet: it is graded at its stated horizon.</p>")
+    return (f"<li><i class='tdot flat'></i><article class='scard'>{head}{''.join(lines)}"
+            f"{_review_line(_part(parts, 'review'))}"
+            f"<p class='small'><a href='/case?id={e(row.get('folder') or _folder(row['case']))}'>Full case file &rarr;"
+            f"</a></p></article></li>")
+
+
+def _pc(value: Any) -> Optional[float]:
+    """A percent figure (2.5 = 2.5%) as the fraction ``pct`` renders."""
+    try:
+        return None if value is None else float(value) / 100
+    except (TypeError, ValueError):
+        return None
+
+
+def _main_story(c: dict) -> str:
+    excess = c.get("excess")
+    tone_ = dg.tone(excess)
+    head = (f"<h3><span><b>{e(c.get('symbol') or '?')}</b></span>"
+            f"<span class='small muted'>{e(c.get('opened') or '')} to {e(c.get('resolved_at') or '')}</span></h3>")
+    source = _words(c.get("source"))
+    lines = [f"<p>A judged {e(c.get('direction') or '')} trade from {e(source)}"
+             + (f", confidence {e(c.get('confidence'))}" if c.get("confidence") is not None else "") + ".</p>"]
+    reason = dg._reason(str(c.get("thesis") or ""), 160)
+    if reason:
+        lines.append(f"<p><b>Why:</b> {e(reason)}.</p>")
+    if excess is not None:
+        lines.append(f"<p>Against SPY over its life: <span class='{tone_}'>{float(excess):+.2f} points</span>.</p>")
+    lines.append(f"<p class='small'>{e(c.get('actual') or '')}</p>")
+    return (f"<li><i class='tdot {tone_}'></i><article class='scard'>{head}{''.join(lines)}"
+            f"{_review_line(c)}</article></li>")
+
 
 def trades(src: views.Sources, q: dict, now: datetime) -> str:
     feed = src.feed()
+    show = q.get("show") or "trades"
+    seg = "<p class='seg'>" + " · ".join(
+        f"<b>{e(label)}</b>" if key == show else f"<a href='/trades?show={key}'>{e(label)}</a>"
+        for key, label in SHOW) + "</p>"
+    start, end = _d(q.get("from")), _d(q.get("to"))
+    if show == "ideas":
+        index = src.library_index()
+        opened = [r for r in index if r.get("event") == "opened" and r.get("kind") == "refused"]
+        days = [(r, _d(str(r.get("case", ""))[5:15]) or _d(r.get("at"))) for r in opened]
+        shown = [r for r, d in sorted(days, key=lambda x: str(x[0].get("at")), reverse=True)
+                 if (start is None or (d and d >= start)) and (end is None or (d and d <= end))]
+        form = (f'<form class="filters" method="get" action="/trades"><input type="hidden" name="show" value="ideas">'
+                f'<label>from<input type="date" name="from" value="{e(start or "")}"></label>'
+                f'<label>to<input type="date" name="to" value="{e(end or "")}"></label>'
+                '<button type="submit">filter</button></form>')
+        if not index:
+            body = ("<p class='muted'>The case files are written by the AI trader's unit, from its next session start. "
+                    "Ideas not taken appear here then.</p>")
+        else:
+            body = (f"<p>{len(shown)} ideas not taken (refused, or placed and never filled), each graded at its own "
+                    "horizon against SPY.</p><ol class='story'>"
+                    + "".join(_idea_story(r, src.library_case(str(r.get("folder") or ""))) for r in shown[:60]) + "</ol>"
+                    + (f"<p class='small muted'>The newest 60 of {len(shown)}; narrow the dates for the rest.</p>"
+                       if len(shown) > 60 else ""))
+        return layout("/trades", "Trades", card("Ideas not taken", seg + form + body, "trades_ideas"), feed, now)
+    if show == "main":
+        cases = list(((feed.get("learning") or {}).get("main_cases")) or [])
+        shown = [c for c in cases if (start is None or (_d(c.get("opened")) or start) >= start)
+                 and (end is None or (_d(c.get("opened")) or end) <= end)]
+        body = ("<ol class='story'>" + "".join(_main_story(c) for c in shown) + "</ol>" if shown else
+                "<p class='muted'>No closed main-book judged trade has a post-mortem yet.</p>")
+        return layout("/trades", "Trades", card("Main book: judged trades, closed", seg + body, "trades_main"),
+                      feed, now)
     rows = views.trades(src.ledger("ai-trader"), src.ledger("live-mirror"))
     setups = sorted({r["setup"] for r in rows if r["setup"]})
     instruments = sorted({r["instrument"] for r in rows if r["instrument"]})
-    start, end = _d(q.get("from")), _d(q.get("to"))
     setup = q.get("setup") if q.get("setup") in setups else ""
     instrument = q.get("instrument") if q.get("instrument") in instruments else ""
     shown = [r for r in rows if (start is None or r["opened"].date() >= start) and (end is None or r["opened"].date() <= end)
@@ -717,26 +884,118 @@ def trades(src: views.Sources, q: dict, now: datetime) -> str:
     summary = (f"<p>{len(shown)} trades shown; {len(closed)} closed with R, mean "
                f"{rr(sum(closed) / len(closed) if closed else None)}; live copies closed {len(lives)}, mean "
                f"{rr(sum(lives) / len(lives) if lives else None)}.</p>")
-    body = []
-    for r in shown:
-        live = r["live"]
-        if live.get("skip"):
-            live_cell = f"<span class='badge b-na'>not copied</span> <span class='small'>{e(live['skip'])}</span>"
-        else:
-            live_cell = (f"{e(live.get('copy'))} {e(live.get('symbol'))}<br><span class='small'>in {_num(live.get('entry'))}"
-                         f" / out {_num(live.get('exit'))}</span><br>{rr(live.get('r'))}")
-        detail = (f"<details><summary class='small'>thesis</summary><p class='small'>{e(r['thesis'])}</p>"
-                  f"<p class='small muted'>Invalidation: {e(r['invalidation'])}</p></details>")
-        body.append([f"{r['opened']:%m-%d %H:%M}", f"<b>{e(r['symbol'])}</b><div class='small muted'>{e(r['contract'] or '')}</div>",
-                     e(r["instrument"]), e(r["setup"]) + f"<div class='small muted'>{e(r['entry_mode'])} {e(r['origin'])}</div>"
-                     + ("<span class='badge'>contrarian</span>" if r["contrarian"] else ""),
-                     f"{_num(r['entry'])}<div class='small muted'>{'underlying ' if r['instrument'] in ('call', 'put') else ''}stop {_num(r['stop'])} / target {_num(r['target'])}</div>",
-                     f"{_num(r['exit'])}<div class='small muted'>{e(r['exit_reason'])}</div>" if r["closed"] else
-                     "<span class='badge b-warn'>open</span>",
-                     usd(r["pnl"]), rr(r["r"]), live_cell, detail])
-    head = ["Opened (ET)", "Symbol", "Instr.", "Setup", "Entry", "Exit", "P&L", "R", "Live copy", ""]
+    stories = "".join(_trade_story(r, src.library_case(_folder(r["pid"]))) for r in shown[:60])
+    more = (f"<p class='small muted'>The newest 60 of {len(shown)}; narrow the dates or the setup for the rest.</p>"
+            if len(shown) > 60 else "")
     return layout("/trades", "Trades", card("AI trader trades and their live copies",
-                                            form + summary + table(head, body, frozenset({6, 7})), "trades"), feed, now)
+                                            seg + form + summary + f"<ol class='story'>{stories}</ol>" + more,
+                                            "trades"), feed, now)
+
+
+def _val(value: Any) -> str:
+    if isinstance(value, (dict, list)):
+        return e(json.dumps(value, default=str, sort_keys=True))
+    return e(value)
+
+
+def _facts(pairs: list[tuple[str, Any]]) -> str:
+    rows = [(k, v) for k, v in pairs if v not in (None, "", [], {})]
+    if not rows:
+        return "<p class='muted'>Nothing recorded.</p>"
+    return "<dl class='facts'>" + "".join(f"<dt>{e(k)}</dt><dd>{_val(v)}</dd>" for k, v in rows) + "</dl>"
+
+
+def case(src: views.Sources, q: dict, now: datetime) -> str:
+    """One case file, every part, as recorded (human rulings 2026-12-10)."""
+    feed = src.feed()
+    name = q.get("id") or ""
+    parts = src.library_case(name)
+    back = "<p class='small'><a href='/trades'>&larr; Trades</a></p>"
+    if not parts:
+        return layout("/trades", "Case file", card("No such case file", back + (
+            "<p class='muted'>Choose a trade or an idea on the Trades tab. Case files are written by the AI trader's "
+            "unit at each session's start, every 15 minutes and at the close.</p>"), "case_summary"), feed, now)
+    pre = _part(parts, "pre_trade") or {}
+    plan = pre.get("plan") or {}
+    prop = pre.get("proposal") or {}
+    refusal = pre.get("refusal") or {}
+    symbol = plan.get("symbol") or prop.get("symbol") or "?"
+    kind = "AI trader trade" if plan else "Idea not taken"
+    out = [card(f"{symbol}: {kind}", back + _facts([
+        ("Case", parts[0].get("case")), ("Opened" if plan else "Proposed", plan.get("at") or refusal.get("at")),
+        ("Instrument", plan.get("instrument") or prop.get("instrument")),
+        ("Setup", plan.get("setup")), ("Origin", plan.get("origin")), ("Entry", plan.get("entry_mode")),
+        ("Horizon", plan.get("horizon") or prop.get("horizon")),
+        ("Confidence", plan.get("confidence") if plan else prop.get("confidence")),
+        ("Not taken because", refusal.get("reason")),
+        ("Parts recorded", ", ".join(dict.fromkeys(str(x.get("part")) for x in parts)))]), "case_summary")]
+    trig = pre.get("trigger") or {}
+    regime = (pre.get("plan_pass") or {}).get("regime") or trig.get("regime")
+    scan = pre.get("scan_pass") or {}
+    idea = scan.get("idea") or refusal.get("idea") or {}
+    context = pre.get("context") or {}
+    move = pre.get("move_since_public") or {}
+    before = _facts([
+        ("Thesis", plan.get("thesis") or prop.get("thesis")), ("Catalyst", plan.get("catalyst") or prop.get("catalyst")),
+        ("Invalidation", plan.get("invalidation")),
+        ("Stop", f"{plan.get('stop')} ({plan.get('stop_pct')}% away)" if plan.get("stop") else
+         (f"{prop.get('stop_pct')}% away" if prop.get("stop_pct") else None)),
+        ("Target", f"{plan.get('target')} ({plan.get('target_pct')}% away)" if plan.get("target") else
+         (f"{prop.get('target_pct')}% away" if prop.get("target_pct") else None)),
+        ("Expressed as", plan.get("expressed_as")), ("Contrarian", plan.get("contrarian_reason")),
+        ("Theme", plan.get("theme") or prop.get("theme")),
+        ("Regime call", (regime or {}).get("reasoning") if isinstance(regime, dict) else regime),
+        ("Regime inputs", (pre.get("plan_pass") or {}).get("regime_inputs")),
+        ("Trigger", trig.get("trigger")), ("Trigger fired", plan.get("trigger_detail")),
+        ("Market view (scan)", scan.get("market_view")), ("Brief arm", scan.get("brief_arm") or prop.get("brief_arm")),
+        ("Brief items it drew on", idea.get("brief_items") if isinstance(idea, dict) else None),
+        ("Intraday context", (context.get("item") or {}).get("context")),
+        ("Confirm step", (context.get("decision") or {}).get("reason")),
+        ("Move since public", move.get("status")), ("Headlines seen", move.get("first_headlines")),
+        ("Premium check", [x.get("detail") for x in pre.get("premium_check") or []]),
+        ("Moved since the prior close", f"{prop.get('moved_since_close'):+.2f}%" if isinstance(
+            prop.get("moved_since_close"), (int, float)) else None),
+        ("Search transcript", (pre.get("plan_pass") or scan).get("transcript_hash"))])
+    out.append(card("Before the trade" if plan else "The idea and its refusal", before, "case_before"))
+    fills = [x for x in parts if x.get("part") == "fill"]
+    if fills:
+        out.append(card("Fills", table(["When (ET)", "Side", "Why", "Quantity", "Price"], [
+            [e(_et(str(x.get("at") or ""))), e(x["data"].get("side")), e(x["data"].get("reason")),
+             e(x["data"].get("filled_qty")), e(x["data"].get("avg_price"))] for x in fills], frozenset({3, 4})), "case_fills"))
+    exit_ = _part(parts, "exit")
+    if exit_ is not None:
+        how = dg.EXIT_WORDS.get(str(exit_.get("reason")), _words(exit_.get("reason")))
+        out.append(card("Exit", _facts([("How", how), ("Result per unit of risk", None if exit_.get("r") is None else
+                                                         f"{exit_['r']:+.2f}R"),
+                                        ("Result", usd(exit_.get("pnl")) if exit_.get("pnl") is not None else None),
+                                        ("Risk at entry, share of the account", None if exit_.get("risk_nav_share") is None
+                                         else f"{exit_['risk_nav_share']:.2%}"),
+                                        ("Exit-rule shadow rows", len(exit_.get("exit_shadow") or []) or None)]), "case_exit"))
+    live = _part(parts, "live")
+    if live is not None:
+        out.append(card("Live copy", _facts([
+            ("Copied", "yes" if live.get("copied") else "no"), ("As", live.get("copy")),
+            ("Live result per unit of risk", None if live.get("live_r") is None else f"{live['live_r']:+.2f}R"),
+            ("Why not", live.get("why") or (live.get("reason") if not live.get("copied") else None))]), "case_live"))
+    grade = _part(parts, "grade")
+    if grade is not None:
+        out.append(card("Graded at its horizon", _facts([
+            ("Status", grade.get("status")), ("Resolved", grade.get("resolved")), ("Sessions", grade.get("sessions")),
+            ("Return", None if grade.get("return_pct") is None else f"{float(grade['return_pct']):+.2f}%"),
+            ("SPY", None if grade.get("spy_pct") is None else f"{float(grade['spy_pct']):+.2f}%"),
+            ("Against SPY", None if grade.get("excess") is None else f"{float(grade['excess']):+.2f} points")]),
+            "case_grade"))
+    review = _part(parts, "review")
+    if review is not None:
+        words = PROCESS_WORDS.get(str(review.get("process")), (review.get("process"), ""))[0]
+        out.append(card("Post-mortem", _facts([
+            ("Verdict", words), ("Lesson", review.get("lesson") or "none (written before the lesson field)"),
+            ("Expected", review.get("expected")), ("Actual", review.get("actual")),
+            ("Post-mortem", review.get("post_mortem")), ("Written", review.get("written_at"))]), "case_review"))
+    out.append(card("The record as written", "<details><summary>every part, as JSON</summary><pre>"
+                    + e("\n".join(json.dumps(x, default=str, sort_keys=True, indent=1) for x in parts))
+                    + "</pre></details>", "case_raw"))
+    return layout("/trades", f"Case file: {symbol}", "".join(out), feed, now)
 
 
 def _num(v: Optional[float]) -> str:
@@ -995,7 +1254,7 @@ def more(src: views.Sources, q: dict, now: datetime) -> str:
 
 
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
-    "/": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/returns": returns,
+    "/": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/case": case, "/returns": returns,
     "/momentum": momentum, "/learning": learning, "/health": health, "/more": more,
 }
 

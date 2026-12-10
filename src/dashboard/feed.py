@@ -221,7 +221,44 @@ def learning_section(feed: dict) -> None:
                       "promoted": l.get("promoted")}
                      for l in playbook.active(book)],
         "new_this_week": new_patterns(entries, today),
+        "main_cases": main_cases(entries, data / "audit.jsonl"),
     }
+
+
+MAIN_CASE_KEYS = ("decision_id", "resolved_at", "thesis", "expected", "actual", "post_mortem", "lesson", "process",
+                  "excess")
+
+
+def main_cases(entries: list, audit_path: Path) -> list[dict]:
+    """The main book's closed judged trades with a post-mortem, newest first,
+    for the Trades tab's story cards (human rulings 2026-12-10). The journal
+    has no symbol: each is joined to its decision record in the audit log,
+    read raw, line by line (only decision records whose id is wanted are
+    parsed). Their case folders come with the thesis checks (step 4)."""
+    wanted = {e.decision_id: e for e in entries if e.account == "main" and e.kind == "trade"}
+    decisions: dict[str, dict] = {}
+    if wanted and audit_path.exists():
+        with open(audit_path, encoding="utf-8") as handle:
+            for line in handle:
+                if '"kind":"decision"' not in line.replace(" ", ""):
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if record.get("decision_id") in wanted:
+                    decisions[record["decision_id"]] = record
+    out = []
+    for decision_id, entry in wanted.items():
+        record = decisions.get(decision_id) or {}
+        research = record.get("research") or {}
+        order = (record.get("gate") or {}).get("order") or {}
+        tickers = research.get("tickers") or []
+        out.append({**{k: getattr(entry, k) for k in MAIN_CASE_KEYS},
+                    "symbol": order.get("symbol") or (tickers[0] if tickers else None),
+                    "source": (record.get("signal") or {}).get("source_id"), "direction": research.get("direction"),
+                    "confidence": research.get("confidence"), "opened": str(record.get("recorded_at") or "")[:10]})
+    return sorted(out, key=lambda c: str(c.get("resolved_at")), reverse=True)
 
 
 def new_patterns(entries: list, today: date) -> list[dict]:

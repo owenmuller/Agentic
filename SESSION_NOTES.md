@@ -4167,6 +4167,26 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-10 (night) — Step 2: the lesson field, the case files, the Trades story cards
+
+- **Today card (human instruction):** each event told once, on the timeline: the entry carries its setup and one-line "why"; a carried-over exit says when it was bought. The separate sentences are gone. "No trades: nothing set up." (and what the plan watched) only on a day with no entry; my reading for a day with exits and no entry: "No new trades: nothing set up."
+- **Lesson field:** golden `learn-golden --runs 3`, three rounds:
+  1. 10/11 with "ONE sentence";
+  2. 8/11 with "at most 25 words";
+  3. 11/11, $0.144, once code keeps the first sentence.
+
+  Every failure in the first two was the lesson grade alone: haiku writes a rule, then a second sentence explaining it. The cause, setup and catalyst grades were unchanged.
+- **Live round trip** (`learn --limit 3`, scratch journal, the production path): it first failed 3/3. The three pending cases were contract-award declines, and haiku answered setup `government_contract` (a catalyst's name) despite the enum. Production has been failing and retrying these three every evening. After `SETUP_FROM_CATALYST`: 3 written, 0 failed, about $0.0045 each; one luck case got code's lesson, two reason cases got the model's.
+- **Lessons seen:** the model words a bought put as "short options" or "short volatility" in several lessons. It is text only and changes no rule, but it matters once lessons appear in plans (step 4). Proposed for step 4's golden: a prompt line saying a put is bought, never short.
+- **Case files** (`lab/library.py`), built from production's records into scratch, read-only:
+  - 168 cases: 83 trades and 85 ideas not taken; 772 parts, 332 index lines.
+  - Every refused idea matched its refusal row (85/85). Every trade has its scan pass or its trigger and plan pass (77 + 6).
+  - Live parts: 38 before mirroring, 12 copied (6 proxy, 6 stock), 11 kill switch, 7 premium caps, 2 no skip recorded, 1 halt, 1 leveraged fund.
+  - A second sync writes nothing.
+  - The AI trader's unit writes them from its next session start (08:40 ET); the first sync backfills every case.
+- **One writer (my reading, flagged):** the design table had the live mirror and the learning run each write their own part. Here the AI trader's unit writes every part and reads those two as files, so the live-money mirror's code is not touched.
+- **Trades tab:** story cards (why, plan, result, lesson and verdict, live copy or why not, a case link); views for ideas not taken and the main book (10 closed judged trades, joined to their decision records by the feed). The `/case?id=` page shows every part and the raw record. Its id is a folder name by whitelist; a path reads nothing (tested).
+
 ### 2026-12-10 (evening) — Rulings on the three designs; step 1 (the dashboard look) built
 
 - **Design:** `docs/design/2026-12-10-library-selfheal-ux.md` (trade library, self-healing and action inbox, UX pass). All 16 decisions ruled as recommended; recorded in CLAUDE.md § Trade Library, Self-Healing and the Dashboard Look, with the scoped n >= 20 exception noted in § Standards item 2. Build in six steps, each reported with screenshots and approved before the next.

@@ -339,6 +339,35 @@ def brief_renderer(ai_config):
     return lambda: brief.render(datasafety.production_data_dir(), evidence)
 
 
+def _library_sync(account: LabAccount, *, report_gaps: bool = False) -> None:
+    """The trade case files (human rulings 2026-12-10): rebuilt from the
+    records and appended into this account's own ``library/``. The live
+    mirror's ledger and the learning files are read as files. A failure never
+    touches trading: it is logged and carded as a data gap."""
+    from lab import library
+    from lab.account import corrected
+
+    try:
+        main = datasafety.production_data_dir()
+        live = corrected(library.read_jsonl(datasafety.lab_production_dir(LIVE) / "ledger.jsonl"))
+        journal = library.read_jsonl(main / "learning" / "journal.jsonl") if main else []
+        grades = library.read_jsonl(main / "learning" / "idea_grades.jsonl") if main else []
+        if report_gaps:
+            # once a session (at its start): the sync repeats every 15 minutes and must not repeat the card
+            missing = [what for what, rows in (("the live mirror's ledger", live), ("the learning journal", journal),
+                                               ("the idea grades", grades)) if not rows]
+            if missing:
+                datahealth.report("Trade library", f"{', '.join(missing)} read empty; those parts of the case "
+                                                   "files wait for the next sync")
+        counts = library.sync(account.data_dir, library.build(account.ledger.events(), live, journal, grades))
+        if counts["parts_written"]:
+            print(f"LAB library: {counts['parts_written']} part(s) written, {counts['new_cases']} new case(s)",
+                  flush=True)
+    except Exception as error:  # noqa: BLE001 - the case files must never stop a session
+        logging.getLogger("lab").exception("library sync failed")
+        datahealth.report("Trade library", f"the case-file sync failed: {type(error).__name__}: {error}")
+
+
 def run_session(name: str) -> int:
     """The AI trader's session: wait for the open, tick until the close."""
     import time as _time
@@ -409,6 +438,8 @@ def run_session(name: str) -> int:
             if (opens - now).total_seconds() > 8 * 3600:
                 print(f"LAB {name}: no session today (next open {opens.isoformat()})")
                 return 0
+        _library_sync(account, report_gaps=True)
+        if not clock.get("is_open"):
             if planning:
                 # the pre-market plan (ruling 2026-12-02): written before the open, at its
                 # time (09:21) - the unit starts at 09:20, so it waits for it first
@@ -442,9 +473,11 @@ def run_session(name: str) -> int:
                 guarded(trader.watch, "trigger watch")
             if _time.monotonic() - last_snapshot > 900:
                 _ai_snapshot(account, trader)
+                _library_sync(account)
                 last_snapshot = _time.monotonic()
             _time.sleep(config.ai_trader.planner.watch_seconds if planning else config.ai_trader.tick_seconds)
         _ai_snapshot(account, trader)
+        _library_sync(account)
         print(f"LAB {name}: session closed")
         # End of day (#reports; red if the kill switch is on) - ruling 2026-10-12.
         today = datetime.now(timezone.utc).astimezone(reports.NY).date()

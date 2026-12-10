@@ -33,6 +33,9 @@ class Entry:
     cost_usd: Optional[float] = None
     #: ISO date the post-mortem was written (the weekly card counts the week's)
     written_at: str = ""
+    #: one sentence to act on next time (human ruling 2026-12-10, item 5); code
+    #: writes the luck lesson; empty on entries written before the field
+    lesson: str = ""
 
     def __post_init__(self) -> None:
         if self.kind not in vocabulary.KINDS:

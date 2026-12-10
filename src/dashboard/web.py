@@ -36,6 +36,9 @@ PARAMS = {
     "range": re.compile(r"^(all|3m|1m)$"),
     "month": re.compile(r"^\d{4}-\d{2}$"),
     "channel": re.compile(r"^(urgent|reports|data|failed)?$"),
+    # a case file's folder name (lab.library.folder): never a path
+    "id": re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,79}$"),
+    "show": re.compile(r"^(trades|ideas|main)$"),
 }
 #: the time a page is rendered at (tests pin it)
 CLOCK = lambda: datetime.now(timezone.utc)  # noqa: E731

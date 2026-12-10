@@ -23,7 +23,6 @@ from dashboard import views
 NEAR_SHARE = 0.25
 DEFAULT_SPAN = 0.12
 URGENT_SHOWN = 3
-TODAY_TRADES_SHOWN = 3
 SCENARIOS_SHOWN = 3
 
 
@@ -352,53 +351,20 @@ def session_day(paper: list[dict], today: date) -> Optional[date]:
 
 
 def today_sentences(rows: list[dict], plan_day: Optional[views.PlanDay], day: date) -> list[Item]:
-    """3-5 sentences on the day: trades opened and closed (setup, one-line
-    reason, result in dollars and per unit of risk), what the live account
-    did not copy and why, or that nothing set up."""
-    opened = sorted((r for r in rows if r["opened"].date() == day), key=lambda r: r["opened"])
-    closed = sorted((r for r in rows if r.get("closed") and r["closed"].date() == day and r["opened"].date() != day),
-                    key=lambda r: r["closed"])
-    out: list[Item] = []
-    for r in opened:
-        setup = SETUP_WORDS.get(r.get("setup") or "")
-        text = f"{r['opened']:%H:%M}: bought {_what(r)}" + (f", on {setup}" if setup else "")
-        reason = _reason(r.get("thesis") or "")
-        text += f". Why: {reason}." if reason else "."
-        if r.get("closed") and r["closed"].date() == day:
-            text += f" Closed {EXIT_WORDS.get(r.get('exit_reason'), 'later')}: {_result(r)}."
-        elif not r.get("closed"):
-            text += " Still open."
-        out.append(Item(text, "/trades"))
-    for r in closed:
-        how = " ".join(x for x in ("Closed", _what(r), EXIT_WORDS.get(r.get("exit_reason"), "")) if x)
-        out.append(Item(f"{how} (bought {r['opened']:%a %b %d}): {_result(r)}.", "/trades"))
-    if len(out) > TODAY_TRADES_SHOWN:
-        extra = len(out) - TODAY_TRADES_SHOWN
-        out = out[:TODAY_TRADES_SHOWN] + [Item(f"And {extra} more on the Trades tab.", "/trades")]
-    if opened:
-        copied = [r for r in opened if not r["live"].get("skip")]
-        skipped = [r for r in opened if r["live"].get("skip") and r["live"]["skip"] != "before mirroring began"]
-        if skipped:
-            why = "; ".join(f"{r['symbol']}, because {SKIP_WORDS.get(r['live']['skip'], r['live'].get('why') or r['live']['skip'])}"
-                            for r in skipped[:2])
-            more = f" (and {len(skipped) - 2} more)" if len(skipped) > 2 else ""
-            out.append(Item(f"The live account did not copy {why}{more}.", "/trades"))
-        if copied:
-            if len(opened) == 1:
-                text = "The live account copied it."
-            elif len(copied) == len(opened):
-                text = f"The live account copied all {len(opened)}."
-            else:
-                text = f"The live account copied {len(copied)} of {len(opened)}."
-            out.append(Item(text, "/trades"))
-    if not opened and not closed:
-        text = "No trades: nothing set up."
-        triggers = plan_day.triggers if plan_day else []
-        if triggers:
-            n = len(triggers)
-            text += f" The plan watched {n} setup{'s' if n > 1 else ''}; none led to a trade."
-        out.append(Item(text, "/plan"))
-    return out
+    """The line above the timeline, only on a day with no entry: "No trades:
+    nothing set up." (with what the plan watched). Every trade, its reason,
+    its live copy or skip and its result is told once, on the timeline (human
+    instruction 2026-12-10). A day with exits but no entry reads "No new
+    trades" (my reading: the timeline still shows the exits)."""
+    if any(r["opened"].date() == day for r in rows):
+        return []
+    closes = any(r.get("closed") and r["closed"].date() == day for r in rows)
+    text = ("No new trades" if closes else "No trades") + ": nothing set up."
+    triggers = plan_day.triggers if plan_day else []
+    if triggers:
+        n = len(triggers)
+        text += f" The plan watched {n} setup{'s' if n > 1 else ''}; none led to a trade."
+    return [Item(text, "/plan")]
 
 
 TIMELINE_SHOWN = 12
@@ -488,7 +454,9 @@ def timeline(rows: list[dict], plan_day: Optional[views.PlanDay], live: list[dic
     for r in rows:
         if r["opened"].date() == day:
             setup = SETUP_WORDS.get(r.get("setup") or "")
-            add(r["opened"], f"Bought {_what(r)}" + (f", on {setup}." if setup else "."))
+            reason = _reason(r.get("thesis") or "")
+            add(r["opened"], f"Bought {_what(r)}" + (f", on {setup}." if setup else ".")
+                + (f" Why: {reason}." if reason else ""))
             lv = r.get("live") or {}
             skip = lv.get("skip")
             if skip != "before mirroring began":
@@ -502,7 +470,8 @@ def timeline(rows: list[dict], plan_day: Optional[views.PlanDay], live: list[dic
             how = EXIT_WORDS.get(r.get("exit_reason"), "")
             result = (f": {r['r']:+.2f} per unit of risk" if r.get("r") is not None else
                       f": {_money(r.get('pnl'))}" if r.get("pnl") is not None else "")
-            add(r["closed"], _capital(f"{_what(r)} closed{' ' + how if how else ''}{result}."),
+            bought = f" (bought {r['opened']:%a %b} {r['opened'].day})" if r["opened"].date() != day else ""
+            add(r["closed"], _capital(f"{_what(r)}{bought} closed{' ' + how if how else ''}{result}."),
                 tone(r["r"] if r.get("r") is not None else r.get("pnl")))
     out.sort(key=lambda ev: ev.at)
     if len(out) > TIMELINE_SHOWN:

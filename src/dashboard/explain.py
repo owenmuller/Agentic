@@ -25,10 +25,10 @@ HELP: dict[str, str] = {
         "is green when up since the start, red when down). Today runs from yesterday's close; since start runs from "
         "each account's first day. Good looks like the accounts ahead of SPY since their start, not on any single day."),
     "digest_today": (
-        "Each trade of the latest session in a sentence (what was bought, why, how it ended, with the result per "
-        "unit of risk: the gain or loss divided by what the trade stood to lose at its stop), then the whole "
-        "session as a timeline: the plans, each entry, what the live account copied or skipped, and each exit, "
-        "green for a win and red for a loss. Good looks like losses near one unit of risk or less, and some wins "
+        "The latest session as a timeline, each event told once: the plans, each entry with its one-line reason, "
+        "what the live account copied or skipped, and each exit with its result per unit of risk (the gain or "
+        "loss divided by what the trade stood to lose at its stop), green for a win and red for a loss. Good "
+        "looks like losses near one unit of risk or less, and some wins "
         "of two or more."),
     "digest_tomorrow": (
         "The plan written the evening before the next session: the market call and the top setups the AI trader "
@@ -97,9 +97,45 @@ HELP: dict[str, str] = {
         "looks like counts that fall week by week."),
     # -- Trades --
     "trades": (
-        "Every paper AI-trader trade with its plan, entry, exit and result, and the live account's copy or why it "
-        "was not copied. R is the result per unit of risk: the gain or loss divided by what the trade stood to lose "
-        "at its stop. Good looks like an average R above +0.2, with live copies close to their paper twins."),
+        "Every paper AI-trader trade as a short story: why it was bought, the plan, how it ended, the lesson the "
+        "post-mortem drew and the live account's copy or why it was not copied. R is the result per unit of risk: "
+        "the gain or loss divided by what the trade stood to lose at its stop. Good looks like an average R above "
+        "+0.2, lessons that name a setup or timing, and live copies close to their paper twins."),
+    "trades_ideas": (
+        "Ideas the AI trader proposed but did not trade: refused by a rule, or placed and never filled. Each is "
+        "graded at its own stated horizon against SPY, as if it had been taken without its stop or target. Good "
+        "looks like refused ideas that mostly lag SPY, which means the rules that refused them are earning their "
+        "keep."),
+    "trades_main": (
+        "The main book's judged trades that have closed and been reviewed: the thesis, how it did against SPY over "
+        "its life, and the post-mortem's verdict and lesson. Good looks like wins that were right for the right "
+        "reason, not by luck."),
+    "case_summary": (
+        "One decision's case file: every record kept about it, in the order it was written, and never changed "
+        "afterwards. Good looks like a case you can follow from the idea to the lesson without opening a log."),
+    "case_before": (
+        "What the AI trader had when it acted, as recorded at the time: the thesis, the plan's stop and target, "
+        "the market call, the intraday context and the news clock. Nothing here is filled in later. Good looks "
+        "like a thesis with a named reason and a plan whose target is at least twice its stop."),
+    "case_fills": (
+        "Each order that filled, with its price and quantity. Good looks like fills close to the plan's entry and "
+        "exit levels."),
+    "case_exit": (
+        "How the paper trade ended and its result per unit of risk (R: the gain or loss divided by what it stood "
+        "to lose at its stop). A stop hit where planned ends near -1R. Good looks like small losses and some wins "
+        "of +2R or more."),
+    "case_live": (
+        "The live account's copy of this trade and its own result per unit of risk, or why it was not copied. "
+        "Good looks like a live result close to the paper one."),
+    "case_grade": (
+        "The idea graded at its own stated horizon: its return and SPY's over the same sessions, and the "
+        "difference in points. Good looks like taken ideas that beat SPY and refused ones that lag it."),
+    "case_review": (
+        "The post-mortem written once the outcome was known, with a one-sentence lesson to act on next time. "
+        "Code decides whether the market or the decision decided the result, and luck teaches nothing. Good "
+        "looks like right for the right reason, and lessons that name a setup or timing."),
+    "case_raw": (
+        "Every part of the case file exactly as written, for checking a figure. Good looks like nothing missing."),
     # -- Returns --
     "returns_equity": (
         "Each account's return since its first day in the range, against SPY, QQQ (the Nasdaq-100 fund) and SPMO "
@@ -214,7 +250,7 @@ EXPERIMENTS = (
 #: the Guide tab, part (b): what each tab answers
 TABS = (
     ("Digest", "Does anything need me, and how did today go? The 30-second read."),
-    ("Guide", "What does all this mean? This page."),
+    ("Guide", "What does all this mean? The three experiments, what each tab answers, and every term defined."),
     ("Experiments", "What are we testing, how close is each decision, and what has already been decided?"),
     ("Home", "How is every account doing against SPY, and how close is each safety switch?"),
     ("Report card", "Is the AI trader meeting its five goals this month and over three months?"),
