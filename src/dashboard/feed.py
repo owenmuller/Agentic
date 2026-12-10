@@ -518,6 +518,80 @@ def alerts_section(feed: dict, days: int = 14) -> None:
     feed["alerts"] = sorted(rows, key=lambda r: r["at"], reverse=True)
 
 
+ROOT = Path(__file__).resolve().parents[2]
+EXPERIMENTS = ROOT / "config" / "experiments.yaml"
+UNLOCK_STATUS = "sizing_unlock.json"           # written by `python -m orchestrator weekly`
+LETTER_MARKER = "letter-sent-{week}"
+
+
+def _parsed_series(feed: dict) -> dict[str, dict[date, float]]:
+    return {k: _parse_series(v or {}) for k, v in (feed.get("series") or {}).items()}
+
+
+def experiments_section(feed: dict, today: date) -> None:
+    """The Experiments tab: ``config/experiments.yaml`` with each card's
+    progress from the ledgers, the feed's own sections and the weekly's
+    sizing-unlock file (read-only)."""
+    from lab.account import corrected
+
+    from dashboard import experiments
+
+    data = datasafety.production_data_dir()
+    unlock = None
+    if data is not None and (data / UNLOCK_STATUS).exists():
+        unlock = json.loads((data / UNLOCK_STATUS).read_text(encoding="utf-8"))
+    feed["experiments"] = experiments.compute(
+        experiments.load(EXPERIMENTS), series=_parsed_series(feed), momentum=feed.get("momentum") or {},
+        learning=feed.get("learning") or {}, paper=scoreboard_events("ai-trader"),
+        live=corrected(scoreboard_events("live-mirror")), unlock=unlock, today=today)
+
+
+def ruling_subjects(since: date) -> list[str]:
+    """This week's commit subjects (read-only ``git log``); the letter keeps
+    the rulings."""
+    out = subprocess.run(["git", "-C", str(ROOT), "log", f"--since={since.isoformat()} 00:00", "--format=%s"],
+                         capture_output=True, text=True, timeout=20, check=False)
+    if out.returncode != 0:
+        raise RuntimeError(f"git log failed: {out.stderr.strip()[:200]}")
+    return [line for line in reversed(out.stdout.splitlines()) if line.strip()]
+
+
+def letter_section(feed: dict, directory: Path, now: datetime, *, send: bool) -> None:
+    """The week's letter for the Digest, sent to #reports once after
+    Friday's close. Not sent while a section it reads failed (the next run
+    retries), nor by a hand run into another directory."""
+    from lab.account import corrected
+
+    from dashboard import letter, views
+
+    week = letter.monday(now.astimezone(NY).date())
+    rows = views.trades(scoreboard_events("ai-trader"), corrected(scoreboard_events("live-mirror")))
+    built = letter.build(series=_parsed_series(feed), rows=rows, learning=feed.get("learning") or {},
+                         rulings=ruling_subjects(week), experiments=(feed.get("experiments") or {}).get("active") or [],
+                         now=now)
+    marker = directory / LETTER_MARKER.format(week=built["week"])
+    failed = [x for x in feed.get("errors") or [] if x.split(":")[0] in ("board", "learning", "experiments")]
+    built["sent"] = marker.exists()
+    if send and built["final"] and not built["sent"] and not failed:
+        from execution import cards
+        from execution.alerts import Alerter
+
+        alerter = Alerter(status_path=directory / "alerts_status.json")
+        try:
+            queued = alerter.card(f"friday-letter-{built['week']}", cards.Card(
+                account="Friday letter", happened=built["title"], status=cards.GOOD,
+                lines=tuple(built["sentences"]), channel=cards.DAILY))
+        finally:
+            alerter.close()
+        if queued:
+            directory.mkdir(parents=True, exist_ok=True)
+            marker.write_text(now.isoformat(), encoding="utf-8")
+            built["sent"] = True
+        else:
+            datahealth.report(SOURCE, "the Friday letter could not be queued for #reports; the next run retries")
+    feed["letter"] = built
+
+
 def _fail(feed: dict, section: str, error: BaseException) -> None:
     message = f"{section}: {type(error).__name__}: {str(error)[:200]}"
     feed.setdefault("errors", []).append(message)
@@ -526,20 +600,26 @@ def _fail(feed: dict, section: str, error: BaseException) -> None:
 
 # -- the run ------------------------------------------------------------------------------
 
-def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None) -> Path:
-    """Compute every section and write ``feed.json`` atomically. Returns its path."""
+def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None, send_letter: bool = True) -> Path:
+    """Compute every section and write ``feed.json`` atomically. Returns its
+    path. The Friday letter is sent only by the feed of record (its default
+    directory), never by a hand run into a scratch directory."""
     directory = directory or feed_dir()
     if datasafety.in_production_tree(directory):
         raise datasafety.ProductionDataWriteRefused(f"the feed never writes a production tree ({directory})")
     now = now or datetime.now(timezone.utc)
+    send = send_letter and directory.resolve() == feed_dir().resolve()
     feed: dict = {"written_at": now.isoformat(), "market_open": market_open(now), "errors": []}
     def home() -> None:
         feed["home"] = home_rows(feed["series"], feed["board"]["rows"])
 
+    today = now.astimezone(NY).date()
     for name, step in (("board", lambda: board_section(feed, directory)), ("home", home),
                        ("kill switches", lambda: kill_section(feed)), ("momentum", lambda: momentum_section(feed)),
                        ("learning", lambda: learning_section(feed)), ("reviews", lambda: reviews_section(feed)),
-                       ("alerts", lambda: alerts_section(feed)), ("units", lambda: units_section(feed))):
+                       ("alerts", lambda: alerts_section(feed)), ("units", lambda: units_section(feed)),
+                       ("experiments", lambda: experiments_section(feed, today)),
+                       ("letter", lambda: letter_section(feed, directory, now, send=send))):
         try:
             step()
         except Exception as error:  # noqa: BLE001 - one section never blinds the others

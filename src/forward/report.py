@@ -906,10 +906,12 @@ UNLOCK_ROUND_TRIP_COST = Decimal("0.15")
 UNLOCK_BACKTEST_CI = (Decimal("0.15"), Decimal("1.20"))
 
 
-def sizing_unlock_line(
+def _unlock_values(
     awards: list[FunnelEntry], rows: dict[tuple[str, date], ForwardRow]
-) -> str:
-    """The three pre-registered conditions against the live rows, every week."""
+) -> list[float]:
+    """The pre-registered rule's live events (new, single awardee, not
+    ceiling-suspect, >= 1% of the awardee's market cap) with a next-open ->
+    t+5 excess mark."""
     live = [
         e for e in awards
         if e.gov_award is not None
@@ -919,7 +921,32 @@ def sizing_unlock_line(
         and e.gov_award.rel_mcap is not None
         and e.gov_award.rel_mcap >= Decimal("1")
     ]
-    values = _open_excess_values(live, rows, 5)
+    return _open_excess_values(live, rows, 5)
+
+
+def sizing_unlock_status(
+    entries: list[FunnelEntry], rows: dict[tuple[str, date], ForwardRow]
+) -> dict:
+    """The sizing unlock's state as plain numbers, for the dashboard's
+    Experiments tab (written to a file by the Friday weekly): the same events
+    and conditions as ``sizing_unlock_line``."""
+    awards = [e for e in entries if e.source_id == "gov_contract_awards" and e.gov_award is not None]
+    values = _unlock_values(awards, rows)
+    n = len(values)
+    gross = Decimal(str(statistics.mean(values))) if values else None
+    net = None if gross is None else gross - UNLOCK_ROUND_TRIP_COST
+    met = (n >= UNLOCK_MIN_EVENTS and net is not None and net >= UNLOCK_MIN_NET_MEAN
+           and UNLOCK_BACKTEST_CI[0] <= gross <= UNLOCK_BACKTEST_CI[1])
+    return {"n": n, "need": UNLOCK_MIN_EVENTS, "gross": None if gross is None else float(gross),
+            "net": None if net is None else float(net), "net_floor": float(UNLOCK_MIN_NET_MEAN),
+            "ci": [float(UNLOCK_BACKTEST_CI[0]), float(UNLOCK_BACKTEST_CI[1])], "met": bool(met)}
+
+
+def sizing_unlock_line(
+    awards: list[FunnelEntry], rows: dict[tuple[str, date], ForwardRow]
+) -> str:
+    """The three pre-registered conditions against the live rows, every week."""
+    values = _unlock_values(awards, rows)
     n = len(values)
     if n == 0:
         return (

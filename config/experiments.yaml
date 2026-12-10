@@ -1,0 +1,105 @@
+# The Experiments tab (human request 2026-12-09, later): one card per active
+# experiment or pending decision, and the closed ones with their verdicts.
+# The dashboard's feed computes each card's progress and status line from the
+# ledgers; this file holds only what does not change: the question, what is
+# measured, the decision rule and its date. Plain English: no term the Guide
+# tab does not define. Editing it changes the dashboard only, never a rule.
+#
+# progress kinds (computed by src/dashboard/experiments.py):
+#   sessions  - market sessions since `start`, toward `target`
+#   days      - calendar days from `start` toward `until`
+#   proxies   - call proxies the live account has closed, toward `target`
+#   unlock    - contract-award events with a 5-day result, toward `target`
+#               (written by the Friday weekly to data/sizing_unlock.json)
+#   hypotheses - cases the furthest learning-loop hypothesis has, toward `target`
+#   ruling    - the evidence is in; the decision waits on you
+
+active:
+  - id: planner
+    title: "AI trader: can planning ahead beat the market?"
+    started: 2026-12-03
+    measures: "The paper AI trader's return against SPY, and its result per unit of risk by setup, since it began planning its trades before the open."
+    rule: "First grading at 20 sessions, a real verdict at 60. Any setup with 20 closed trades and a losing average is flagged for retirement; you rule."
+    progress: {kind: sessions, start: 2026-12-03, target: 60, milestone: 20}
+
+  - id: fund_book
+    title: "Fund ideas against single names"
+    started: 2026-12-02
+    measures: "The AI trader's ideas in funds (ETFs and options on them) against its ideas in single companies, per unit of risk, in a software-only book."
+    rule: "Graded after the 20th session (the Dec 30 close); the result goes to #reports. Nothing changes without your ruling."
+    progress: {kind: sessions, start: 2026-12-02, target: 20}
+
+  - id: live_mirror
+    title: "Live mirror: does it work with real money?"
+    started: mirroring
+    measures: "The live Robinhood account's result on each trade it copied, against the same trade in the paper AI trader, and the trades it could not copy and why."
+    rule: "First grading at 20 sessions, a real verdict at 60, like every lab account."
+    progress: {kind: sessions, start: mirroring, target: 60, milestone: 20}
+
+  - id: proxy_review
+    title: "Live mirror: stock in place of a call"
+    started: 2026-11-10
+    measures: "When a call option is too expensive for the live account, it buys the stock instead. The risk under review: a stock can open far through its stop overnight, while an option can lose only what it cost."
+    rule: "Reviewed at 20 closed stand-in trades; a red card goes to #reports then, and you rule (no change, halve them overnight, or close them each evening)."
+    progress: {kind: proxies, target: 20}
+
+  - id: momentum_vs_spmo
+    title: "Momentum: can rules beat SPMO?"
+    started: 2026-10-15
+    measures: "The momentum sleeve (v1.1, 15 stocks re-ranked monthly) against SPMO, the momentum fund anyone can buy."
+    rule: "First look at 6 months, real read at 12. If v1.1 trails SPMO after 12 months, replacing the sleeve with SPMO is considered."
+    progress: {kind: days, start: 2026-10-15, until: 2027-10-15, milestone: 2027-04-15}
+
+  - id: momentum_shadows
+    title: "Momentum: does any variant beat v1.1?"
+    started: 2026-10-15
+    measures: "Software copies of v1.1 with one rule changed each (no AI veto, a wider universe, no trend filter and others), on live prices."
+    rule: "A variant replaces v1.1 only after at least 6 months ahead of it, net of modelled costs, and only with your approval."
+    progress: {kind: days, start: 2026-10-15, until: 2027-04-15}
+
+  - id: contract_awards
+    title: "Government contract awards: an edge worth sizing?"
+    started: 2026-10-06
+    measures: "Large new contract awards to a single company, worth 1% or more of its market value: the stock's move against SPY over the next 5 sessions."
+    rule: "Sizing may unlock at 25 such events if the average beats SPY by 0.40 points after costs and sits inside the backtest's range; you rule."
+    progress: {kind: unlock, target: 25}
+
+  - id: hypotheses
+    title: "Learning loop: does a proposed rule beat the live one?"
+    started: 2026-11-04
+    measures: "Rules the learning loop proposes from losing (or winning) patterns, each tracked as a shadow on cases that resolve after it was proposed."
+    rule: "A rule can be promoted at 20 cases with its advantage clear of chance, and only with your approval."
+    progress: {kind: hypotheses, target: 20}
+
+  - id: wider_stops
+    title: "Wider stops, and options against stock"
+    started: 2026-12-02
+    measures: "Replays of the AI trader's trades with stops at 1 to 2.5 times the stock's normal daily range, and of its options trades as if bought as stock."
+    rule: "Replayed on history on Dec 2 (SESSION_NOTES 2026-12-02). The live changes wait for your ruling; option risk stays at 2% a trade meanwhile."
+    progress: {kind: ruling}
+
+closed:
+  - title: "Research brief A/B (AI trader)"
+    ran: "2026-10-16 to 2026-12-02"
+    verdict: "Ended flat. The brief arm proposed fewer ideas (0.75 a pass against 1.35); per unit of risk neither arm led (-0.16 against -0.02). The brief now feeds every plan."
+  - title: "Quiver strategies"
+    ran: "2026-10-29"
+    verdict: "Failed. Lobbying growth earned 20.82% a year from 2016 (Quiver claims 27.33% from 2009) with no edge beyond its high market exposure; Congress buys could not reproduce the published result from any of 40 start dates. Both still run as software books in the Friday table."
+  - title: "Attention momentum (buying stocks after our own signals' news)"
+    ran: "2026-10-08 to 2026-10-09"
+    verdict: "Failed its pre-registered backtest: -2.42% against SPY a trade over 6,361 events. Switched off."
+  - title: "Execution test (SPY intraday, 20 sessions)"
+    ran: "2026-10-12 to 2026-11-06"
+    verdict: "Done. It proved the intraday plumbing and measured stop slippage; the AI trader's 1% stop floor stayed."
+  - title: "Public event signals (congressional trades, insider buys, 8-K filings)"
+    ran: "2026-08-18 to 2026-10-14"
+    verdict: "No edge reachable after publication. Measurement only since 2026-10-14; the congressional copy-trading control still runs."
+  - title: "Published intraday strategies"
+    ran: "2026-10-08 to 2026-10-09"
+    verdict: "Their edges decayed after publication (SPY noise-area momentum +1.9% a year after, against +17.8% before)."
+  - title: "Long/short lab account (2c)"
+    ran: "2026-10-10"
+    verdict: "Dropped before it ran: both strategies had already been measured after publication."
+  - title: "Standards text in the AI trader's prompts"
+    ran: "2026-12-08"
+    verdict: "Switched on from 2026-12-09: no worse than off on the same cases (7 of 13 against 5 of 13)."

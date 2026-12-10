@@ -4167,6 +4167,24 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-09/10 (night) — Dashboard: make it understandable ("?", Guide, Experiments, Friday letter)
+
+Human request 2026-12-09, later: read-only as always, phone-first, 390px screenshots before deploying.
+
+- **"?" on every section of every tab** (`dashboard/explain.py` `HELP`, 45 texts): two or three plain sentences each, what it is, why it matters, what good looks like. `card()` and the Digest's `_section()` now require a help key; the Digest's tiles and the Trades table became sections so they carry one too. Tested: every `<section>` on every page has its "?", every text is 2-3 sentences with "good looks like", no Digest text says "R".
+- **Guide** (`/guide`): the three experiments, what each tab answers, the glossary of 16 terms (each one sentence plus "good looks like").
+- **Experiments** (`/experiments`, `config/experiments.yaml`, `dashboard/experiments.py`, computed by the feed). Nine active cards at the build (values from the scratch feed of 2026-12-09 night):
+  - AI trader under the planner: session 5 of 60; -1.1% against SPY -1.9% since Dec 3; 2 plan trades closed, mean -0.28 per unit of risk.
+  - Fund ideas vs single names: session 6 of 20, about Dec 30.
+  - Live mirror: session 23 of 60 (from mirroring_started 2026-11-06); on the same 12 trades live -0.60 vs paper -0.58; 22 paper trades not copied.
+  - Call proxies: 6 of 20 closed; stock -0.64 vs the paper options -0.43.
+  - Momentum vs SPMO: day 56 of 365; v1.1 -0.9% vs SPMO -12.1%. Shadows: day 56 of 182; the leading variant x_thread +3.0% vs v1.1 modelled -1.2%.
+  - Contract-award sizing unlock: "? of 25" until Friday's weekly writes `data/sizing_unlock.json` (new: `orchestrator weekly` writes it beside the report's own line; `forward.report.sizing_unlock_status` shares the line's events through `_unlock_values`).
+  - Learning hypotheses: 0 of 20 (none proposed yet). Wider stops / options-as-stock: the evidence is in, waiting for the human's ruling.
+  - Closed with verdicts: the brief A/B, Quiver, attention momentum, the execution test, the public event signals, the published intraday strategies, 2c, the standards text.
+- **Friday letter** (`dashboard/letter.py`): templates, no model, percentages only, at most five sentences. Shown on the Digest (this week so far; the finished letter leads from Friday 17:00 ET). **New capability, flagged to the human: the feed now sends one card a week to #reports** (marker `letter-sent-<Monday>` in `~/dashboard-feed/`); never from a hand run into another directory, never while the board, learning or experiments section failed.
+- My readings (flagged): the letter's "what changed" names the two newest ruling commits of the week; the holiday list for estimates is hard-coded through 2027; the fund book's status counts closed AI-trader trades since Dec 2 and leaves the fund/single split to the grading run (it needs the broker's asset names).
+
 ### 2026-12-09 (late night, later) — Missing quotes nothing waits on: a grey note, decided by the session
 
 After the wide-quote change, the Digest's one red item was "Alpaca quotes: no usable quote for MSB for 15

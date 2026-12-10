@@ -518,7 +518,7 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
 ## Read-Only Dashboard (human ruling 2026-12-09)
 
 - **Strictly read-only.** No route places, halts, resumes, edits config or writes a data file.
-  - The web answers GET and HEAD on nine pages: Digest (the landing page, `/`), Home (`/home`), Report card, Plan, Trades, Returns, Momentum, Learning and Health. Every other method is 405. No file is served by path.
+  - The web answers GET and HEAD on eleven pages: Digest (the landing page, `/`), Guide (`/guide`), Experiments (`/experiments`), Home (`/home`), Report card, Plan, Trades, Returns, Momentum, Learning and Health. Every other method is 405. No file is served by path.
   - Query parameters are whitelisted by name and shape.
   - No web module opens a file to write or imports a broker. Tests: `tests/test_dashboard.py`.
 - **Two processes, split by privilege** (`src/dashboard/`):
@@ -550,10 +550,16 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
   - **Report card:** the paper AI trader's five goals for the month to date, with the "judge quarterly" note.
   - **One chart:** the live account, the AI trader and the momentum sleeve against SPY. SPY is 100 on the earliest start. Each account JOINS the SPY line at its own first day, and its start point is labelled (ruling 2026-12-09, later), so the vertical gap is its performance relative to SPY since it started.
   - **This week's lesson:** a lesson promoted, else a pattern newly flagged (flagged on today's journal but not on the journal of 7 days ago), else a hypothesis opened, all within 7 days; else "Nothing new yet."
+  - **This week so far / Friday letter** (below): at the bottom during the week; from Friday 17:00 ET to Monday the finished letter leads, under the tiles.
   - The tab never says "R" (tested).
+- **Make it understandable (human request 2026-12-09, later):**
+  - **A "?" on every section of every tab** (`dashboard/explain.py` `HELP`): tapping it shows two or three plain sentences, what the section is, why it matters and what good looks like, defining any term it uses. A section without its help key is an error (tested on every page). Static text: nothing in it reads a result.
+  - **Guide** (`/guide`): the three experiments (the AI trader: can AI planning beat the market; momentum: can rules beat SPMO; the live mirror: does it work with real money), what each tab answers, and a glossary (R, vs SPY, drawdown, kill switch, regime, trigger, setup, contrarian, chasing, shadow, proxy/stand-in, calibration, process, selection, timing, Modified Dietz), each term one sentence plus "good looks like".
+  - **Experiments** (`/experiments`): one card per active experiment or pending decision from `config/experiments.yaml` (the question, start, what is measured, the decision rule and date), with one status sentence and a progress bar toward the decision point, then the closed experiments with their verdicts. The feed computes progress (`dashboard/experiments.py`): sessions are SPY's closes from the start; proxies are the live mirror's own count (`lab.twins`); the planner's setups from the AI trader's trades; learning hypotheses from the feed; momentum from its daily line; the contract-award sizing unlock from `data/sizing_unlock.json`, written by `python -m orchestrator weekly` beside the forward report's own line (`forward.report.sizing_unlock_status`, the same events and conditions). Estimated dates skip known NYSE holidays and say "about". Editing the YAML changes the page only, never a rule.
+  - **The Friday letter** (`dashboard/letter.py`): at most five sentences from the week's facts by fixed templates, no model: the week's returns against SPY; the AI trader's closed trades (won, the average per unit of risk, how many the live account copied); what we learned (the Digest's lesson rule); what changed (this week's ruling commits, the two newest, from `git log`); the next decision due (Experiments). Percentages only. The feed computes it on every run for the Digest and **sends it once a week to #reports**, at its first run from Friday 17:00 ET (through the weekend if a run fails), marked `letter-sent-<Monday>` in the feed's directory. Not sent while the board, learning or experiments section failed (the next run retries), nor by a hand run into any directory but the feed's own. This is the feed's only outbound card besides its data cards.
 - **Access:** over Tailscale only (`tailscale serve` to the localhost port; never Funnel). No firewall port is opened. Install: `ops/dashboard/SETUP.md`; the human runs every sudo step.
 - **Golden:** Home's since-start, vs-SPY and max-drawdown figures are the Friday board's own rows. Today and month to date use the goals scorecard's window functions on the same series (`test_every_home_number_matches_the_friday_scoreboard`, `test_home_month_to_date_matches_the_goals_card`).
-- **For the human only:** nothing outside `src/dashboard/` imports it, and the goals fence admits only its feed.
+- **For the human only:** nothing outside `src/dashboard/` imports it, and the goals fence admits only its feed and the two builders the feed calls (Experiments, the letter), which import no prompt, engine or sizing code (tested).
 
 ## Market Calendar (sweep 2026-11-10)
 

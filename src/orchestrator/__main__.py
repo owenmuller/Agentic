@@ -1307,6 +1307,7 @@ def _attribution_text(checks) -> str:
                     shadow_closes=shadows,
                 )
             )
+            _write_unlock_status(checks.audit.path.parent, entries, rows, generated_at)
         except Exception as error:  # noqa: BLE001 - a report without it beats no report
             sections.append(f"forward returns unavailable: {error}")
         bars.close()
@@ -1325,6 +1326,26 @@ def _attribution_text(checks) -> str:
     except Exception as error:  # noqa: BLE001 - the table must never sink the report
         sections.append(f"feed spend table unavailable: {error}")
     return "\n\n".join(sections)
+
+
+UNLOCK_STATUS = "sizing_unlock.json"
+
+
+def _write_unlock_status(data_dir: Path, entries, rows, generated_at) -> None:
+    """The contract-award sizing unlock's count for the dashboard's
+    Experiments tab (human request 2026-12-09): one small file beside the
+    audit log, read by the dashboard feed as a file. The report's own line is
+    unchanged. A failed write is a data card, never a failed report."""
+    from forward.report import sizing_unlock_status
+
+    try:
+        status = dict(sizing_unlock_status(entries, rows), as_of=generated_at.isoformat())
+        tmp = data_dir / (UNLOCK_STATUS + ".tmp")
+        tmp.write_text(json.dumps(status, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, data_dir / UNLOCK_STATUS)
+    except Exception as error:  # noqa: BLE001
+        datahealth.report("sizing unlock status", f"the weekly could not write {UNLOCK_STATUS} for the dashboard "
+                                                  f"({type(error).__name__}: {error})")
 
 
 def _feed_spend_section(checks, generated_at, entries=None, rows=None) -> str:

@@ -1,7 +1,7 @@
 """The read-only dashboard (human ruling 2026-12-09).
 
 1. Strictly read-only: GET and HEAD only, every other method 405, no route
-   but the nine pages, no file served by path; no module of the web process
+   but the eleven pages, no file served by path; no module of the web process
    opens a file for writing, and the data guard refuses its writes.
 2. Never serves a key, an .env value, a webhook URL or a token.
 3. Loopback only: the server refuses any other bind address.
@@ -34,7 +34,7 @@ from lab import scoreboard as board_mod
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py", "digest.py")
+WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py", "digest.py", "explain.py", "experiments.py", "letter.py")
 
 FAKE_WEBHOOK = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyzABCDEF0123456789"
 FAKE_ANTHROPIC = "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE"
@@ -178,7 +178,19 @@ def _feed(root: Path) -> dict:
                                    for i, d in enumerate(DAYS[5:])}},
             "learning": {"journal": 3, "grades": 2, "scorecard": ["calibration: n/a"], "flagged": [],
                          "hypotheses": [], "playbook": [], "mining": ""},
-            "reviews": [{"month": "2026-11", "text": "the November review"}]}
+            "reviews": [{"month": "2026-11", "text": "the November review"}],
+            "experiments": {"active": [
+                {"id": "fund_book", "title": "Fund ideas against single names", "started": "2026-12-02",
+                 "measures": "fund ideas against single names", "rule": "graded after the 20th session",
+                 "fraction": 0.35, "count": "session 7 of 20, about Dec 30", "due": "2026-12-30", "status": ""},
+                {"id": "wider_stops", "title": "Wider stops", "started": "2026-12-02", "measures": "replays",
+                 "rule": "your ruling", "fraction": 1.0, "count": "the evidence is in",
+                 "status": "Waiting for your ruling."}],
+                "closed": [{"title": "Research brief A/B", "ran": "2026-10-16 to 2026-12-02", "verdict": "Ended flat."}]},
+            "letter": {"week": (DAYS[-1] - timedelta(days=DAYS[-1].weekday())).isoformat(), "final": False,
+                       "sent": False, "title": "Week of Dec 7",
+                       "sentences": ["This week the AI trader (paper) +0.4%, against SPY's +1.0%.",
+                                     "It closed no trades.", "No rule changed."]}}
 
 
 def _get(base: str, path: str, method: str = "GET") -> tuple[int, str]:
@@ -230,8 +242,8 @@ def test_head_is_answered_without_a_body(server):
     assert status == 200 and body == ""
 
 
-def test_only_the_nine_pages_exist_and_the_handler_has_no_write_method():
-    assert set(pages.PAGES) == {"/", "/home", "/report-card", "/plan", "/trades", "/returns", "/momentum", "/learning",
+def test_only_the_pages_exist_and_the_handler_has_no_write_method():
+    assert set(pages.PAGES) == {"/", "/guide", "/experiments", "/home", "/report-card", "/plan", "/trades", "/returns", "/momentum", "/learning",
                                 "/health"}
     for name in ("do_POST", "do_PUT", "do_PATCH", "do_DELETE"):
         assert getattr(web.Handler, name) is web.Handler._refuse
@@ -723,3 +735,248 @@ def test_the_digest_chart_is_indexed_to_100():
     assert svg.index(s) == {DAYS[0]: 100.0, DAYS[1]: pytest.approx(110.0), DAYS[2]: pytest.approx(90.0)}
     html = svg.line_chart("g", [("a", 1, svg.index(s))], fmt="index")
     assert "&quot;fmt&quot;: &quot;index&quot;" in html and "%" not in html.split("<svg", 1)[1].split("</svg>")[0]
+
+
+# -- make it understandable (human request 2026-12-09, later) --------------------------------
+
+from dashboard import experiments as ex_mod
+from dashboard import explain
+from dashboard import letter as letter_mod
+
+
+@pytest.mark.parametrize("path", list(pages.PAGES))
+def test_every_section_on_every_page_has_its_question_mark(server, path):
+    import re
+
+    _, html = _get(server, path)
+    sections = re.findall(r"<section\b[^>]*>(.*?)</section>", html, re.S)
+    assert sections, path
+    for body in sections:
+        assert '<details class="q"><summary aria-label="What is this?"' in body, (path, body[:120])
+
+
+def test_every_help_text_is_two_or_three_plain_sentences_saying_what_good_looks_like():
+    import re
+
+    for key, text in explain.HELP.items():
+        sentences = [s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z'])", text.strip()) if s]
+        assert 2 <= len(sentences) <= 3, (key, len(sentences))
+        assert "good looks like" in text.lower(), key
+    # the Digest's own help never says "R" (the Digest speaks in units of risk)
+    for key in (k for k in explain.HELP if k.startswith("digest_")):
+        assert not re.search(r"\bR\b", explain.HELP[key]), key
+
+
+def test_a_section_without_help_is_an_error_not_a_bare_section():
+    with pytest.raises(KeyError):
+        pages.card("x", "y", "no such key")
+
+
+def test_the_guide_covers_the_experiments_the_tabs_and_every_term(server):
+    _, html = _get(server, "/guide")
+    for title in ("can AI planning beat the market", "can rules beat SPMO", "does it work with real money"):
+        assert title in html
+    for _, name in pages.NAV:
+        assert f">{name}</a></dt>" in html
+    terms = [t for t, _, _ in explain.GLOSSARY]
+    for want in ("R (result per unit of risk)", "vs SPY", "Drawdown", "Kill switch", "Regime", "Trigger", "Setup",
+                 "Contrarian", "Chasing", "Shadow", "Proxy / stand-in", "Calibration", "Process", "Selection",
+                 "Timing", "Modified Dietz"):
+        assert want in terms
+    assert html.count("Good looks like:") == len(explain.GLOSSARY)
+
+
+def test_the_experiments_page_shows_each_card_with_its_bar_and_the_closed_verdicts(server):
+    _, html = _get(server, "/experiments")
+    assert "Fund ideas against single names" in html and "session 7 of 20, about Dec 30" in html
+    assert 'aria-valuenow="35"' in html and 'class="full"' in html and "Waiting for your ruling." in html
+    assert "Closed, with their verdicts" in html and "Ended flat." in html
+
+
+def test_the_digest_shows_the_week_so_far_and_leads_with_the_finished_letter(server, site):
+    _, html = _get(server, "/")
+    body = _digest_body(html)
+    assert "This week so far" in body and "It closed no trades." in body
+    assert body.index("This week so far") > body.index("Nothing new yet.")
+    sources, feed = site
+    feed = dict(feed, letter=dict(feed["letter"], final=True, sent=True))
+    sources.feed_path.write_text(json.dumps(feed, default=str), encoding="utf-8")
+    _, html = _get(server, "/")
+    body = _digest_body(html)
+    assert "Friday letter" in body and "sent to #reports" in body
+    assert body.index("Friday letter") < body.index("Since each start, against SPY")
+
+
+# -- the experiments' progress ----------------------------------------------------------------
+
+def _paper_with_trigger_trades() -> list[dict]:
+    d = DAYS[-3]
+    rows = []
+    for i, (setup, sell) in enumerate((("orb", "110"), ("orb", "95"), ("vwap_gap", "105"))):
+        pid = f"t{i}"
+        rows += [
+            {"at": _stamp(d, 15), "event": "position_opened", "pid": pid, "symbol": "XLE", "instrument": "etf",
+             "setup": setup, "entry_mode": "trigger", "stop": "95.00", "target": "110.00"},
+            {"at": _stamp(d, 15), "event": "settled", "pid": pid, "side": "buy", "filled_qty": "10",
+             "avg_price": "100", "symbol": "XLE", "instrument": "etf", "reason": "entry"},
+            {"at": _stamp(d, 18), "event": "settled", "pid": pid, "side": "sell", "filled_qty": "10",
+             "avg_price": sell, "symbol": "XLE", "instrument": "etf", "reason": "target"},
+            {"at": _stamp(d, 18), "event": "position_closed", "pid": pid, "symbol": "XLE", "reason": "target"}]
+    return rows
+
+
+def _compute(config, **kw):
+    series = {"spy": SPY, "ai": {d: 100000.0 * (1 + 0.001 * i) for i, d in enumerate(DAYS)}}
+    args = dict(series=series, momentum={}, learning={}, paper=[], live=_live_ledger(), unlock=None, today=DAYS[-1])
+    args.update(kw)
+    return ex_mod.compute(config, **args)["active"]
+
+
+def test_the_config_loads_and_every_active_experiment_computes_with_a_bar():
+    config = ex_mod.load(ROOT / "config" / "experiments.yaml")
+    cards = _compute(config, unlock={"n": 4, "need": 25, "net": -0.3, "net_floor": 0.4, "met": False,
+                                     "as_of": "2026-12-04T21:00:00+00:00"})
+    assert len(cards) == len(config["active"]) >= 8
+    for c in cards:
+        assert c["title"] and c["measures"] and c["rule"], c["id"]
+        assert c["fraction"] is not None and 0 <= c["fraction"] <= 1, c["id"]
+        assert "could not be computed" not in c["status"], (c["id"], c["status"])
+    by = {c["id"]: c for c in cards}
+    assert by["contract_awards"]["count"] == "4 of 25 events" and "-0.30 points" in by["contract_awards"]["status"]
+    assert by["wider_stops"]["fraction"] == 1.0 and by["wider_stops"]["status"] == "Waiting for your ruling."
+    assert by["live_mirror"]["started"] == DAYS[2].isoformat()        # the ledger's mirroring_started
+    assert {c["title"] for c in ex_mod.load(ROOT / "config" / "experiments.yaml")["closed"]} >= {
+        "Research brief A/B (AI trader)", "Quiver strategies"}
+
+
+def test_sessions_are_spy_closes_from_the_start_and_the_due_date_skips_holidays():
+    config = {"active": [{"id": "x", "title": "t", "started": DAYS[30].isoformat(), "measures": "m", "rule": "r",
+                          "progress": {"kind": "sessions", "start": DAYS[30].isoformat(), "target": 20}}]}
+    (c,) = _compute(config)
+    assert c["count"].startswith("session 10 of 20") and c["fraction"] == 0.5
+    assert ex_mod.add_sessions(date(2026, 12, 23), 2) == date(2026, 12, 28)     # Dec 25 is no session
+
+
+def test_the_unlock_card_waits_for_the_weekly_and_the_planner_counts_its_setups():
+    config = ex_mod.load(ROOT / "config" / "experiments.yaml")
+    config["active"] = [a for a in config["active"] if a["id"] in ("contract_awards", "planner")]
+    for item in config["active"]:
+        if item["id"] == "planner":
+            item["started"] = DAYS[20].isoformat()
+            item["progress"]["start"] = DAYS[20].isoformat()
+    by = {c["id"]: c for c in _compute(config, paper=_paper_with_trigger_trades())}
+    assert by["contract_awards"]["fraction"] is None
+    assert by["contract_awards"]["status"] == "The first count arrives with Friday's weekly report."
+    status = by["planner"]["status"]
+    assert "3 trades from its plans have closed" in status and "the busiest setup, orb, has 2 of the 20" in status
+
+
+def test_the_momentum_cards_read_the_since_start_line():
+    config = ex_mod.load(ROOT / "config" / "experiments.yaml")
+    config["active"] = [a for a in config["active"] if a["id"].startswith("momentum")]
+    since = {"v1.1 live": -0.0087, "SPMO": -0.1214, "SPY": -0.058, "v1.1 modelled (plan at closes)": -0.012,
+             "x_thread": 0.03, "plain_12_1": -0.11}
+    by = {c["id"]: c for c in _compute(config, momentum={"daily": {"since": since}})}
+    assert "v1.1 is -0.9% against SPMO's -12.1%: ahead of it" in by["momentum_vs_spmo"]["status"]
+    assert "The leading variant, x thread, is +3.0%" in by["momentum_shadows"]["status"]
+
+
+def test_the_unlock_status_is_the_report_lines_own_count():
+    from forward.report import sizing_unlock_status
+
+    status = sizing_unlock_status([], {})
+    assert status["n"] == 0 and status["net"] is None and status["need"] == 25 and status["met"] is False
+
+
+def test_the_weekly_writes_the_unlock_status_file(tmp_path):
+    from orchestrator import __main__ as session
+
+    session._write_unlock_status(tmp_path, [], {}, datetime(2026, 12, 11, 21, 0, tzinfo=timezone.utc))
+    data = json.loads((tmp_path / "sizing_unlock.json").read_text())
+    assert data["n"] == 0 and data["as_of"].startswith("2026-12-11")
+
+
+# -- the Friday letter ------------------------------------------------------------------------
+
+FRI_EVENING = datetime(2026, 12, 11, 22, 30, tzinfo=timezone.utc)       # 17:30 New York
+
+
+def _letter(**kw):
+    rows = views.trades(_paper_with_trigger_trades(), _live_ledger())
+    args = dict(series={"spy": SPY, "ai": {d: 100000.0 * (1 + 0.002 * i) for i, d in enumerate(DAYS)}}, rows=rows,
+                learning={}, rulings=["Ruling 2026-12-09 (night): wide quotes are one card a day; and more",
+                                      "Dashboard: the Digest tab"],
+                experiments=[{"title": "Fund ideas against single names", "count": "session 8 of 20, about Dec 30",
+                              "due": "2026-12-30"}], now=FRI_EVENING)
+    args.update(kw)
+    return letter_mod.build(**args)
+
+
+def test_the_letter_is_at_most_five_plain_sentences_from_the_weeks_facts():
+    import re
+
+    lt = _letter()
+    assert lt["final"] is True and lt["week"] == "2026-12-07" and len(lt["sentences"]) <= letter_mod.MAX_SENTENCES
+    text = " ".join(lt["sentences"])
+    assert text.startswith("This week the AI trader (paper) +") and "against SPY's" in text
+    assert "It closed 3 trades (2 won), averaging" in text
+    assert "What changed: 1 ruling: wide quotes are one card a day." in text
+    assert letter_mod.ruling_topics(["Ruling 2026-12-08: first (with a note); x", "Rulings 2026-12-09 (night): second one (cut"]) == ["second one", "first"]
+    assert "Next decision: Fund ideas against single names (session 8 of 20, about Dec 30)." in text
+    assert "Nothing new passed the learning loop's evidence bar." in text
+    assert not re.search(r"\d\s?R\b", text) and "$" not in text
+    assert letter_mod.final(datetime(2026, 12, 11, 21, 30, tzinfo=timezone.utc)) is False      # 16:30 Friday
+
+
+def test_the_letter_is_sent_once_after_fridays_close_and_never_by_a_hand_run(tmp_path, monkeypatch, site):
+    from execution import alerts
+
+    sources, feed = site
+    sent: list = []
+
+    class FakeAlerter:
+        def __init__(self, **kw):
+            pass
+
+        def card(self, key, card):
+            sent.append((key, card))
+            return True
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(alerts, "Alerter", FakeAlerter)
+    monkeypatch.setattr(feed_mod, "scoreboard_events", lambda account: _paper_with_trigger_trades()
+                        if account == "ai-trader" else _live_ledger())
+    monkeypatch.setattr(feed_mod, "ruling_subjects", lambda since: [])
+    directory = tmp_path / "feed"
+    for when in (FRI_EVENING, FRI_EVENING + timedelta(hours=1)):
+        f = dict(feed, errors=[])
+        feed_mod.letter_section(f, directory, when, send=True)
+    assert len(sent) == 1 and sent[0][1].channel == "DAILY" and sent[0][1].account == "Friday letter"
+    assert f["letter"]["sent"] is True and (directory / "letter-sent-2026-12-07").exists()
+    # before the close: computed for the Digest, not sent; a failed section holds it back
+    sent.clear()
+    f = dict(feed, errors=[])
+    feed_mod.letter_section(f, tmp_path / "other", FRI_EVENING - timedelta(hours=1), send=True)
+    f2 = dict(feed, errors=["board: KeyError: x"])
+    feed_mod.letter_section(f2, tmp_path / "third", FRI_EVENING, send=True)
+    feed_mod.letter_section(dict(feed, errors=[]), tmp_path / "fourth", FRI_EVENING, send=False)
+    assert sent == [] and f["letter"]["final"] is False and f2["letter"]["sent"] is False
+
+
+def test_the_letter_and_the_experiments_import_no_prompt_engine_or_sizing_code():
+    allowed_roots = {"__future__", "datetime", "re", "zoneinfo", "typing", "pathlib", "yaml", "dashboard", "lab"}
+    for name in ("letter.py", "experiments.py", "explain.py"):
+        tree = ast.parse((SRC / "dashboard" / name).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                mods = [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names]
+            elif isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            else:
+                continue
+            for m in mods:
+                assert m.split(".")[0] in allowed_roots, (name, m)
+                if m.startswith("lab."):
+                    assert m in ("lab.goals", "lab.twins"), (name, m)

@@ -13,10 +13,11 @@ from html import escape
 from typing import Any, Callable, Optional
 
 from dashboard import digest as dg
-from dashboard import svg, views
+from dashboard import explain, svg, views
 
-NAV = (("/", "Digest"), ("/home", "Home"), ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"),
-       ("/returns", "Returns"), ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"))
+NAV = (("/", "Digest"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
+       ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"), ("/returns", "Returns"),
+       ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"))
 REFRESH_SECONDS = 180
 
 #: secret shapes no page may carry, whatever a ledger holds (the web knows no
@@ -100,6 +101,21 @@ ul.goals li{display:flex;flex-wrap:wrap;gap:2px 10px;padding:7px 0;border-bottom
 .digest .plot svg text{font-size:13px}.startlabel{fill:var(--ink);font-weight:600;paint-order:stroke;stroke:var(--surface-1);stroke-width:4px;stroke-linejoin:round}
 .dot.ring{stroke:var(--surface-1);stroke-width:2}.status .note{margin:8px 0 0;font-size:13px;color:var(--ink-2)}
 .status .note a{color:var(--ink-2)}@media (max-width:560px){.digest .plot svg text{font-size:21px}}
+section.card>h2:first-child{margin-top:4px}section{position:relative}section:has(>details.q)>h2,section:has(>details.q)>.head{padding-right:40px}
+details.q>summary{position:absolute;top:8px;right:8px;width:32px;height:32px;border-radius:50%;
+border:1px solid var(--axis);color:var(--ink-2);background:var(--surface-1);font-weight:700;font-size:15px;
+display:flex;align-items:center;justify-content:center;cursor:pointer;list-style:none;user-select:none}
+details.q>summary::-webkit-details-marker{display:none}details.q>summary::marker{content:""}
+details.q[open]>summary{background:var(--ink);color:var(--surface-1);border-color:var(--ink)}
+details.q>p{margin:0 0 12px;padding:10px 12px;background:var(--page);border-radius:8px;font-size:14px;
+line-height:1.5;color:var(--ink);font-weight:400}
+.dsub{font-size:15px;font-weight:600;color:var(--ink-2);margin:0 0 8px}.dgroup{margin:10px 0}
+.dgroup>.dtiles{margin:0}
+.prog{height:10px;background:var(--grid);border-radius:5px;overflow:hidden;margin:8px 0 4px}
+.prog i{display:block;height:100%;border-radius:5px;background:var(--s1)}.prog i.full{background:var(--good)}
+.exp p{margin:6px 0}.exp .lbl{color:var(--ink-2);font-size:13px;display:block}
+.prose{font-size:16px;line-height:1.55}.prose p{margin:0 0 10px}
+dl.terms dt{font-weight:700;margin-top:12px}dl.terms dd{margin:2px 0 0}dl.terms .good{color:var(--ink-2)}
 """ + "".join(f".line.s{i}{{stroke:var(--s{i})}}.area.s{i},.bar.s{i},.sw.s{i},.dot.s{i}{{fill:var(--s{i});"
               f"background:var(--s{i})}}" for i in range(1, 9))
 
@@ -163,8 +179,16 @@ def table(head: list[str], rows: list[list[str]], numeric: frozenset = frozenset
     return f'<div class="scroll"><table><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
-def card(title: str, body: str) -> str:
-    return f'<section class="card"><h2>{e(title)}</h2>{body}</section>'
+def qmark(key: str) -> str:
+    """The "?" on a section: tapping it shows two or three plain sentences
+    (``explain.HELP``). A missing key is an error, never a section without
+    its explanation."""
+    return (f'<details class="q"><summary aria-label="What is this?" title="What is this?">?</summary>'
+            f'<p>{e(explain.HELP[key])}</p></details>')
+
+
+def card(title: str, body: str, help_key: str) -> str:
+    return f'<section class="card"><h2>{e(title)}</h2>{qmark(help_key)}{body}</section>'
 
 
 def freshness(feed: dict, now: datetime) -> str:
@@ -226,8 +250,9 @@ def _start(text: Any) -> str:
     return f"{d:%b} {d.day}" if d else "start"
 
 
-def _section(title: str, href: str, link: str, body: str) -> str:
-    return (f'<section class="dcard"><h2>{e(title)}<a href="{href}">{e(link)} &rarr;</a></h2>{body}</section>')
+def _section(title: str, href: str, link: str, body: str, help_key: str) -> str:
+    return (f'<section class="dcard"><h2>{e(title)}<a href="{href}">{e(link)} &rarr;</a></h2>{qmark(help_key)}'
+            f'{body}</section>')
 
 
 def digest(src: views.Sources, q: dict, now: datetime) -> str:
@@ -241,10 +266,11 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
     if st.red:
         n = sum(i.count for i in st.red)
         out.append(f'<section class="status bad"><div class="head">&#10007; {n} thing{"s" if n != 1 else ""} '
-                   f'need{"s" if n == 1 else ""} you</div><ul>'
+                   f'need{"s" if n == 1 else ""} you</div>{qmark("digest_status")}<ul>'
                    + "".join(f'<li><a href="{i.href}">{e(i.text)}</a></li>' for i in st.red) + f"</ul>{notes}</section>")
     else:
         out.append('<section class="status ok"><div class="head">&#10003; All systems normal</div>'
+                   f'{qmark("digest_status")}'
                    '<div class="small muted">No kill switch tripped or near, and no #urgent card or data gap from '
                    f'production in the last 24 hours. <a href="/health">Health &rarr;</a></div>{notes}</section>')
     # 2. tiles
@@ -254,7 +280,11 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
         tiles.append(f'<a class="dtile" href="{t["href"]}"><div class="lbl">{e(t["title"])}</div>{big}'
                      f'<div class="row"><span><small>Today</small>{_signed(t["today"])}</span>'
                      f'<span><small>Since {e(_start(t["start"]))}</small>{_signed(t["since"])}</span></div></a>')
-    out.append(f'<div class="dtiles">{"".join(tiles)}</div>')
+    out.append(f'<section class="dgroup"><h2 class="dsub">Where the money stands</h2>{qmark("digest_tiles")}'
+               f'<div class="dtiles">{"".join(tiles)}</div></section>')
+    letter = _letter(feed, today)
+    if letter and letter[0]:                     # the finished week's letter leads, Friday evening to Monday
+        out.append(letter[1])
     # 3. today
     paper = src.ledger("ai-trader")
     day = dg.session_day(paper, today) or today
@@ -262,7 +292,7 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
     plan_day = next((p for p in views.plan_days(paper, {}, {}) if p.day == day), None)
     sentences = dg.today_sentences(rows, plan_day, day)
     title = "Today" if day == today else f"Last session, {day:%a %b} {day.day}"
-    out.append(_section(title, "/trades", "Trades", "".join(f"<p>{e(s.text)}</p>" for s in sentences)))
+    out.append(_section(title, "/trades", "Trades", "".join(f"<p>{e(s.text)}</p>" for s in sentences), "digest_today"))
     # 4. tomorrow
     tm = dg.tomorrow(src.drafts(), today)
     if tm is None:
@@ -277,7 +307,7 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
                      + ":</p><ul class='plain'>" + "".join(f"<li>{e(s)}</li>" for s in tm["scenarios"]) + "</ul>")
         else:
             body += f"<p>No setups planned{': ' + e(tm['none_reason']) if tm['none_reason'] else '.'}</p>"
-    out.append(_section(head, "/plan", "Plan", body))
+    out.append(_section(head, "/plan", "Plan", body, "digest_tomorrow"))
     # 5. report card
     rc = dg.report_card(feed)
     if rc is None:
@@ -290,7 +320,7 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
                           for g in rc["goals"]) + "</ul>"
                 + (f"<p>{e(rc['live'])}</p>" if rc["live"] else "")
                 + "<p class='small muted'>Judge these quarterly: a month is mostly noise.</p>")
-    out.append(_section("Report card", "/report-card", "Report card", body))
+    out.append(_section("Report card", "/report-card", "Report card", body, "digest_report"))
     # 6. one chart: each account joins the SPY line at its own start
     lines, marks = dg.chart(feed.get("series") or {})
     note = ""
@@ -299,12 +329,32 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
                 + ". Each account joins the SPY line on its own first day, so the gap between a line and SPY is how "
                 "it has done against SPY since it started.</p>")
     out.append(_section("Since each start, against SPY", "/returns", "Returns",
-                        svg.line_chart("Growth of 100", lines, fmt="index", chart_id="digest", marks=marks) + note))
+                        svg.line_chart("Growth of 100", lines, fmt="index", chart_id="digest", marks=marks) + note,
+                        "digest_chart"))
     # 7. lesson
     text = dg.lesson(feed.get("learning") or {}, today)
     out.append(_section("This week's lesson", "/learning", "Learning",
-                        f"<p>{e(text)}</p>" if text else "<p class='muted'>Nothing new yet.</p>"))
+                        f"<p>{e(text)}</p>" if text else "<p class='muted'>Nothing new yet.</p>", "digest_lesson"))
+    # 8. the week so far (the finished week's letter leads instead, above)
+    if letter and not letter[0]:
+        out.append(letter[1])
     return layout("/", "Digest", f'<div class="digest">{"".join(out)}</div>', feed, now)
+
+
+def _letter(feed: dict, today: date) -> Optional[tuple[bool, str]]:
+    """The week's letter as a Digest section: (final, html). Final from
+    Friday 17:00 ET until the next Monday; before that it is the week so far.
+    None when the feed has no letter for this week."""
+    lt = feed.get("letter") or {}
+    week = _d(lt.get("week"))
+    if not lt.get("sentences") or week is None or not week <= today < week + timedelta(days=7):
+        return None
+    final = bool(lt.get("final"))
+    title = "Friday letter" if final else "This week so far"
+    sub = (f"<p class='small muted'>{e(lt.get('title'))}" + (", sent to #reports" if lt.get("sent") else "")
+           + ". Built from the week's records by fixed templates.</p>")
+    body = sub + "".join(f"<p>{e(s)}</p>" for s in lt["sentences"])
+    return final, _section(title, "/experiments", "Experiments", body, "digest_letter")
 
 
 # -- a. Home ---------------------------------------------------------------------------------
@@ -323,7 +373,8 @@ def home(src: views.Sources, q: dict, now: datetime) -> str:
         ["Account", "Today", "SPY", "Month to date", "SPY", "Since start", "SPY", "vs SPY", "Max DD"], rows,
         frozenset(range(1, 9))) + '<p class="small muted">Since start, vs SPY and max drawdown are the Friday '
         'scoreboard\'s own rows (same code). Today runs from the prior close; month to date from the last close '
-        'of the prior month; SPY over the same days. The momentum sleeve\'s line is written at 18:30 ET.</p>')
+        'of the prior month; SPY over the same days. The momentum sleeve\'s line is written at 18:30 ET.</p>',
+        "home_accounts")
     kills = []
     for k in feed.get("kill") or []:
         state = ('<span class="badge b-bad">TRIPPED</span>' if k.get("tripped") else
@@ -337,7 +388,7 @@ def home(src: views.Sources, q: dict, now: datetime) -> str:
         kills.append([e(k["label"]) + f"<div class='small muted'>{e(k.get('basis'))}</div>", state, usd(k.get("equity")),
                       usd(k.get("trip")), (pct(dist, color=False) + meter) if dist is not None else '<span class="muted">n/a</span>'])
     kill = card("Kill switches and loss limits", table(["Switch", "State", "Equity", "Trips at", "Distance"], kills,
-                                                       frozenset({2, 3, 4})))
+                                                       frozenset({2, 3, 4})), "home_kill")
     t = views.today(src.ledger("ai-trader"), now.astimezone(views.NY).date())
     regime = t["regime"]
     plan = "<p class='muted'>No plan pass today yet.</p>"
@@ -349,7 +400,8 @@ def home(src: views.Sources, q: dict, now: datetime) -> str:
                     e(x.get("instrument")), e(x.get("expires")), e(x.get("origin") or x.get("plan"))] for x in t["armed"]])
     done = ", ".join(f"{e(x.get('symbol'))} {e(x.get('outcome'))}" for x in t["done"])
     today_card = card("Today: the regime call and the armed triggers",
-                      plan + "<h3>Armed now</h3>" + armed + (f"<p class='small muted'>Done today: {done}</p>" if done else ""))
+                      plan + "<h3>Armed now</h3>" + armed + (f"<p class='small muted'>Done today: {done}</p>" if done else ""),
+                      "home_today")
     since = (now - timedelta(hours=72)).isoformat()
     urgent = [a for a in feed.get("alerts") or [] if a.get("at", "") >= since
               and ("urgent" in str(a.get("channel")).lower() or not a.get("delivered"))]
@@ -358,7 +410,7 @@ def home(src: views.Sources, q: dict, now: datetime) -> str:
         [[e(_et(a["at"])), e(a.get("source")), e(a.get("title")),
           '<span class="badge b-good">yes</span>' if a.get("delivered") else f'<span class="badge b-bad">FAILED</span> {e(a.get("reason"))}']
          for a in urgent]) + '<p class="small muted">There is no acknowledgement in the card system, so "open" here '
-        'means every #urgent card (and every failed delivery) of the last 72 hours.</p>')
+        'means every #urgent card (and every failed delivery) of the last 72 hours.</p>', "home_urgent")
     return layout("/home", "Home", accounts + kill + today_card + alerts, feed, now)
 
 
@@ -396,7 +448,7 @@ def report_card(src: views.Sources, q: dict, now: datetime) -> str:
             parts.append(f"<h3>{e(c['account'])} <span class='badge'>{met} of {judged} met</span> "
                          f"<span class='small muted'>{e(c['start'])} to {e(c['end'])}</span></h3>"
                          f"<div class='tiles'>{tiles}</div>" + (f"<ul class='small'>{extra}</ul>" if extra else ""))
-        body.append(card(label, "".join(parts)))
+        body.append(card(label, "".join(parts), "report_goals"))
     return layout("/report-card", "Report card", "".join(body), feed, now)
 
 
@@ -444,9 +496,9 @@ def plan(src: views.Sources, q: dict, now: datetime) -> str:
                     for r in refused])) if refused else "")
                 + (f"<p class='small muted'>No scenario: {e(d.get('no_scenario_reason'))}</p>"
                    if d.get("no_scenario_reason") else ""))
-        out.append(card("Evening draft", body))
+        out.append(card("Evening draft", body, "plan_draft"))
     else:
-        out.append(card("Evening draft", "<p class='muted'>No draft for this session.</p>"))
+        out.append(card("Evening draft", "<p class='muted'>No draft for this session.</p>", "plan_draft"))
     if pd.watch:
         rows = []
         for w in pd.watch:
@@ -455,7 +507,7 @@ def plan(src: views.Sources, q: dict, now: datetime) -> str:
             rows.append([e(_et(w.get("at", ""))),
                          "<br>".join(e(f if isinstance(f, str) else f.get("why") or f) for f in flags) or "<span class='muted'>none</span>",
                          e(", ".join(str(g) for g in gaps)) or "<span class='muted'>none</span>"])
-        out.append(card("Overnight watch", table(["When (ET)", "Flags", "Gaps"], rows)))
+        out.append(card("Overnight watch", table(["When (ET)", "Flags", "Gaps"], rows), "plan_watch"))
     for p in pd.passes:
         regime = views._obj(p.get("regime")) or {}
         title = "Morning update" if p.get("scan") == "morning" else f"Plan {p.get('scan')}" \
@@ -475,7 +527,7 @@ def plan(src: views.Sources, q: dict, now: datetime) -> str:
                            e(w.get("confidence")), e(w.get("origin")), f"<span class='small'>{e(w.get('reasoning'))}</span>"]
                           for w in watch if isinstance(w, dict)]) if watch else "")
                 + (f"<p class='small muted'>No trade: {e(p.get('no_trade_reason'))}</p>" if p.get("no_trade_reason") else ""))
-        out.append(card(title, body))
+        out.append(card(title, body, "plan_pass"))
     trig = table(["Trigger", "Plan", "Symbol", "Setup", "Dir", "Instrument", "Origin", "Armed", "Outcome", "Detail"],
                  [[e(t.get("tid")), e(t.get("plan")), f"<b>{e(t.get('symbol'))}</b>", e(t.get("setup")), e(t.get("direction")),
                    e(t.get("instrument")), e(t.get("origin")), e(t.get("armed")),
@@ -488,10 +540,12 @@ def plan(src: views.Sources, q: dict, now: datetime) -> str:
     for t in pd.triggers:
         counts[str(t.get("outcome"))] = counts.get(str(t.get("outcome")), 0) + 1
     summary = ", ".join(f"{v} {k}" for k, v in sorted(counts.items())) or "none"
-    out.append(card(f"Triggers ({summary}; {len(pd.refused)} refused at the plan)", trig + "<h3>Refused at the plan</h3>" + ref))
+    out.append(card(f"Triggers ({summary}; {len(pd.refused)} refused at the plan)", trig + "<h3>Refused at the plan</h3>" + ref,
+                    "plan_triggers"))
     weekly = (feed.get("board") or {}).get("refusal_lines") or []
     if weekly:
-        out.append(card("Refusals at the plan, by reason and week", "<pre>" + e("\n".join(weekly)) + "</pre>"))
+        out.append(card("Refusals at the plan, by reason and week", "<pre>" + e("\n".join(weekly)) + "</pre>",
+                        "plan_refusals"))
     return layout("/plan", "Plan and thesis", "".join(out), feed, now)
 
 
@@ -512,7 +566,7 @@ def trades(src: views.Sources, q: dict, now: datetime) -> str:
         return (f'<label>{e(name)}<select name="{e(name)}"><option value="">all</option>'
                 + "".join(f'<option{" selected" if v == chosen else ""}>{e(v)}</option>' for v in values) + "</select></label>")
 
-    form = (f'<form class="filters card" method="get" action="/trades">'
+    form = (f'<form class="filters" method="get" action="/trades">'
             f'<label>from<input type="date" name="from" value="{e(start or "")}"></label>'
             f'<label>to<input type="date" name="to" value="{e(end or "")}"></label>'
             + options("setup", setups, setup) + options("instrument", instruments, instrument)
@@ -540,7 +594,8 @@ def trades(src: views.Sources, q: dict, now: datetime) -> str:
                      "<span class='badge b-warn'>open</span>",
                      usd(r["pnl"]), rr(r["r"]), live_cell, detail])
     head = ["Opened (ET)", "Symbol", "Instr.", "Setup", "Entry", "Exit", "P&L", "R", "Live copy", ""]
-    return layout("/trades", "Trades", form + summary + table(head, body, frozenset({6, 7})), feed, now)
+    return layout("/trades", "Trades", card("AI trader trades and their live copies",
+                                            form + summary + table(head, body, frozenset({6, 7})), "trades"), feed, now)
 
 
 def _num(v: Optional[float]) -> str:
@@ -592,9 +647,10 @@ def returns(src: views.Sources, q: dict, now: datetime) -> str:
     body = (f"<p>Range: {picker}</p>"
             + card("Equity curves against SPY, QQQ and SPMO", f"<div class='grid2'>{''.join(charts)}</div>"
                    "<p class='small muted'>Each account from its own first day in the range; the benchmarks from the "
-                   "same close. The live mirror's line is time-weighted around deposits (the goals scorecard's index).</p>")
-            + card("Drawdowns", f"<div class='grid2'>{''.join(dds)}</div>")
-            + card("R distribution", hist + ("<pre>" + e("\n".join(twin)) + "</pre>" if twin else "")))
+                   "same close. The live mirror's line is time-weighted around deposits (the goals scorecard's index).</p>",
+                   "returns_equity")
+            + card("Drawdowns", f"<div class='grid2'>{''.join(dds)}</div>", "returns_drawdowns")
+            + card("R distribution", hist + ("<pre>" + e("\n".join(twin)) + "</pre>" if twin else ""), "returns_r"))
     return layout("/returns", "Returns", body, feed, now)
 
 
@@ -619,14 +675,14 @@ def momentum(src: views.Sources, q: dict, now: datetime) -> str:
     rows = [[f"<b>{e(b)}</b>" if b == "v1.1 live" else e(BOOK_LABELS.get(b, b)), pct((daily.get("today") or {}).get(b)),
              pct((daily.get("week") or {}).get(b)), pct((daily.get("since") or {}).get(b))] for b in sorted(books, key=key)]
     out.append(card(f"v1.1 against each shadow and SPMO (through {daily.get('day', 'n/a')}; started {daily.get('started', 'n/a')})",
-                    table(["Book", "Day", "Week to date", "Since start"], rows, frozenset({1, 2, 3}))))
+                    table(["Book", "Day", "Week to date", "Since start"], rows, frozenset({1, 2, 3})), "momentum_books"))
     since = {date.fromisoformat(d): v for d, v in (m.get("since") or {}).items()}
     lines = []
     for slot, book in ((1, "v1.1 live"), (2, "SPMO"), (3, "v1.1 modelled (plan at closes)")):
         pts = {d: float(v[book]) for d, v in since.items() if v.get(book) is not None}
         lines.append((BOOK_LABELS.get(book, book), slot, pts))
     out.append(card("Since start", svg.line_chart("v1.1 live, its modelled book and SPMO since the sleeve's start",
-                                                  lines, chart_id="mom")))
+                                                  lines, chart_id="mom"), "momentum_since"))
     holdings = m.get("holdings") or []
     total = sum(h.get("value") or 0 for h in holdings)
     out.append(card(f"Holdings ({len(holdings)} names, {usd(total)})", table(
@@ -635,7 +691,8 @@ def momentum(src: views.Sources, q: dict, now: datetime) -> str:
           pct(None if not h.get("value") or not h["cost"] else h["value"] / h["cost"] - 1),
           "n/a" if not total or h.get("value") is None else f"{h['value'] / total:.1%}", e(h.get("first"))]
          for h in holdings], frozenset({1, 2, 3, 4, 5}))
-        + "<p class='small muted'>Net momentum fills from the audit log, valued at the broker's price for the name.</p>"))
+        + "<p class='small muted'>Net momentum fills from the audit log, valued at the broker's price for the name.</p>",
+        "momentum_holdings"))
     plan = m.get("plan") or {}
     if plan:
         targets = views._obj(plan.get("targets")) or []
@@ -650,7 +707,8 @@ def momentum(src: views.Sources, q: dict, now: datetime) -> str:
                                 [[e(t.get("rank")), f"<b>{e(t.get('symbol'))}</b>", f"{float(t.get('weight') or 0):.1%}",
                                   e(t.get("sector"))] for t in targets if isinstance(t, dict)], frozenset({0, 2}))
                         + "<h3>Sold</h3>" + table(["Symbol", "Why"], [[e(k), e(v)] for k, v in dict(sold).items()])
-                        + "<h3>Vetoed</h3>" + table(["Symbol", "Why"], [[e(k), e(v)] for k, v in dict(vetoed).items()])))
+                        + "<h3>Vetoed</h3>" + table(["Symbol", "Why"], [[e(k), e(v)] for k, v in dict(vetoed).items()]),
+                        "momentum_plan"))
     return layout("/momentum", "Momentum sleeve", "".join(out), feed, now)
 
 
@@ -662,23 +720,23 @@ def learning(src: views.Sources, q: dict, now: datetime) -> str:
     out = [card(f"Intelligence scorecard ({lr.get('journal', 0)} journal cases, {lr.get('grades', 0)} ideas graded)",
                 "<pre>" + e("\n".join(lr.get("scorecard") or ["n/a"])) + "</pre>"
                 + ("<details><summary>detail by month</summary><pre>" + e("\n".join(lr.get("scorecard_detail") or []))
-                   + "</pre></details>" if lr.get("scorecard_detail") else ""))]
+                   + "</pre></details>" if lr.get("scorecard_detail") else ""), "learning_scorecard")]
     out.append(card("Flagged patterns", "<ul>" + "".join(f"<li>{e(f)}</li>" for f in lr.get("flagged") or [])
-                    + "</ul>" if lr.get("flagged") else "<p class='muted'>None flagged.</p>"))
+                    + "</ul>" if lr.get("flagged") else "<p class='muted'>None flagged.</p>", "learning_flagged"))
     out.append(card("Hypotheses and their shadows", table(
         ["Id", "Proposed", "Account", "Kind", "Rule", "n", "Advantage", "State"],
         [[e(h["id"]), e(h["proposed_at"][:10]), e(h["account"]), e(h["kind"]), e(h["rule"]), e(h["n"]),
           "n/a" if h.get("advantage") is None else f"{h['advantage']:+.2f} pts",
           '<span class="badge b-good">eligible</span>' if h.get("eligible") else
           '<span class="badge">ahead</span>' if h.get("ahead") else '<span class="badge b-na">behind</span>']
-         for h in lr.get("hypotheses") or []], frozenset({5, 6}))))
+         for h in lr.get("hypotheses") or []], frozenset({5, 6})), "learning_hypotheses"))
     out.append(card("Playbook", table(["Id", "Account", "Lesson", "Evidence"],
                                       [[e(p["id"]), e(p["account"]), e(p["lesson"]) + (
                                           " <span class='badge b-warn'>rule proposal</span>" if p.get("rule_proposal") else ""),
-                                        e(p.get("evidence"))] for p in lr.get("playbook") or []])))
+                                        e(p.get("evidence"))] for p in lr.get("playbook") or []]), "learning_playbook"))
     if lr.get("mining"):
         out.append(card("Pattern mining", "<details><summary>the full tally</summary><pre>" + e(lr["mining"])
-                        + "</pre></details>"))
+                        + "</pre></details>", "learning_mining"))
     reviews = feed.get("reviews") or []
     if reviews:
         months = [r["month"] for r in reviews]
@@ -686,7 +744,7 @@ def learning(src: views.Sources, q: dict, now: datetime) -> str:
         picker = " ".join(f'<a class="badge{" b-good" if m == chosen else ""}" href="/learning?month={e(m)}">{e(m)}</a>'
                           for m in months)
         text = next(r["text"] for r in reviews if r["month"] == chosen)
-        out.append(card("Monthly AI trader reviews", f"<p>{picker}</p><pre>{e(text)}</pre>"))
+        out.append(card("Monthly AI trader reviews", f"<p>{picker}</p><pre>{e(text)}</pre>", "learning_reviews"))
     return layout("/learning", "Learning", "".join(out), feed, now)
 
 
@@ -700,7 +758,7 @@ def health(src: views.Sources, q: dict, now: datetime) -> str:
     out = []
     errors = feed.get("errors") or []
     if errors:
-        out.append(card("Feed sections that failed", "<ul>" + "".join(f"<li>{e(x)}</li>" for x in errors) + "</ul>"))
+        out.append(card("Feed sections that failed", "<ul>" + "".join(f"<li>{e(x)}</li>" for x in errors) + "</ul>", "health_errors"))
     for scope in ("system", "user"):
         units = (feed.get("units") or {}).get(scope) or []
         rows = []
@@ -711,7 +769,7 @@ def health(src: views.Sources, q: dict, now: datetime) -> str:
                          e(u.get("ExecMainStartTimestamp") or u.get("LastTriggerUSec") or ""),
                          e(u.get("ExecMainExitTimestamp") or ""), e(u.get("NextElapseUSecRealtime") or "")])
         out.append(card(f"{scope.title()} units and timers", table(
-            ["Unit", "State", "Result", "Last start / trigger", "Last exit", "Next run"], rows)))
+            ["Unit", "State", "Result", "Last start / trigger", "Last exit", "Next run"], rows), "health_units"))
     channel = q.get("channel") if q.get("channel") in ("urgent", "reports", "data", "failed") else ""
     alerts = feed.get("alerts") or []
     pick = {"urgent": lambda a: "urgent" in str(a.get("channel")).lower(),
@@ -725,14 +783,66 @@ def health(src: views.Sources, q: dict, now: datetime) -> str:
         ["When (ET)", "Source", "Channel", "Card", "Delivered"],
         [[e(_et(a["at"])), e(a.get("source")), e(a.get("channel")), e(a.get("title")),
           '<span class="badge b-good">yes</span>' if a.get("delivered") else f'<span class="badge b-bad">FAILED</span> {e(a.get("reason"))}']
-         for a in shown])))
+         for a in shown]), "health_alerts"))
     gaps = [a for a in alerts if _data_gap(a)]
     out.append(card(f"Data-gap cards, last 14 days ({len(gaps)})", table(
-        ["When (ET)", "Source", "Card"], [[e(_et(a["at"])), e(a.get("source")), e(a.get("title"))] for a in gaps[:100]])))
+        ["When (ET)", "Source", "Card"], [[e(_et(a["at"])), e(a.get("source")), e(a.get("title"))] for a in gaps[:100]]), "health_gaps"))
     return layout("/health", "System health", "".join(out), feed, now)
 
 
+# -- Guide -----------------------------------------------------------------------------------
+
+def guide(src: views.Sources, q: dict, now: datetime) -> str:
+    """Plain English: the three experiments, what each tab answers, and the
+    glossary (static text from ``explain``)."""
+    feed = src.feed()
+    exps = "".join(f"<h3>{e(title)}</h3><p>{e(what)}</p><p class='small muted'>See: {e(where)}</p>"
+                   for title, what, where in explain.EXPERIMENTS)
+    answers = dict(explain.TABS)
+    tabs = "".join(f"<dt><a href='{href}'>{e(name)}</a></dt><dd>{e(answers[name])}</dd>" for href, name in NAV)
+    terms = "".join(f"<dt>{e(term)}</dt><dd>{e(what)}</dd><dd class='good'>Good looks like: {e(good)}</dd>"
+                    for term, what, good in explain.GLOSSARY)
+    body = ('<div class="prose">'
+            + card("The three experiments", exps, "guide_experiments")
+            + card("What each tab answers", f"<dl class='terms'>{tabs}</dl>", "guide_tabs")
+            + card("Glossary", f"<dl class='terms'>{terms}</dl>", "guide_glossary") + "</div>")
+    return layout("/guide", "Guide", body, feed, now)
+
+
+# -- Experiments -----------------------------------------------------------------------------
+
+def experiments(src: views.Sources, q: dict, now: datetime) -> str:
+    """One card per active experiment or pending decision (progress computed
+    by the feed from ``config/experiments.yaml`` and the ledgers), then the
+    closed ones with their verdicts."""
+    feed = src.feed()
+    data = feed.get("experiments") or {}
+    out = []
+    active = data.get("active") or []
+    if not active:
+        out.append("<p class='muted'>No experiment data in the feed yet (it is computed on the feed's next run).</p>")
+    for c in active:
+        frac = c.get("fraction")
+        bar = ("" if frac is None else
+               f'<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" '
+               f'aria-valuenow="{frac * 100:.0f}"><i class="{"full" if frac >= 1 else ""}" '
+               f'style="width:{max(frac, 0.02) * 100:.0f}%"></i></div>')
+        started = _d(c.get("started"))
+        body = (bar + (f"<p class='small muted'>{e(c.get('count'))}</p>" if c.get("count") else "")
+                + (f"<p><b>{e(c.get('status'))}</b></p>" if c.get("status") else "")
+                + f"<p><span class='lbl'>Started</span>{e(f'{started:%b} {started.day}, {started.year}' if started else 'not yet')}</p>"
+                + f"<p><span class='lbl'>What is measured</span>{e(c.get('measures'))}</p>"
+                + f"<p><span class='lbl'>How it is decided</span>{e(c.get('rule'))}</p>")
+        out.append(f'<div class="exp">{card(c.get("title") or "", body, "experiment")}</div>')
+    closed = data.get("closed") or []
+    if closed:
+        out.append(card("Closed, with their verdicts", "<dl class='terms'>" + "".join(
+            f"<dt>{e(c.get('title'))} <span class='small muted'>({e(c.get('ran'))})</span></dt><dd>{e(c.get('verdict'))}</dd>"
+            for c in closed) + "</dl>", "experiments_closed"))
+    return layout("/experiments", "Experiments", '<div class="prose">' + "".join(out) + "</div>", feed, now)
+
+
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
-    "/": digest, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/returns": returns,
+    "/": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/returns": returns,
     "/momentum": momentum, "/learning": learning, "/health": health,
 }

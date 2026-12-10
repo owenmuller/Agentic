@@ -1,7 +1,7 @@
 """The dashboard's web process: GET and HEAD only, on 127.0.0.1 only.
 
 There is no route that writes, places, halts, resumes or edits anything:
-the server knows eight page paths and serves nothing else (no file is
+the server knows its page paths (``pages.PAGES``) and serves nothing else (no file is
 served by path; there is no static directory). Every other method is 405.
 Query parameters are whitelisted by name and shape before a page sees them.
 Reached from outside only through Tailscale (``tailscale serve`` on the
