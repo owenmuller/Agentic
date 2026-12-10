@@ -768,6 +768,7 @@ def test_the_timeline_keeps_the_newest_count_and_says_how_many_more(site):
 def test_a_flat_figure_reads_unsigned():
     assert pages._signed(-0.00001) == "0.00%" == pages._signed(0.0)
     assert pages._signed(-0.0706) == '<span class="down">-7.06%</span>'
+    assert pages.rr(-0.001) == "0.00R" == pages.rr(0.0) and "down" in pages.rr(-0.6)
 
 
 def test_sparklines_and_rings_carry_their_sign_and_their_share():

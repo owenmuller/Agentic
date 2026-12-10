@@ -245,7 +245,9 @@ def usd(value: Optional[float]) -> str:
 def rr(value: Optional[float]) -> str:
     if value is None:
         return '<span class="muted">n/a</span>'
-    return f'<span class="{"up" if value > 0 else "down" if value < 0 else ""}">{value:+.2f}R</span>'
+    if abs(value) < 0.005:                       # flat reads unsigned, never a red "-0.00R"
+        return "0.00R"
+    return f'<span class="{"up" if value > 0 else "down"}">{value:+.2f}R</span>'
 
 
 def table(head: list[str], rows: list[list[str]], numeric: frozenset = frozenset()) -> str:
@@ -738,7 +740,7 @@ def _live_line(live: dict) -> str:
         return "<p class='small muted'>Live: before mirroring began.</p>"
     if skip:
         return f"<p class='small'>Live: not copied, because {e(dg.SKIP_WORDS.get(skip, live.get('why') or skip))}.</p>"
-    copy = {"stock": "the same stock", "proxy": "its stock (a stand-in for the option)",
+    copy = {"stock": "the same shares", "proxy": "its stock (a stand-in for the option)",
             "inverse": "an inverse fund (a stand-in for the put)", "native": "the same option"}.get(
         str(live.get("copy")), str(live.get("copy") or "a copy"))
     result = rr(live.get("r")) if live.get("closed") else "still open"
@@ -784,7 +786,7 @@ def _idea_story(row: dict, parts: list[dict]) -> str:
     kind = {"call": "a call option", "put": "a put option", "etf": "a fund", "stock": "shares"}.get(
         str(prop.get("instrument")), str(prop.get("instrument") or ""))
     lines = [f"<p>Proposed {e(prop.get('direction') or '')} through {e(kind)}; "
-             f"not taken: {e(refusal.get('reason') or prop.get('reason') or 'no reason recorded')}.</p>"]
+             f"not taken: {e(dg._reason(str(refusal.get('reason') or prop.get('reason') or ''), 140) or 'no reason recorded')}.</p>"]
     reason = dg._reason(str(prop.get("thesis") or ""), 160)
     if reason:
         lines.append(f"<p><b>Why it was proposed:</b> {e(reason)}.</p>")
@@ -892,6 +894,15 @@ def trades(src: views.Sources, q: dict, now: datetime) -> str:
                                             "trades"), feed, now)
 
 
+def _et_long(stamp: Any) -> Optional[str]:
+    """An ISO time as "Wed Dec 2, 14:46 ET"; anything else as it is."""
+    try:
+        at = datetime.fromisoformat(str(stamp)).astimezone(views.NY)
+    except (TypeError, ValueError):
+        return None if stamp in (None, "") else str(stamp)
+    return f"{at:%a %b} {at.day}, {at:%H:%M} ET"
+
+
 def _val(value: Any) -> str:
     if isinstance(value, (dict, list)):
         return e(json.dumps(value, default=str, sort_keys=True))
@@ -922,7 +933,7 @@ def case(src: views.Sources, q: dict, now: datetime) -> str:
     symbol = plan.get("symbol") or prop.get("symbol") or "?"
     kind = "AI trader trade" if plan else "Idea not taken"
     out = [card(f"{symbol}: {kind}", back + _facts([
-        ("Case", parts[0].get("case")), ("Opened" if plan else "Proposed", plan.get("at") or refusal.get("at")),
+        ("Case", parts[0].get("case")), ("Opened" if plan else "Proposed", _et_long(plan.get("at") or refusal.get("at"))),
         ("Instrument", plan.get("instrument") or prop.get("instrument")),
         ("Setup", plan.get("setup")), ("Origin", plan.get("origin")), ("Entry", plan.get("entry_mode")),
         ("Horizon", plan.get("horizon") or prop.get("horizon")),
