@@ -1990,6 +1990,14 @@ def run() -> int:
             except Exception:  # noqa: BLE001
                 logger.exception("shutdown after failure also failed")
                 run_log.note("ERROR", "shutdown after failure also failed")
+        # the day's wide quotes as ONE card (human ruling 2026-12-09, night), at the
+        # close or after a crash; once a day
+        try:
+            from orchestrator.quotes import MAIN_BOOK_WIDE
+
+            MAIN_BOOK_WIDE.report_day(datetime.now(_NY).date().isoformat())
+        except Exception:  # noqa: BLE001 - a summary must never break the shutdown
+            logger.exception("wide-quote summary failed")
         if prices is not None:
             prices.close()
         if options_chain is not None:

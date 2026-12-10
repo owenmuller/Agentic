@@ -116,7 +116,7 @@ from signals.filers import same_filer
 from orchestrator.budget import ResearchBudget
 from orchestrator.config import ExitsConfig
 from orchestrator.pipeline import PriceSource, WorkingOrder
-from orchestrator.quotes import QuoteReader
+from orchestrator.quotes import MAIN_BOOK_WIDE, QuoteReader
 
 ZERO = Decimal("0")
 CENTS = Decimal("0.01")
@@ -410,7 +410,7 @@ class ExitEngine:
         #: Valuations at the mid and stops on the bid or last trade, never the
         #: ask (human ruling 2026-11-04; orchestrator.quotes).
         self._quotes = QuoteReader(prices, sides=sides, last_trade=last_trade, engine=f"{sleeve} exits",
-                                   clock=clock)
+                                   clock=clock, daily=MAIN_BOOK_WIDE)
         #: Called with each review's estimated cost (None = unpriced/no call),
         #: so the daily cost tripwire sees reviews as well as entry passes.
         self._cost_sink = cost_sink

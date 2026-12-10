@@ -62,7 +62,7 @@ from risk_gate.schema import EquityBuyOrder, EquitySellToCloseOrder, LimitExecut
 from risk_gate.state import Sleeve
 
 from orchestrator.config import MomentumSleeveConfig
-from orchestrator.quotes import QuoteReader
+from orchestrator.quotes import MAIN_BOOK_WIDE, QuoteReader
 
 ZERO = Decimal("0")
 CENTS = Decimal("0.01")
@@ -255,7 +255,7 @@ class MomentumSleeve:
         #: it (the test doubles) marks at its single price.
         self._sides = sides
         self._quotes = QuoteReader(prices, sides=sides, max_spread=config.mark_max_spread, engine="momentum",
-                                   clock=clock)
+                                   clock=clock, daily=MAIN_BOOK_WIDE)
         self._limits = limits
         self._config = config
         self._plan_dir = plan_dir

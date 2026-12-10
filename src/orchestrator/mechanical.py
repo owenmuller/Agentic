@@ -54,7 +54,7 @@ from risk_gate.sectors import SectorMap
 from risk_gate.state import Sleeve
 from signals import Signal, SignalClass
 
-from orchestrator.quotes import QuoteReader
+from orchestrator.quotes import MAIN_BOOK_WIDE, QuoteReader
 
 ZERO = Decimal("0")
 CENTS = Decimal("0.01")
@@ -121,7 +121,8 @@ class MechanicalEngine:
         self._prices = prices
         #: Valuations (the breaker's sleeve value) at the mid of a tight quote,
         #: never the ask (human ruling 2026-11-04; orchestrator.quotes).
-        self._quotes = QuoteReader(prices, sides=sides, engine="mechanical", clock=clock)
+        self._quotes = QuoteReader(prices, sides=sides, engine="mechanical", clock=clock,
+                                   daily=MAIN_BOOK_WIDE)
         #: The bid side for time-exit sells (defect 2026-09-28, with the judged
         #: exit engine): a sell resting at the ask does not print in a falling
         #: tape. None = the quote rounded down, as before.

@@ -55,6 +55,28 @@ def data_gap(alert: dict) -> bool:
     return str(alert.get("type", "")).startswith("DATA") or "data missing" in str(alert.get("title", "")).lower()
 
 
+_SUMMARY = re.compile(r"Quote quality: (\d+) holdings? quoted")
+_PER_SYMBOL = re.compile(r"Quote quality: (\S+) quoted")
+
+
+def wide_quotes(alert: dict) -> bool:
+    """A quote-quality card: wide quotes the quote rule already handles
+    (valuation skipped, the last mark stands, stops on the last trade)."""
+    return (str(alert.get("type", "")).startswith("DATA:Quote quality")
+            or "(quote quality)" in str(alert.get("title", "")).lower())
+
+
+def wide_quote_count(cards: list[dict]) -> int:
+    """Holdings quoted wide: the newest daily summary's count, else the
+    distinct symbols of the per-symbol cards sent before it existed."""
+    for a in cards:                         # newest first (the feed's order)
+        m = _SUMMARY.search(str(a.get("type", "")))
+        if m:
+            return int(m.group(1))
+    symbols = {m.group(1) for a in cards if (m := _PER_SYMBOL.search(str(a.get("type", ""))))}
+    return len(symbols) or len(cards)
+
+
 def _urgent(alert: dict) -> bool:
     return "urgent" in str(alert.get("channel", "")).lower()
 
@@ -119,7 +141,7 @@ TEST_RUN_SOURCE = "scratch"
 
 @dataclass(frozen=True)
 class Status:
-    red: list[Item]          # what needs the human: kill switches, production #urgent cards and data gaps
+    red: list[Item]          # what needs the human: kill switches, production #urgent cards, failed units, data gaps
     notes: list[Item]        # small grey notes, never red
 
 
@@ -128,11 +150,14 @@ def _plural(n: int, word: str) -> str:
 
 
 def status(feed: dict, now: datetime) -> Status:
-    """Red (human ruling 2026-12-09, later): only kill-switch states
-    (tripped, halted or near), #urgent cards from production and production
-    data gaps, in the last 24 hours. Everything else is a grey note: cards
-    from hand runs and scheduled one-off checks (the scratch ledger), failed
-    deliveries, failed units, and a stale or failed feed."""
+    """Red is for what the human must act on (human rulings 2026-12-09, later
+    and night): kill-switch states (tripped, halted or near), #urgent cards
+    from production (the live account's faults among them), failed units, and
+    production data gaps, in the last 24 hours. Wide quotes are NOT red: the
+    quote rule already handles them (valuation skipped, the last mark stands,
+    stops on the last trade), so they are a grey note with the count. The
+    other grey notes: cards from hand runs and scheduled one-off checks (the
+    scratch ledger), failed deliveries, and a stale or failed feed."""
     red: list[Item] = list(_kill_items(feed.get("kill") or []))
     notes: list[Item] = []
     since = now - timedelta(hours=24)
@@ -151,13 +176,24 @@ def status(feed: dict, now: datetime) -> Status:
         red.append(Item(f"{_plural(extra, 'more #urgent card')} in the last 24 hours.", "/health?channel=urgent",
                         extra))
     gaps: dict[str, list[dict]] = {}
+    wide = [a for a in production if data_gap(a) and wide_quotes(a)]
     for a in production:
-        if data_gap(a):
+        if data_gap(a) and not wide_quotes(a):
             gaps.setdefault(str(a.get("source") or "unknown"), []).append(a)
     for source, cards in gaps.items():
         red.append(Item(f"Data gap ({source}): {cards[0].get('title')}"
                         + (f" ({len(cards)} cards)" if len(cards) > 1 else ""), "/health?channel=data"))
+    for scope in ("system", "user"):
+        for u in (feed.get("units") or {}).get(scope) or []:
+            if u.get("LoadState") == "not-found":
+                continue
+            if u.get("ActiveState") == "failed" or u.get("Result") not in ("success", "", None):
+                red.append(Item(f"{u.get('Id')} failed ({u.get('Result') or u.get('ActiveState')})", "/health"))
     # grey notes
+    if wide:
+        n = wide_quote_count(wide)
+        notes.append(Item(f"wide quotes on {_plural(n, 'holding')}, handled by the rules", "/health?channel=data",
+                          n))
     test_gaps = sum(1 for a in tests if data_gap(a))
     test_urgent = sum(1 for a in tests if _urgent(a) and not data_gap(a))
     if test_gaps:
@@ -167,12 +203,6 @@ def status(feed: dict, now: datetime) -> Status:
     failed = [a for a in recent if not a.get("delivered")]
     if failed:
         notes.append(Item(f"{_plural(len(failed), 'alert card')} failed to deliver", "/health?channel=failed"))
-    for scope in ("system", "user"):
-        for u in (feed.get("units") or {}).get(scope) or []:
-            if u.get("LoadState") == "not-found":
-                continue
-            if u.get("ActiveState") == "failed" or u.get("Result") not in ("success", "", None):
-                notes.append(Item(f"{u.get('Id')} failed ({u.get('Result') or u.get('ActiveState')})", "/health"))
     stamp = _at(feed.get("written_at"))
     if stamp is None:
         notes.append(Item("the dashboard's data has not been written yet", "/health"))

@@ -4167,6 +4167,49 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-09 (late night) — Wide quotes: one card a day, a grey note on the Digest
+
+The Digest's only red item was "Data gap (main): Main book: data missing (Quote quality), 7 cards". The human asked
+what these cards are and whether they affect any decision or exit.
+
+- **What they are:** `execution.quotes.QuoteReader` sends a card when a held name's quote is wider than 2% of its
+  mid. That's the 2026-11-04 rule: the valuation is skipped, the last mark stands, and a stop compares the last trade
+  instead of the ask.
+- **Who reads them:** the momentum sleeve, the mechanical arm, and the exit engine.
+- **How often** (run log, 2026-11-05 to 12-09):
+  - 975 wide readings in all, logged once per symbol per engine per day: 34 to 84 a session day, median 39.
+    Mechanical 632, momentum 330, equity exits 13.
+  - About 94% fell before 10:00 ET (09:3x 268, 09:4x 281, 09:5x 265). That is the free IEX book thin after the
+    open: even CVX, MSFT, BRK.B and PLTR read a 5-6% median spread then.
+  - Chronically wide names: MSB (median 31%), ESE 17%, ALKS 15%, LTH 14%, ESAB 11%.
+  - Only 5-6 cards a day reached Discord. `datahealth`'s burst cap (3 per source per 30 minutes) picked an arbitrary
+    few, so the ledger showed 136 cards from 975 readings.
+- **Effect on decisions and exits: none found.**
+  - Orders are priced from a separate source (`_prices`, `_bids`), not from this reader.
+  - The exit engine's stops still trigger on the last trade. The log shows no stop without a trigger, and no
+    momentum order left owed for want of a quote.
+  - The only effect is that a mark (and the mechanical breaker's sleeve value) lags by up to about 30 minutes after
+    the open.
+  - The lab accounts received none of these cards.
+- **Change (the human's ruling):**
+  - The main book's three engines record wide quotes in one tally (`orchestrator.quotes.MAIN_BOOK_WIDE`). Each wide
+    symbol is still logged at INFO once a day.
+  - When the session stops (in the `finally` block, so a crash sends it too, once a day), it sends ONE "Quote
+    quality" card: holdings by engine, how many only before 10:00 ET, the widest three, and the names still wide
+    later.
+  - The AI trader keeps its per-symbol card, because there a wide quote refuses an entry.
+- **Digest:**
+  - Quote-quality cards are a grey note with the count ("wide quotes on 39 holdings, handled by the rules"). The
+    count is the newest summary's number, or the distinct symbols of the old per-symbol cards.
+  - Failed units are now red, per the human's list.
+  - Every other production data gap stays red. "Gaps that block trading or exits" has no machine test yet, so I
+    took the reading that shows more.
+  - Production #urgent cards stay red; the live account's faults reach #urgent.
+- **Tests:**
+  - `test_quotes.py`: the exit engine and the mechanical arm record into the tally and send no per-symbol card; the
+    summary's wording; once a day; the observer's 60-character key keeps the count; every engine is wired.
+  - `test_dashboard.py`: wide quotes are a grey note; failed units are red.
+
 ### 2026-12-09 (night) — The Digest tab: the dashboard's landing page
 
 Built on the human's request, approved with two changes after review of the 390px and desktop screenshots, then

@@ -20,6 +20,7 @@ import textwrap
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -532,7 +533,7 @@ def test_the_status_is_green_when_nothing_needs_the_human():
     assert st.red == [] and st.notes == []
 
 
-def test_only_kill_switches_production_urgent_cards_and_production_gaps_turn_it_red():
+def test_only_kill_switches_production_urgent_cards_failed_units_and_production_gaps_turn_it_red():
     now = _now()
     hour = lambda h: (now - timedelta(hours=h)).isoformat()  # noqa: E731
     feed = {"written_at": hour(3), "market_open": False, "errors": ["board: KeyError: x"],
@@ -547,6 +548,10 @@ def test_only_kill_switches_production_urgent_cards_and_production_gaps_turn_it_
                         "delivered": i != 0} for i in range(5)]
                       + [{"at": hour(2), "channel": "#reports", "type": "DATA:sec", "source": "main",
                           "title": "SEC refused", "delivered": True}] * 2
+                      # wide quotes the quote rule handles: a grey note with the count, never red
+                      + [{"at": hour(2), "channel": "#reports", "type": f"DATA:Quote quality: {s} quoted 1 x 2 (",
+                          "source": "main", "title": "Main book: data missing (Quote quality), worth a look",
+                          "delivered": True} for s in ("ESAB", "MSB", "ESAB")]
                       # hand runs and scheduled one-off checks: the scratch ledger, never red
                       + [{"at": hour(1), "channel": "#reports", "type": "DATA:x", "source": "scratch",
                           "title": "Earnings shadow: data missing", "delivered": True},
@@ -564,15 +569,37 @@ def test_only_kill_switches_production_urgent_cards_and_production_gaps_turn_it_
     assert "2 more #urgent cards in the last 24 hours." in red
     assert "Data gap (main): SEC refused (2 cards)" in red
     assert not any("check failed" in t or "Earnings shadow" in t or "scratch" in t for t in red)
-    assert len(red) == 4 + dg.URGENT_SHOWN + 2
+    assert "agentic-lab-ai-prep.service failed (exit-code)" in red       # ruling 2026-12-09, night
+    assert not any("Quote quality" in t or "quote" in t.lower() for t in red)
+    assert len(red) == 4 + dg.URGENT_SHOWN + 2 + 1
     assert sum(i.count for i in st.red) == len(st.red) + 1           # the "2 more" line counts its two cards
-    assert notes == ["1 test-run data gap", "1 test-run #urgent card", "1 alert card failed to deliver",
-                     "agentic-lab-ai-prep.service failed (exit-code)", "the dashboard's data is 180 minutes old",
-                     "part of the dashboard's data failed to load (board)"]
+    assert notes == ["wide quotes on 2 holdings, handled by the rules", "1 test-run data gap",
+                     "1 test-run #urgent card", "1 alert card failed to deliver",
+                     "the dashboard's data is 180 minutes old", "part of the dashboard's data failed to load (board)"]
     # test runs alone leave it green, with the grey note
     quiet = {"written_at": hour(0), "alerts": feed["alerts"][-2:]}
     st = dg.status(quiet, now)
     assert st.red == [] and [i.text for i in st.notes] == ["1 test-run data gap", "1 test-run #urgent card"]
+
+
+def test_wide_quotes_alone_leave_it_green_with_the_daily_summary_count():
+    """The main book's one card a day (ruling 2026-12-09, night), keyed by the
+    session observer as DATA:<first 60 characters>: the note reads its count."""
+    from execution.quotes import WideQuotes
+
+    now = _now()
+    tally = WideQuotes()
+    for i, symbol in enumerate(["MSB", "ESAB", "CVX", "BRK.B"] + [f"S{k}" for k in range(35)]):
+        tally.record("2026-12-09", symbol, "mechanical", Decimal("0.05"),
+                     datetime(2026, 12, 9, 14, 35, tzinfo=timezone.utc))
+    detail = f"Quote quality: {tally.summary('2026-12-09')}"
+    summary = {"at": (now - timedelta(hours=1)).isoformat(), "channel": "#reports", "type": f"DATA:{detail[:60]}",
+               "source": "main", "title": "Main book: data missing (Quote quality), worth a look", "delivered": True}
+    older = {**summary, "type": "DATA:Quote quality: ESAB quoted 73.51 x 84 (13.3% wide), wider th",
+             "at": (now - timedelta(hours=20)).isoformat()}
+    st = dg.status({"written_at": now.isoformat(), "alerts": [summary, older]}, now)
+    assert st.red == []
+    assert [(i.text, i.count) for i in st.notes] == [("wide quotes on 39 holdings, handled by the rules", 39)]
 
 
 def test_each_account_joins_the_spy_line_at_its_own_start():

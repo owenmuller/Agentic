@@ -198,6 +198,7 @@ The MOMENTUM LIVE BUILD runs v1 as a sleeve inside the main book: no data purcha
   - A started rebalance carries from session to session until every target is at least 90% funded (within `drift_tolerance`) or the month ends; the 3-session cap is gone (it left SN 2% funded on 2026-11-04).
   - Other sleeves' reservations must not crowd out the approved allocation (the sweep's floor counts each sleeve's daily cap only up to its undeployed allotment). A genuine cash shortfall is carded once a day (`MOMENTUM short of cash`, with where the cash is); a wait for T+1 settlement is a note; a month that ends short is carded.
   - Held names are marked at the MID of one quote; a quote wider than `mark_max_spread` (2%) is no price and the last mark stands. Origin: marks at the IEX ask (EPD 36.85 × 42.28, THC 265.06 × 299.01) valued both about 12% high and triggered two trims that were not due ($204 and $214, not reversed by ruling). The same reader (`orchestrator/quotes.py`, since 2026-11-12 a re-export of `execution/quotes.py`, which the lab's AI trader also reads) serves the exit engine and the mechanical arm since a second ruling the same day: valuations at the mid, a quote wider than 2% skipped and carded once a symbol a day, stops on the bid of a tight quote or else the last trade, never the ask.
+  - **One wide-quote card a day (human ruling 2026-12-09, night).** In the main book (momentum, the exit engines, the mechanical arm) a wide quote is logged once a symbol a day and counted in one tally (`orchestrator.quotes.MAIN_BOOK_WIDE`). When the session stops (at the close, or after a crash) it sends ONE yellow "Quote quality" card: how many holdings, by engine; how many only before 10:00 ET; the widest; the names still wide later. Measured 2026-11-05 to 12-09: 34 to 84 wide readings a session day (median 39), about 94% before 10:00 ET on the free IEX feed. No stop ever went without a trigger and no order was held back for want of a quote. The per-symbol cards had been an arbitrary 5 or 6 a day under the burst cap. The lab's AI trader keeps its per-symbol card, because there a wide quote refuses an entry.
 - **Month-end fixes (human ruling 2026-11-10, before the Nov 30 build):**
   - The market-data cache `~/agentic-cache/momentum` is production data, marked by the prep unit on first use (`datasafety.resolve_cache_dir`). A hand run of `momentum-prep` gets its own scratch cache (`~/agentic-scratch/cache/momentum`), so it can neither write production's cache nor prune it. A dry run copies a production folder into the scratch cache.
   - A missing or refused Finnhub key (401/403) no longer aborts the plan. Names with a current SEC share count (period end within 18 months, `FILER_WINDOW_DAYS`) rank as usual. The ones that needed the Finnhub fallback are left out that month, never guessed (Constraint #6). One yellow card and a plan problem line give the count. The refusal is never cached.
@@ -531,15 +532,16 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
     - It binds 127.0.0.1:8050 only (the code refuses any other address), with IPAddressDeny=any except localhost and MemoryMax 256M.
     - Pages are scrubbed of secret shapes a second time.
 - **The Digest (human request 2026-12-09, later):** the landing page, readable on a phone in 30 seconds (`dashboard/digest.py`, templates over the same sources, no model call). Top to bottom:
-  - **Status line:** green, or red with "N things need you" and one linked line each. **Only three things turn it red (human ruling 2026-12-09, later):**
+  - **Status line:** green, or red with "N things need you" and one linked line each. **Red is reserved for what the human must act on (human rulings 2026-12-09, later and night):**
     - a kill switch or loss limit tripped, halted, or near (within a quarter of its own span: 3% for a 12% switch, 1% for the 4% daily limit; the ladder's alert is excluded);
-    - #urgent cards from production in the last 24 hours;
-    - production data-gap cards in the last 24 hours, by source.
+    - #urgent cards from production in the last 24 hours (the live account's faults among them);
+    - failed units;
+    - production data-gap cards in the last 24 hours, by source, EXCEPT wide quotes.
 
     Everything else is a small grey note, never red:
+    - **wide quotes** (the main book's quote-quality card), with the count, e.g. "wide quotes on 39 holdings, handled by the rules": the quote rule already handles them (valuation skipped, the last mark stands, stops on the last trade);
     - cards from hand runs and scheduled one-off checks (the alert ledger's `scratch` source), counted, e.g. "1 test-run data gap";
     - failed deliveries;
-    - failed units;
     - a stale or failed feed.
   - **Three tiles:** the live account's $ value, today and since start; the AI trader, today and since start; SPY, today and since the AI trader's start. These are Home's own figures.
   - **Today:** sentences on each trade, with its setup, a one-line reason and its result in $ and per unit of risk; what the live account did not copy, and why; or "No trades: nothing set up."
