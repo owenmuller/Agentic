@@ -4167,6 +4167,12 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-10 — Ruling: wider stops CLOSED, no change; the dashboard's readings approved
+
+- **Wider stops (replay B of 2026-12-02) closed by human ruling:** no fixed stop width beat the model's own stops, and fixed 1.0x ATR was clearly worse; the model keeps setting its own stops within the existing 1%-25% bounds. The Experiments card moved to the closed list with that verdict (replay A, options against stock, was already ruled 2026-12-02: option risk stays at 2%). Eight active cards remain.
+- **Every other reading of the build below approved:** the letter's two newest rulings, the hard-coded holiday list for estimates, the fund book's status line, the YAML as page text only.
+- The web unit was restarted onto `d0ffb1b`; verified: active, `/`, `/guide`, `/experiments` 200.
+
 ### 2026-12-09/10 (night) — Dashboard: make it understandable ("?", Guide, Experiments, Friday letter)
 
 Human request 2026-12-09, later: read-only as always, phone-first, 390px screenshots before deploying.

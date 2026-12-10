@@ -71,14 +71,10 @@ active:
     rule: "A rule can be promoted at 20 cases with its advantage clear of chance, and only with your approval."
     progress: {kind: hypotheses, target: 20}
 
-  - id: wider_stops
-    title: "Wider stops, and options against stock"
-    started: 2026-12-02
-    measures: "Replays of the AI trader's trades with stops at 1 to 2.5 times the stock's normal daily range, and of its options trades as if bought as stock."
-    rule: "Replayed on history on Dec 2 (SESSION_NOTES 2026-12-02). The live changes wait for your ruling; option risk stays at 2% a trade meanwhile."
-    progress: {kind: ruling}
-
 closed:
+  - title: "Wider stops, and options against stock (AI trader)"
+    ran: "replayed 2026-12-02, closed 2026-12-10"
+    verdict: "No change. No fixed stop width beat the model's own stops (122 ideas replayed), and a fixed 1.0 times the normal daily range was clearly worse (-$124 an idea against the model's own). The model keeps setting its own stops within the existing 1% to 25% bounds. Options against stock was ruled on 2026-12-02: option risk stays at 2% a trade."
   - title: "Research brief A/B (AI trader)"
     ran: "2026-10-16 to 2026-12-02"
     verdict: "Ended flat. The brief arm proposed fewer ideas (0.75 a pass against 1.35); per unit of risk neither arm led (-0.16 against -0.02). The brief now feeds every plan."

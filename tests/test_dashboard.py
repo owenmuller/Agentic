@@ -843,10 +843,16 @@ def test_the_config_loads_and_every_active_experiment_computes_with_a_bar():
         assert "could not be computed" not in c["status"], (c["id"], c["status"])
     by = {c["id"]: c for c in cards}
     assert by["contract_awards"]["count"] == "4 of 25 events" and "-0.30 points" in by["contract_awards"]["status"]
-    assert by["wider_stops"]["fraction"] == 1.0 and by["wider_stops"]["status"] == "Waiting for your ruling."
     assert by["live_mirror"]["started"] == DAYS[2].isoformat()        # the ledger's mirroring_started
-    assert {c["title"] for c in ex_mod.load(ROOT / "config" / "experiments.yaml")["closed"]} >= {
-        "Research brief A/B (AI trader)", "Quiver strategies"}
+    # wider stops closed by human ruling 2026-12-10: no change, the model keeps its own stops
+    assert "wider_stops" not in by
+    closed = {c["title"]: c["verdict"] for c in ex_mod.load(ROOT / "config" / "experiments.yaml")["closed"]}
+    assert {"Research brief A/B (AI trader)", "Quiver strategies"} <= set(closed)
+    assert "No fixed stop width beat the model's own stops" in closed["Wider stops, and options against stock (AI trader)"]
+    # a decision waiting on a ruling still renders as a full bar
+    (ruling,) = _compute({"active": [{"id": "x", "title": "t", "started": "2026-12-02", "measures": "m", "rule": "r",
+                                      "progress": {"kind": "ruling"}}]})
+    assert ruling["fraction"] == 1.0 and ruling["status"] == "Waiting for your ruling."
 
 
 def test_sessions_are_spy_closes_from_the_start_and_the_due_date_skips_holidays():
