@@ -154,7 +154,7 @@ def tool(themes: Sequence[str], replan: bool) -> dict[str, Any]:
 def user_prompt(now: datetime, *, plan: str, regime: Regime, funds: Sequence[Row], stocks: Sequence[Row],
                 armed: Sequence[Trigger] = (), held: Sequence[str] = (), traded_today: Sequence[str] = (),
                 free_slots: int, search: bool, brief: Optional[str] = None,
-                session_close: Optional[datetime] = None) -> str:
+                session_close: Optional[datetime] = None, past_cases: Optional[str] = None) -> str:
     local = now.astimezone(NY)
     close = (session_close.astimezone(NY) if session_close else local.replace(hour=16, minute=0))
     lines = [f"PLAN: {plan} - {local:%Y-%m-%d %H:%M} ET ({local:%A}). The session closes at {close:%H:%M} ET.",
@@ -186,4 +186,7 @@ def user_prompt(now: datetime, *, plan: str, regime: Regime, funds: Sequence[Row
     lines += ["", SEARCH_LINE if search else NO_SEARCH_LINE.format(as_of=f"{local:%Y-%m-%d %H:%M} ET")]
     if brief:
         lines += ["", brief]
+    if past_cases:
+        # the cases arm of the past-cases A/B only (rulings 2026-12-10, items 1-2); the control arm is unchanged
+        lines += ["", past_cases]
     return "\n".join(lines)

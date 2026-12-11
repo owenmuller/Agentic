@@ -1264,7 +1264,48 @@ def planner_replay(sessions: int, out_dir: Optional[str]) -> int:
     return 0
 
 
-def planner_golden(runs: int, live: bool) -> int:
+def _past_cases_golden(config):
+    """PAST CASES IN PLANS, the golden replays' cases arm (rulings 2026-12-10,
+    items 1-2): the AI trader's trade library rebuilt from its records into
+    scratch (the production files read, never written), the config with the
+    cases arm always on, and the source a replay asks: (moment, refs) -> the
+    block and its case ids, from what was known before the moment."""
+    import shutil
+
+    from lab import library, past_cases
+    from lab.account import corrected
+    from lab.config import PastCasesConfig
+
+    ai = config.ai_trader
+    ai = ai.model_copy(update={"planner": ai.planner.model_copy(
+        update={"past_cases": PastCasesConfig(mode="always", max_cases=ai.planner.past_cases.max_cases,
+                                              thesis_chars=ai.planner.past_cases.thesis_chars)})})
+    config = config.model_copy(update={"ai_trader": ai})
+    paper = library.read_jsonl(datasafety.lab_production_dir("ai-trader") / "ledger.jsonl")
+    main = datasafety.production_data_dir()
+    live = corrected(library.read_jsonl(datasafety.lab_production_dir(LIVE) / "ledger.jsonl"))
+    journal = library.read_jsonl(main / "learning" / "journal.jsonl") if main else []
+    grades = library.read_jsonl(main / "learning" / "idea_grades.jsonl") if main else []
+    backfilled = library.read_jsonl(main / "learning" / "lessons.jsonl") if main else []
+    directory = datasafety.scratch_data_dir().parent / "lab" / "past-cases-golden"
+    shutil.rmtree(directory / library.LIBRARY_DIR, ignore_errors=True)
+    counts = library.sync(directory, library.build(paper, live, journal, grades, backfilled))
+    print(f"past cases: a scratch library of {counts['cases']} case(s) in {directory} "
+          f"(module {past_cases.__file__})")
+    cfg = ai.planner.past_cases
+
+    def source(when, refs):
+        trend, risk = ("", "") if refs else past_cases.latest_regime(paper, when)
+        return past_cases.block(directory, past_cases.refs_from(refs), trend=trend, risk=risk, limit=cfg.max_cases,
+                                thesis_chars=cfg.thesis_chars, as_of=when)
+    return config, source, directory
+
+
+def _cases_lines(shown) -> list[str]:
+    return [f"past cases at {label}: {len(ids)} ({', '.join(ids[:5])})" for label, ids in shown]
+
+
+def planner_golden(runs: int, live: bool, with_cases: bool = False) -> int:
     """The planner prompt's golden replay (CLAUDE.md § LLM Request-Path
     Changes): each case is a real past session (``config/golden/lab_planner.yaml``)
     replayed through its three plans with no search, graded structurally; with
@@ -1277,6 +1318,9 @@ def planner_golden(runs: int, live: bool) -> int:
     from risk_gate.sectors import SectorMap
 
     config, data, calendar, sim, _events, closers = _planner_parts("planner golden calendar")
+    cases_source = None
+    if with_cases:
+        config, cases_source, _directory = _past_cases_golden(config)
     ai = config.ai_trader
     llm = LabLLM(ai)
     path = Path(__file__).resolve().parents[2] / "config" / "golden" / "lab_planner.yaml"
@@ -1289,7 +1333,7 @@ def planner_golden(runs: int, live: bool) -> int:
             day = date_from(str(case["day"]))
             # one universe fetch a case; each run starts with nothing open
             replay = rp.Replay(ai, data, llm, sim, sector_of=sectors.sector_of, evidence=_evidence_brief(config),
-                               calendar=calendar)
+                               calendar=calendar, cases=cases_source)
             for run in range(runs):
                 replay.open_trades = []
                 result = replay.day(day, [day])
@@ -1298,7 +1342,8 @@ def planner_golden(runs: int, live: bool) -> int:
                 print(f"  {case['id']:22} run {run + 1} {'PASS' if ok else 'FAIL'}  regimes "
                       f"{[f'{t}/{r}' for _, t, r in result.regimes]}; armed {result.armed}, entered {result.fired}, "
                       f"refused at the plan {result.refused_at_plan}; ${result.cost:.3f}")
-                for line in [n for n in result.notes if " armed " in n][:8] + problems[:6]:
+                for line in ([n for n in result.notes if " armed " in n][:8] + _cases_lines(result.cases_shown)
+                             + problems[:6]):
                     print(f"      {line[:220]}")
                 if not ok:
                     failed.append(f"{case['id']} run {run + 1}")
@@ -1322,7 +1367,7 @@ def planner_golden(runs: int, live: bool) -> int:
     return 1 if failed else 0
 
 
-def _prep_cycle(config, data, calendar, directory, *, card=None, ledger=None):
+def _prep_cycle(config, data, calendar, directory, *, card=None, ledger=None, cases_dir=None):
     """The overnight prep cycle (ruling 2026-12-04) over the AI trader's ledger (read-only)."""
     from lab import scoreboard as board_mod
     from lab.llm import LabLLM
@@ -1338,7 +1383,7 @@ def _prep_cycle(config, data, calendar, directory, *, card=None, ledger=None):
             return None
     return PrepCycle(config.ai_trader, data, LabLLM(config.ai_trader), calendar, directory,
                      ai_events=lambda: board_mod.read_jsonl(path) if path.exists() else [], ledger=ledger,
-                     card=card, brief=brief_text)
+                     card=card, brief=brief_text, cases_dir=cases_dir or path.parent)
 
 
 def ai_prep(step: Optional[str]) -> int:
@@ -1388,7 +1433,7 @@ def ai_prep(step: Optional[str]) -> int:
     return 0
 
 
-def prep_dryrun(evenings_text: str, runs: int = 1, golden: bool = False) -> int:
+def prep_dryrun(evenings_text: str, runs: int = 1, golden: bool = False, with_cases: bool = False) -> int:
     """Read-only (ruling 2026-12-04): the prep cycle on past evenings, the
     morning update and the session's triggers; ``golden`` grades it."""
     from lab import planner_prep as prep
@@ -1397,9 +1442,12 @@ def prep_dryrun(evenings_text: str, runs: int = 1, golden: bool = False) -> int:
     from risk_gate.sectors import SectorMap
 
     config, data, calendar, sim, _events, closers = _planner_parts("prep dry run calendar")
+    cases_dir = None
+    if with_cases:
+        config, _source, cases_dir = _past_cases_golden(config)
     ai = config.ai_trader
     directory = datasafety.scratch_data_dir().parent / "lab" / "ai-prep-dryrun"
-    cycle = _prep_cycle(config, data, calendar, directory)
+    cycle = _prep_cycle(config, data, calendar, directory, cases_dir=cases_dir)
     replay = Replay(ai, data, cycle.llm, sim, sector_of=SectorMap.load().sector_of, evidence=None, calendar=calendar)
     evenings = [date_from(d.strip()) for d in evenings_text.split(",") if d.strip()]
     all_runs, failed = [], []
@@ -1411,7 +1459,7 @@ def prep_dryrun(evenings_text: str, runs: int = 1, golden: bool = False) -> int:
                 ok, problems = dry.grade(run)
                 print(f"{evening} run {n + 1}: {'PASS' if ok else 'FAIL'}; draft {run.scenarios}, armed "
                       f"{len(run.armed)}, ${run.evening_cost + run.morning_cost:.2f}", flush=True)
-                for p in problems[:6]:
+                for p in (_cases_lines(run.cases_shown) if with_cases else []) + problems[:6]:
                     print(f"    {p[:200]}")
                 if not ok:
                     failed.append(f"{evening} run {n + 1}")
@@ -1679,12 +1727,14 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("prep-golden")
     p.add_argument("--evenings", default="2026-12-01,2026-12-03")
     p.add_argument("--runs", type=int, default=2)
+    p.add_argument("--past-cases", action="store_true", help="the cases arm on (past cases in plans)")
     p = sub.add_parser("inverse-dryrun")
     p.add_argument("--replay", required=True)
     p.add_argument("--equity", default="976")
     p = sub.add_parser("planner-golden")
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--live", action="store_true")
+    p.add_argument("--past-cases", action="store_true", help="the cases arm on (past cases in plans)")
     p = sub.add_parser("day-trader-dryrun")
     p.add_argument("--day", required=True)
     p.add_argument("--confirm", action="store_true")
@@ -1717,7 +1767,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "planner-replay":
         return planner_replay(args.sessions, args.out)
     if args.command == "planner-golden":
-        return planner_golden(args.runs, args.live)
+        return planner_golden(args.runs, args.live, args.past_cases)
     if args.command == "inverse-dryrun":
         return inverse_dryrun(args.replay, args.equity)
     if args.command == "ai-prep":
@@ -1725,7 +1775,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "prep-dryrun":
         return prep_dryrun(args.evenings)
     if args.command == "prep-golden":
-        return prep_dryrun(args.evenings, runs=args.runs, golden=True)
+        return prep_dryrun(args.evenings, runs=args.runs, golden=True, with_cases=args.past_cases)
     if args.command == "review-shadows":
         return review_shadows()
     if args.command == "monthly-review":

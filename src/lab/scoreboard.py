@@ -663,6 +663,17 @@ def planner_lines(events: list[dict], start: Optional[date] = None) -> tuple[lis
     lines.append(" contrarian (against the market regime) vs aligned:")
     for name, rs in sorted(group(lambda p: "contrarian" if p.get("contrarian") else "aligned").items()):
         lines.append(f"  {name}: {len(rs)} closed, {rmultiple.summary(rs)}")
+    # past cases in plans, the A/B drawn by session day (rulings 2026-12-10, items 1-2): only once an arm is recorded
+    arm_of = {str(e.get("tid")): e.get("cases_arm") for e in events
+              if e.get("event") == "trigger_armed" and e.get("cases_arm") and on_or_after(e)}
+    if arm_of or any(e.get("cases_arm") for e in passes):
+        by_arm = group(lambda p: arm_of.get(str(p.get("trigger_id"))))
+        lines.append(" past cases in plans (A/B by session day; anecdotes in the cases arm):")
+        for name in ("cases", "control"):
+            rs = by_arm.get(name, [])
+            lines.append(f"  {name}: {sum(1 for e in passes if e.get('cases_arm') == name)} plan passes, "
+                         f"{sum(1 for v in arm_of.values() if v == name)} triggers armed, {len(rs)} closed"
+                         + (f", {rmultiple.summary(rs)}" if rs else ""))
     armed = [e for e in events if e.get("event") == "trigger_armed" and on_or_after(e)]
     done: dict[str, int] = {}
     for e in events:

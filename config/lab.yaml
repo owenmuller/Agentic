@@ -301,6 +301,12 @@ ai_trader:
     opening_range_minutes: 15    # item 2: the opening range is the first 15 minutes
     relvol_sessions: 20          # item 3: relative volume against the 20-day average
     confirm_max_tokens: 1500
+  # THE DAILY THESIS CHECK (human rulings 2026-12-10, items 3-4; lab.thesis_check), LOG-ONLY:
+  # 12:30 ET for every open position, 09:50 ET again for one held overnight; a broken
+  # verdict records the exit a rule would make, nothing is sold. Golden 10/10 and the live
+  # round trip passed 2026-12-10.
+  thesis_check:
+    enabled: true                # ON from the 2026-12-11 session (human ruling 2026-12-10, night, item 1)
   # PLAN AHEAD, STRIKE FAST (human ruling 2026-12-02, night; CLAUDE.md, lab.planner*).
   # OFF until the human rules on the switch after the history replay
   # (python -m lab planner-replay) and the golden replay (python -m lab planner-golden).
@@ -335,6 +341,13 @@ ai_trader:
     max_scenarios: 12
     evening_cap_usd: 0.90        # charged to the session it prepares, inside the $3
     watch_flag_atr: 1.0
+    # PAST CASES IN PLANS (human rulings 2026-12-10, items 1-2; matching by option A, same night, item 2;
+    # lab.past_cases): up to 5 similar closed cases from the trade library in every plan, re-plan, evening
+    # draft and morning update of the cases arm. OFF until its golden replays and live round trip pass;
+    # then `ab` (drawn once per session day) by a reviewed commit.
+    past_cases:
+      mode: "off"
+      share: 0.5
 
 # THE LIVE MIRROR (GO LIVE, human ruling 2026-11-04; CLAUDE.md § Live Mirror).
 # REAL MONEY on the dedicated Robinhood Agentic account. It copies the paper AI

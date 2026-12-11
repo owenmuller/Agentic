@@ -214,6 +214,19 @@ class ThesisCheckConfig(_Strict):
     rule_proposal_after: int = Field(default=20, ge=1)
 
 
+class PastCasesConfig(_Strict):
+    """Up to ``max_cases`` similar closed cases from the account's own trade
+    library before each plan and re-plan, as labelled anecdotes, measured by
+    an A/B drawn once per session day (``mode: ab``, ``share`` to the cases
+    arm). ``off``: every plan prompt is byte-identical to before; ``always``:
+    the golden replays' setting."""
+
+    mode: Literal["off", "ab", "always"] = "off"
+    share: float = Field(default=0.5, gt=0, lt=1)
+    max_cases: int = Field(default=5, ge=1, le=5)
+    thesis_chars: int = Field(default=160, ge=60, le=300)
+
+
 class PlannerConfig(_Strict):
     """PLAN AHEAD, STRIKE FAST ("planner mode", human ruling 2026-12-02;
     ``lab.planner``). Off: the AI trader runs its scans exactly as before.
@@ -288,6 +301,8 @@ class PlannerConfig(_Strict):
     #: The overnight watch flags a scenario when its instrument moved this many
     #: ATRs since the close (either way).
     watch_flag_atr: Decimal = Field(default=Decimal("1.0"), gt=ZERO)
+    #: PAST CASES IN PLANS (human rulings 2026-12-10, items 1-2; ``lab.past_cases``)
+    past_cases: PastCasesConfig = Field(default_factory=PastCasesConfig)
 
 
 class AiTraderConfig(_Strict):

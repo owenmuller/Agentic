@@ -92,6 +92,7 @@ class DayResult:
     ended: set = field(default_factory=set)        # trigger ids that fired (entered, skipped or refused)
     regime_of: dict = field(default_factory=dict)  # trigger id -> the trend call it was armed under
     risk_of: dict = field(default_factory=dict)    # trigger id -> the risk call it was armed under
+    cases_shown: list = field(default_factory=list)  # (plan, case ids) - the past-cases golden only
 
 
 def _levels(instrument: str, anchor: float, stop: float, target: float) -> tuple[float, float]:
@@ -102,8 +103,12 @@ def _levels(instrument: str, anchor: float, stop: float, target: float) -> tuple
 
 class Replay:
     def __init__(self, ai: Any, data: PlannerData, llm: Any, sim: Any, *, sector_of: Callable[[str], str],
-                 evidence: Optional[str], calendar: Any, log: Callable[[str], None] = print) -> None:
+                 evidence: Optional[str], calendar: Any, log: Callable[[str], None] = print,
+                 cases: Optional[Callable[[datetime, list], tuple[Optional[str], list]]] = None) -> None:
         self.ai, self.cfg, self.data, self.llm, self.sim = ai, ai.planner, data, llm, sim
+        #: past cases in plans (rulings 2026-12-10, items 1-2): (moment, refs) -> (block, case ids), known
+        #: before the moment; None replays without them, as before
+        self.cases = cases
         self.sector_of = sector_of
         self.evidence = evidence
         self.calendar = calendar
@@ -171,10 +176,18 @@ class Replay:
             held = [t.symbol for t in self.open_trades if t.exit_at is None or t.exit_at > when]
             free = max(0, self.ai.max_positions - len(held))
             live = [t for t in armed.values() if t.tid not in cancelled_at]
+            past = None
+            if self.cases is not None:
+                # option A: a re-plan matches each live trigger under the call it was armed under
+                refs = [dict(setup=t.setup, instrument=t.instrument, direction=t.direction,
+                             regime_trend=out.regime_of.get(t.tid, ""), regime_risk=out.risk_of.get(t.tid, ""))
+                        for t in live if t.tid not in out.ended] if replan else []
+                past, ids = self.cases(when, refs)
+                out.cases_shown.append((label, ids))
             user = user_prompt(when, plan=label, regime=regime, funds=[rows[s] for s in funds if rows[s].close],
                                stocks=[rows[s] for s in stocks if rows[s].close], armed=live, held=held,
                                traded_today=sorted(traded), free_slots=free, search=False, brief=self.evidence,
-                               session_close=session.close)
+                               session_close=session.close, past_cases=past)
             try:
                 result = self.llm.confirm(system=system_prompt(self.ai), user=user,
                                           tool=tool(list(self.ai.concentration.themes), replan),

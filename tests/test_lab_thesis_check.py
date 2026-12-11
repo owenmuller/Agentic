@@ -251,8 +251,11 @@ def test_an_intact_verdict_has_no_shadow_and_the_spend_cap_stops_the_call(tmp_pa
     assert calls == [] and trader.account.ledger.events(["thesis_check"])[-1]["outcome"] == "spend_cap"
 
 
-def test_the_check_is_off_by_default_and_its_model_must_be_pinned():
-    assert LabConfig.load().ai_trader.thesis_check.enabled is False
+def test_the_check_is_off_in_code_on_by_the_ruling_and_its_model_must_be_pinned():
+    from lab.config import ThesisCheckConfig
+
+    assert ThesisCheckConfig().enabled is False                          # off unless lab.yaml says so
+    assert LabConfig.load().ai_trader.thesis_check.enabled is True       # ON from 2026-12-11 (ruling 2026-12-10)
     raw = LabConfig.load().model_dump(mode="json")
     raw["ai_trader"]["thesis_check"]["model"] = "claude-haiku-latest"
     with pytest.raises(ValueError, match="thesis_check.model"):

@@ -4167,6 +4167,29 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-10 (night, last, later) — Rulings: thesis check ON from 12-11; past cases by option A, built OFF
+
+- **Rulings (human, 2026-12-10, night):**
+  1. The AI trader's thesis check is ON from the 2026-12-11 session, log-only as built.
+  2. Past cases are matched by option A.
+  3. The fixer setup steps were re-sent as single root commands, with the two refusal tests and the web restart.
+- **Thesis check, switched on:** `lab.yaml ai_trader.thesis_check.enabled: true`. The checks' call in the tick is now wrapped: a failure logs, cards a data gap ("AI trader thesis check") and never stops the tick.
+- **Past cases, built (`lab/past_cases.py`, `planner.past_cases.mode: off`):**
+  - It reads the trade library's closed cases with the standard library only.
+  - Matching:
+    - The morning update matches the draft's scenarios under the draft's regime call.
+    - A re-plan matches each armed trigger under the regime call it was armed under (its `trigger_armed` row). Before that fix, a re-plan's triggers had no regime, so rank 1 could never match.
+    - The evening draft and the 09:21 plan take the latest regime call on the ledger, one case per setup.
+  - **Found and fixed while testing:** the case-folder rule now matches `library.folder` (strip, not underscore). A test holds the two equal. The loader also reads each case's folder from its index line.
+  - Refused ideas carry no setup in the library (the proposal row has none), so they match only by instrument and direction (rank 3). They never match in regime-only mode, because they have no regime either.
+  - A re-plan with nothing armed falls back to regime-only mode (my reading).
+  - The production library does not exist yet. It is first written at the AI trader's 08:40 start on 12-11, so the golden replays need a library built from the ledger in scratch first.
+- **Tests:** `tests/test_lab_past_cases.py`, 12 tests: the arm, the folder rule, the loader, option A's ranks and round robin, regime-only mode, dollars masked and P&L never shown, the config, the off/control prompt byte-identical, armed triggers carrying the arm, a failed read carded, the evening draft's cases, and the import fence.
+- **No look-ahead:** every block is cut at the pass's own moment (`as_of`). A case counts only if it closed before that moment, and each of its parts (grade, review, lesson) only if recorded before it. In production this filters nothing.
+- **Golden flags:** `planner-golden --past-cases` and `prep-golden --past-cases` rebuild the trade library from the production records into scratch (read only), and replay with the cases arm always on.
+- **Scoreboard:** the planner section gains "past cases in plans", which shows for each arm the plan passes, triggers armed and closed trades in R. It appears only once an arm is recorded.
+- **Next:** planner-golden and prep-golden off against on, plus a live round trip. Then the main-book thesis checks, the weekly memo, the cited news and the main-book case folders.
+
 ### 2026-12-10 (night, last) — Step 4, part 1: the AI trader's daily thesis check (built, OFF)
 
 - **Built:** `lab/thesis_check.py`, `lab/thesis_golden.py`, `AiTrader._thesis_checks` / `_thesis_check`, the `thesis-dryrun` and `thesis-golden` commands, the case-file part, the scoreboard section and the Friday card line. `thesis_check.enabled: false`; the switch is a reviewed commit. Details in CLAUDE.md § Trade Library item 4.

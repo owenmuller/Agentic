@@ -477,7 +477,12 @@ class AiTrader:
                 self.close(position, reason, now)
         self._counterfactual_expiries(now)
         if self.config.thesis_check.enabled:
-            self._thesis_checks(now)
+            try:
+                self._thesis_checks(now)
+            except Exception as error:  # noqa: BLE001 - log-only (ruling 2026-12-10): never costs the tick
+                logger.exception("thesis checks failed")
+                datahealth.report("AI trader thesis check", f"the thesis checks failed ({type(error).__name__}); "
+                                                            f"nothing depends on them (log-only)")
         if self.config.planner.enabled:
             # planner mode (ruling 2026-12-02): plans replace the scans; the
             # triggers are watched by ``watch`` between ticks

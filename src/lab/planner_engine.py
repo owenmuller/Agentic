@@ -34,6 +34,14 @@ from lab.planner_prompts import system_prompt, tool, user_prompt
 OPTIONS = ("call", "put")
 
 
+def _cases_fields(arm: Optional[str], ids: Optional[list[str]] = None) -> dict:
+    """The past-cases A/B on a row (rulings 2026-12-10): nothing while it is
+    off, so the rows are as before."""
+    if arm is None:
+        return {}
+    return {"cases_arm": arm, **({"past_cases": ids} if ids is not None else {})}
+
+
 class PlannerEngine:
     def __init__(self, trader: Any, data: Optional[PlannerData]) -> None:
         self.trader = trader
@@ -141,9 +149,20 @@ class PlannerEngine:
         held = [p.symbol for p in trader.positions().values()]
         free = max(0, ai.max_positions - len(held) - len(trader.pending()))
         brief = self.brief_text()
+        # option A: a re-plan matches its armed triggers; the 09:21 plan has none yet (the latest regime call)
+        from lab import past_cases as _pc
+
+        refs = []
+        if replan:   # each armed trigger under the regime call it was armed under
+            refs = _pc.refs_from([dict(setup=t.setup, instrument=t.instrument, direction=t.direction,
+                                       regime_trend=(self._regime_of(t, day) or {}).get("trend") or "",
+                                       regime_risk=(self._regime_of(t, day) or {}).get("risk") or "")
+                                  for t in armed])
+        cases_arm, cases_text, cases_ids = self.past_cases(day, refs, as_of=now)
+        self._cases_arm = cases_arm
         user = user_prompt(now, plan=label, regime=regime, funds=fund_rows, stocks=stock_rows, armed=armed,
                            held=held, traded_today=trader.traded_today(day), free_slots=free, search=True,
-                           brief=brief,
+                           brief=brief, past_cases=cases_text,
                            session_close=getattr(trader.calendar.session(day), "close", None))
         try:
             result = trader.llm.scan(system=system_prompt(ai), user=user,
@@ -160,12 +179,37 @@ class PlannerEngine:
             reported=result.structured is not None, regime_inputs=_regime_dict(regime),
             regime=structured.get("regime"), watchlist=structured.get("watchlist"),
             cancel=structured.get("cancel"), update=structured.get("update"),
-            no_trade_reason=structured.get("no_trade_reason"), universe=funds + stocks)
+            no_trade_reason=structured.get("no_trade_reason"), universe=funds + stocks,
+            **_cases_fields(cases_arm, cases_ids))
         if result.structured is None:
             trader._fault(f"plan {label}: the model returned no plan ({result.stop_reason}); nothing armed")
             return
         trends = {r.symbol: planner.own_trend(r) for r in fund_rows + stock_rows}
         self.apply(structured, now, label, funds + stocks, prices, armed, trends=trends)
+
+    def past_cases(self, day: date, refs: list, trend: str = "", risk: str = "", as_of: Optional[datetime] = None
+                   ) -> tuple[Optional[str], Optional[str], list[str]]:
+        """PAST CASES IN PLANS (rulings 2026-12-10, items 1-2; option A): the
+        day's arm, the block (cases arm only) and the case ids it shows. With
+        no regime given, the latest regime call on the ledger. Reference data
+        never stops a plan: a failure is a carded gap and no block."""
+        import datahealth
+        from lab import past_cases
+
+        cfg = self.cfg.past_cases
+        arm = past_cases.arm(day, cfg.mode, cfg.share)
+        if arm != "cases":
+            return arm, None, []
+        if not trend:
+            trend, risk = past_cases.latest_regime(self.ledger.events(["plan_pass"]), as_of)
+        try:
+            text, ids = past_cases.block(Path(self.trader.account.data_dir), refs, trend=trend, risk=risk,
+                                         limit=cfg.max_cases, thesis_chars=cfg.thesis_chars, as_of=as_of)
+        except Exception as error:  # noqa: BLE001
+            datahealth.report("AI trader past cases", f"the past cases could not be read ({type(error).__name__}); "
+                                                      f"the plan runs without them")
+            return arm, None, []
+        return arm, text, ids
 
     def brief_text(self) -> Optional[str]:
         """The research brief feeds every plan (human ruling 2026-12-02, item 8:
@@ -300,7 +344,7 @@ class PlannerEngine:
             by_id[tid] = trigger
             new.append(trigger)
             self.ledger.append("trigger_armed", tid=tid, plan=label, regime=structured.get("regime"),
-                               trigger=trigger.as_dict())
+                               trigger=trigger.as_dict(), **_cases_fields(getattr(self, "_cases_arm", None)))
         trader.notes.append(f"plan {label}: regime {trend}/{(structured.get('regime') or {}).get('risk')}; "
                             f"armed {[t.symbol + ' ' + t.setup for t in new] or 'none'}")
         return new
@@ -426,10 +470,20 @@ class PlannerEngine:
                               f"ET: branch unknown; the morning update arms none of their scenarios")
         flags = dict(watch.flags)
         held = [p.symbol for p in trader.positions().values()]
+        # option A: the morning update matches the draft's scenarios, under the draft's regime call
+        from lab import past_cases as _pc
+
+        outlook = draft.get("outlook") or {}
+        cases_arm, cases_text, cases_ids = self.past_cases(
+            day, _pc.refs_from(draft.get("scenarios") or [], str(outlook.get("trend") or ""),
+                               str(outlook.get("risk") or "")),
+            str(outlook.get("trend") or ""), str(outlook.get("risk") or ""), as_of=now)
+        self._cases_arm = cases_arm
         body = user_prompt(now, plan="MORNING UPDATE (final plan)", regime=regime, funds=fund_rows, stocks=stock_rows,
                            held=held, traded_today=trader.traded_today(day),
                            free_slots=max(0, ai.max_positions - len(held) - len(trader.pending())), search=True,
-                           brief=self.brief_text(), session_close=getattr(trader.calendar.session(day), "close", None))
+                           brief=self.brief_text(), past_cases=cases_text,
+                           session_close=getattr(trader.calendar.session(day), "close", None))
         user = "\n".join(["LAST EVENING'S DRAFT", *prep.draft_lines(draft, live, flags), "",
                           "OVERNIGHT WATCH (computed)", *[f"- {line}" for line in watch.lines()], "", body])
         try:
@@ -449,7 +503,8 @@ class PlannerEngine:
             reported=result.structured is not None, regime_inputs=_regime_dict(regime),
             regime=structured.get("regime"), watchlist=items, no_trade_reason=structured.get("no_trade_reason"),
             universe=funds + stocks, draft_for=draft.get("for_session"), live_branches=live,
-            branch_sources=sources, branch_unknown=unknown, watch=watch.as_dict())
+            branch_sources=sources, branch_unknown=unknown, watch=watch.as_dict(),
+            **_cases_fields(cases_arm, cases_ids))
         if result.structured is None:
             trader._fault(f"morning update: the model returned no plan ({result.stop_reason}); "
                           f"the 09:21 plan runs instead")

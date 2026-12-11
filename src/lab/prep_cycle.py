@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 import datahealth
 from lab import planner, planner_prep as prep
@@ -63,7 +63,7 @@ class PrepCycle:
     def __init__(self, ai: Any, data: PlannerData, llm: Any, calendar: Any, directory: Path, *,
                  ai_events: Callable[[], list[dict]], ledger: Any = None, card: Optional[Callable[..., None]] = None,
                  brief: Optional[Callable[[], Optional[str]]] = None,
-                 report: Callable[..., None] = datahealth.report) -> None:
+                 report: Callable[..., None] = datahealth.report, cases_dir: Optional[Path] = None) -> None:
         self.ai, self.cfg, self.data, self.llm, self.calendar = ai, ai.planner, data, llm, calendar
         self.directory = directory
         self._ai_events = ai_events
@@ -71,6 +71,8 @@ class PrepCycle:
         self._card = card
         self._brief = brief
         self._report = report
+        #: the AI trader's data directory, read only: its trade library (past cases, rulings 2026-12-10)
+        self._cases_dir = cases_dir
 
     # -- the universe and rows as of the close ---------------------------------------------
     def universe(self, session: date) -> tuple[list[str], list[str]]:
@@ -109,11 +111,15 @@ class PrepCycle:
         positions = _open_positions(events)
         facts = prep.review_facts(events, today, rows, today_bars, positions)
         trends = {s: planner.own_trend(r) for s, r in rows.items()}
+        # past cases (option A): the draft has no triggers yet, so the latest regime call, one case per setup;
+        # the arm is the session's it prepares, shared by that session's morning update and re-plans
+        cases_arm, cases_text, cases_ids = self.past_cases(session, events, as_of=now)
         body = user_prompt(now, plan=f"EVENING DRAFT for the {session:%A %Y-%m-%d} session", regime=regime,
                            funds=[rows[s] for s in funds if rows[s].close], stocks=[rows[s] for s in stocks
                                                                                      if rows[s].close],
                            held=[p["symbol"] for p in positions], free_slots=self.ai.max_positions - len(positions),
-                           search=True, brief=self._brief() if self._brief else None)
+                           search=True, brief=self._brief() if self._brief else None,
+                           past_cases=cases_text)
         user = "\n".join(["TODAY'S REVIEW - FACTS (computed)", *[f"- {f}" for f in facts], "",
                           "EARNINGS AROUND THE NEXT SESSION (Finnhub; the universe only)", *earnings_text, "",
                           body])
@@ -133,16 +139,44 @@ class PrepCycle:
                  "no_scenario_reason": structured.get("no_scenario_reason"),
                  "regime_inputs": {k: (str(v) if v is not None else None) for k, v in regime.__dict__.items()},
                  "cost_usd": str(result.cost_usd), "searches": result.searches, "reported": result.structured is not None}
+        if cases_arm is not None:
+            draft.update(cases_arm=cases_arm, past_cases=cases_ids)
         self.directory.mkdir(parents=True, exist_ok=True)
         prep.draft_path(self.directory, session).write_text(json.dumps(draft, indent=1, default=str), encoding="utf-8")
         if self.ledger is not None:
             self.ledger.append("prep_pass", step="evening", for_session=session.isoformat(), model=result.model,
                                cost_usd=str(result.cost_usd), searches=result.searches,
-                               scenarios=len(valid), refused=len(refused), reported=result.structured is not None)
+                               scenarios=len(valid), refused=len(refused), reported=result.structured is not None,
+                               **({"cases_arm": cases_arm, "past_cases": cases_ids} if cases_arm else {}))
         if result.structured is None:
             self._report(SOURCE, f"the evening pass returned no draft ({result.stop_reason})")
         self._send_card(session, draft, float(result.cost_usd))
         return EveningResult(session, draft, float(result.cost_usd), refused)
+
+    def past_cases(self, session: date, events: list[dict], refs: Sequence[Any] = (), trend: str = "",
+                   risk: str = "", as_of: Optional[datetime] = None) -> tuple[Optional[str], Optional[str], list[str]]:
+        """The session's past-cases arm and, in the cases arm, the block. The
+        evening draft has nothing to match: the latest regime call on the AI
+        trader's ledger, one case per setup; with ``refs`` (the dry run's
+        morning: the draft's scenarios), each matched (option A; rulings
+        2026-12-10). Only what was known before ``as_of``. Reference data never
+        stops the draft."""
+        from lab import past_cases
+
+        cfg = self.cfg.past_cases
+        arm = past_cases.arm(session, cfg.mode, cfg.share)
+        if arm != "cases" or self._cases_dir is None:
+            return arm, None, []
+        if not trend:
+            trend, risk = past_cases.latest_regime(events, as_of)
+        try:
+            text, ids = past_cases.block(self._cases_dir, list(refs), trend=trend, risk=risk, limit=cfg.max_cases,
+                                         thesis_chars=cfg.thesis_chars, as_of=as_of)
+        except Exception as error:  # noqa: BLE001
+            self._report(SOURCE, f"the past cases could not be read ({type(error).__name__}); the draft is "
+                                 f"written without them")
+            return arm, None, []
+        return arm, text, ids
 
     def check_scenarios(self, items: list[dict], session: date, market: planner.Market,
                         universe: set[str]) -> tuple[list[dict], list[dict]]:

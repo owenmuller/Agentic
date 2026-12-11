@@ -49,6 +49,7 @@ class DayRun:
     trades: list = field(default_factory=list)         # (tid, symbol, origin, status, r)
     regime: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
+    cases_shown: list = field(default_factory=list)    # (pass, case ids): past cases in plans
 
 
 def morning_inputs(data: PlannerData, ai: Any, session: date, when: datetime, funds: list[str], stocks: list[str]):
@@ -79,10 +80,19 @@ def run_day(evening: date, cycle: PrepCycle, ai: Any, data: PlannerData, llm: An
     regime, rows, prices = morning_inputs(data, ai, session, when, funds, stocks)
     out.live = {s: prep.branch_of(rows[s].gap, ai.planner.gap_band) if s in rows else None
                 for s in {sc["symbol"] for sc in draft["scenarios"]}}
+    # past cases (option A), as the engine's morning: the draft's scenarios under the draft's regime call
+    from lab import past_cases
+
+    out.cases_shown.append(("evening", list(draft.get("past_cases") or [])))
+    outlook = draft.get("outlook") or {}
+    trend, risk = str(outlook.get("trend") or ""), str(outlook.get("risk") or "")
+    _arm, cases_text, cases_ids = cycle.past_cases(session, [], past_cases.refs_from(draft["scenarios"], trend, risk),
+                                                   trend, risk, as_of=when)
+    out.cases_shown.append(("morning", cases_ids))
     body = user_prompt(when, plan="MORNING UPDATE (final plan)", regime=regime,
                        funds=[rows[s] for s in funds if rows[s].close], stocks=[rows[s] for s in stocks if rows[s].close],
                        free_slots=ai.max_positions, search=True, brief=brief,
-                       session_close=calendar.session(session).close)
+                       session_close=calendar.session(session).close, past_cases=cases_text)
     user = "\n".join(["LAST EVENING'S DRAFT", *prep.draft_lines(draft, out.live, dict(watch.flags)), "",
                       "OVERNIGHT WATCH (computed)", *[f"- {line}" for line in watch.lines()], "", body])
     morning = llm.scan(system=prep.morning_system(ai), user=user, tool=prep.morning_tool(list(ai.concentration.themes)))
