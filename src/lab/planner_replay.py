@@ -462,7 +462,8 @@ def grade(result: DayResult) -> tuple[bool, list[str]]:
     return not problems, problems
 
 
-def live_plan(ai: Any, data: PlannerData, llm: Any, now: datetime, stocks: list[str]) -> tuple[bool, str, float]:
+def live_plan(ai: Any, data: PlannerData, llm: Any, now: datetime, stocks: list[str],
+              past_cases: Optional[str] = None) -> tuple[bool, str, float]:
     """The production request path - one plan pass WITH SEARCH (``llm.scan``)
     on inputs computed as of ``now`` - validated item by item, arming nothing."""
     cfg = ai.planner
@@ -477,7 +478,8 @@ def live_plan(ai: Any, data: PlannerData, llm: Any, now: datetime, stocks: list[
     regime = planner.regime_inputs(rows["SPY"], data.vix_rows(), day, rows.values())
     trends = {s: planner.own_trend(r) for s, r in rows.items()}
     user = user_prompt(now, plan="premarket", regime=regime, funds=[rows[s] for s in funds if rows[s].close],
-                       stocks=[rows[s] for s in stocks if rows[s].close], free_slots=ai.max_positions, search=True)
+                       stocks=[rows[s] for s in stocks if rows[s].close], free_slots=ai.max_positions, search=True,
+                       past_cases=past_cases)
     result = llm.scan(system=system_prompt(ai), user=user, tool=tool(list(ai.concentration.themes), False))
     plan = result.structured or {}
     reg = plan.get("regime") or {}

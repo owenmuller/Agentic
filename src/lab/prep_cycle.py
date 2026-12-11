@@ -164,7 +164,7 @@ class PrepCycle:
         from lab import past_cases
 
         cfg = self.cfg.past_cases
-        arm = past_cases.arm(session, cfg.mode, cfg.share)
+        arm = past_cases.arm(session, cfg.mode, cfg.share, cfg.start)
         if arm != "cases" or self._cases_dir is None:
             return arm, None, []
         if not trend:

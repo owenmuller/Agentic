@@ -123,7 +123,10 @@ def test_the_block_counts_masks_dollars_and_never_shows_pnl_or_prices(tmp_path):
 
 def test_the_config_is_off_by_default_and_bounded():
     assert PastCasesConfig().mode == "off"
-    assert LabConfig.load().ai_trader.planner.past_cases.mode == "off"     # on only by a reviewed commit
+    shipped = LabConfig.load().ai_trader.planner.past_cases       # human ruling 2026-12-11: ab from 12-14
+    assert shipped.mode == "ab" and shipped.start == date(2026, 12, 14)
+    assert pc.arm(date(2026, 12, 11), shipped.mode, shipped.share, shipped.start) is None
+    assert pc.arm(date(2026, 12, 14), shipped.mode, shipped.share, shipped.start) in ("cases", "control")
     with pytest.raises(Exception):
         PastCasesConfig(max_cases=6)
 

@@ -49,11 +49,12 @@ EXIT_WORDS = {"stop": "stopped out", "target": "target hit", "horizon_end": "out
               "entry_unfilled": "never filled", "kill_switch": "closed by the kill switch"}
 
 
-def arm(day: date, mode: str, share: float = 0.5) -> Optional[str]:
+def arm(day: date, mode: str, share: float = 0.5, start: Optional[date] = None) -> Optional[str]:
     """The day's arm: ``cases`` or ``control`` (``ab``: seeded by the session
     date, so the evening draft, the morning update and both re-plans of a
-    session share it); None when the feature is off."""
-    if mode == "off":
+    session share it); None when the feature is off or ``day`` is before its
+    ``start``."""
+    if mode == "off" or (start is not None and day < start):
         return None
     if mode == "always":
         return "cases"

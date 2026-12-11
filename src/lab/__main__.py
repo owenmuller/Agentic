@@ -1352,9 +1352,12 @@ def planner_golden(runs: int, live: bool, with_cases: bool = False) -> int:
                                calendar=calendar).liquid(datetime.now(timezone.utc).astimezone(rp.NY).date(),
                                                          [datetime.now(timezone.utc).astimezone(rp.NY).date()])
             for run in range(runs):
-                ok, text, cost = rp.live_plan(ai, data, llm, datetime.now(timezone.utc), stocks)
+                now = datetime.now(timezone.utc)
+                past, ids = cases_source(now, []) if cases_source is not None else (None, [])
+                ok, text, cost = rp.live_plan(ai, data, llm, now, stocks, past_cases=past)
                 spend += cost
-                print(f"  {'live (search)':22} run {run + 1} {'PASS' if ok else 'FAIL'}")
+                print(f"  {'live (search)':22} run {run + 1} {'PASS' if ok else 'FAIL'}"
+                      + (f"; past cases shown {len(ids)} ({', '.join(ids)})" if cases_source is not None else ""))
                 print("\n".join(f"      {line[:220]}" for line in text.splitlines()))
                 if not ok:
                     failed.append(f"live run {run + 1}")

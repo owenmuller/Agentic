@@ -197,7 +197,7 @@ class PlannerEngine:
         from lab import past_cases
 
         cfg = self.cfg.past_cases
-        arm = past_cases.arm(day, cfg.mode, cfg.share)
+        arm = past_cases.arm(day, cfg.mode, cfg.share, cfg.start)
         if arm != "cases":
             return arm, None, []
         if not trend:

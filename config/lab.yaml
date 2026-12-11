@@ -343,11 +343,12 @@ ai_trader:
     watch_flag_atr: 1.0
     # PAST CASES IN PLANS (human rulings 2026-12-10, items 1-2; matching by option A, same night, item 2;
     # lab.past_cases): up to 5 similar closed cases from the trade library in every plan, re-plan, evening
-    # draft and morning update of the cases arm. OFF until its golden replays and live round trip pass;
-    # then `ab` (drawn once per session day) by a reviewed commit.
+    # draft and morning update of the cases arm. Golden 2026-12-10: planner 8/9 on vs 6/9 off, prep 4/4 vs
+    # 3/4, live round trip passed. A/B ON from the 2026-12-14 session (human ruling 2026-12-11).
     past_cases:
-      mode: "off"
+      mode: "ab"                 # drawn once per session day; the cases arm gets the block
       share: 0.5
+      start: 2026-12-14          # results partition from this session
 
 # THE LIVE MIRROR (GO LIVE, human ruling 2026-11-04; CLAUDE.md § Live Mirror).
 # REAL MONEY on the dedicated Robinhood Agentic account. It copies the paper AI

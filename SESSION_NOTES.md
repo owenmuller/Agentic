@@ -4167,6 +4167,26 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-11 (night) — Past cases A/B ON from 12-14; the first thesis checks
+
+- **Ruling (human, 2026-12-11):** the past cases go to `mode: ab` from the 2026-12-14 session. A new config field `past_cases.start` makes the date explicit: no arm is drawn before it.
+  - The 12-11 evening draft for Monday ran before the switch, so Monday's first pass to draw an arm is the 08:45 morning update.
+- **Goldens, with the cases arm on against off:**
+  - planner-golden: 8/9 on against 6/9 off;
+  - prep-golden: 4/4 on against 3/4 off.
+  - The failures are the known planner habits: GLD's own trend, an untagged contrarian long, a fund outside the universe.
+  - The live round trip (`planner-golden --live --past-cases`) passed: the block went into the production request path with search, and the model returned a valid plan with no refusals.
+  - Spend: $6.15 in all.
+- **First thesis checks, 2026-12-11:**
+  - 09:50: SMH broken, TLT intact, COST broken.
+  - 12:30: SMH weakened, TLT intact, V weakened.
+  - About $0.0025 a check.
+  - The library's first sync wrote 171 cases.
+- **Main-book judged thesis checks: nothing to check.**
+  - The 77 open main-book positions are all rules-based: momentum 41, mechanical 30, sweep 4, baseline 2.
+  - The judged sources have been measurement-only since 10-14, and no judged position is open.
+  - The check is not built yet; this is for the human to rule on.
+
 ### 2026-12-10 (night, last, later) — Rulings: thesis check ON from 12-11; past cases by option A, built OFF
 
 - **Rulings (human, 2026-12-10, night):**
