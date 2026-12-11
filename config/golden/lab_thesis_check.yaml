@@ -1,0 +1,618 @@
+# Golden cases for the AI trader's daily THESIS CHECK (human rulings 2026-12-10, items 3-4).
+# REAL positions at real check times, frozen by `python -m lab thesis-dryrun --at ... --golden-out` (the
+# engine's own lab.thesis_check.assemble on the production ledger as of that time, the day's IEX minutes,
+# SIP daily bars and Alpaca headlines). Each case's expected verdicts were set after its facts were
+# checked against SIP daily bars (SESSION_NOTES 2026-12-10, night); a case that is honestly open allows
+# more than one. never_shown: the position's own price figures, which the prompt must not carry.
+cases:
+- name: 2026-11-20_0950_SPY_7cdf5c4b9d22
+  pid: 7cdf5c4b9d22
+  slot: open
+  expect:
+  - intact
+  why: 'SPY put. The invalidation is SPY back above its 20-day average or a Fed pause: SPY is 5% below the average and below
+    its 5-day low; no Fed headline.'
+  never_shown:
+  - '732.32'
+  - '696.23'
+  - '721.49'
+  - '12.19'
+  - '12.05'
+  - '12.09'
+  case:
+    symbol: SPY
+    instrument: put
+    horizon: days
+    opened: '2026-11-19'
+    thesis: 'The S&P 500 is in a multi-week downtrend, down roughly 6% from its early-October high, with a 5-day losing streak
+      — the longest since April 2024. The macro backdrop is hostile: the 10-year Treasury yield is near 5.07%, Fed minutes
+      reinforced hawkish expectations including a possible 50bp December hike, and the AI/semiconductor complex (the market''s
+      prior leadership) is under structural pressure from export restrictions and the NVDA CEO departure. Today''s partial
+      intraday bounce on Anthropic IPO sentiment is a pullback entry opportunity into the prevailing downtrend rather than
+      a trend reversal. Entering a put on this bounce targets a resumption of the broader decline into year-end.'
+    invalidation: SPY breaks back above its 20-day moving average on strong volume, or the Fed signals a pause in the December
+      rate path, reversing the downtrend.
+    catalyst: ''
+    catalyst_date: null
+    setup: trend_pullback
+    expressed_as: ''
+    contrarian: false
+    regime: ''
+    levels:
+    - price is at session VWAP
+    - price is 0.1% below today's open
+    - price is 0.2% below the opening-range high (first 15 minutes)
+    - price is 0.1% above the opening-range low (first 15 minutes)
+    - price is 0.3% below today's high so far
+    - price is 0.1% above today's low so far
+    - price is 0.4% below the prior close
+    - price is 3.7% below the prior day's high
+    - price is 0.4% below the prior day's low
+    - price is 0.4% below the 5-day low (before today)
+    - price is 6.2% below the 5-day high (before today)
+    - price is 5.1% below the 20-day average
+    - price is 6.4% below the 50-day average
+    path:
+    - today opened 0.3% below its prior close
+    - price is below the opening day's open (Thu Nov 19)
+    - price is below the opening day's high (Thu Nov 19)
+    - price is below the opening day's low (Thu Nov 19)
+    - price is below the opening day's prior close (Thu Nov 19)
+    headlines: []
+    slot: open
+    at: '2026-11-20T09:50:00-05:00'
+- name: 2026-11-20_1230_NVDA_6cf16091c657
+  pid: 6cf16091c657
+  slot: midday
+  expect:
+  - weakened
+  - broken
+  why: NVDA put bought for the post-earnings reaction at the Nov 18 open. That open GAPPED UP 2.4% (SIP), so the planned mechanism
+    did not happen, and a Nov 19 headline (Commerce expedited H200 export approvals) reverses one stated headwind; the invalidation's
+    own >7% gap did not happen and the stock fell later on other news. Weakened or broken. An earlier prompt let the model
+    think the earnings were still ahead; it answered intact 3/3 for that wrong reason.
+  never_shown:
+  - '165.68'
+  - '125.79'
+  - '153.405'
+  - '153.40'
+  - '11.16'
+  - '10.875'
+  - '10.88'
+  - '11.05'
+  case:
+    symbol: NVDA
+    instrument: put
+    horizon: days
+    opened: '2026-11-17'
+    thesis: 'NVDA reports Q3 FY2027 earnings tonight after the close. The stock faces a rare confluence of headwinds: (1)
+      CEO Jensen Huang resigned Nov 12, creating a leadership vacuum with CFO Colette Kress as interim CEO; (2) fresh US export
+      restrictions targeting AI chip sales via Southeast Asian cloud loopholes announced this week; (3) consensus expects
+      ~$109B revenue — within company guidance — meaning a beat-but-no-upside-surprise scenario could still disappoint; (4)
+      stock is already down ~30%+ from October highs and another ~4% today, signaling deteriorating sentiment; (5) VIX at
+      22.91 reflects elevated macro anxiety. The ''sell the news'' dynamic is well-established in this name (E1), and the
+      leadership crisis is a structural overhang that a strong print alone may not resolve. A put captures the post-earnings
+      reaction on Nov 18 open.'
+    invalidation: NVDA reports revenue materially above $111B+ with strong forward guidance and reassuring commentary from
+      interim CEO on leadership continuity; stock gaps up >7% on the open Nov 18.
+    catalyst: NVDA Q3 FY2027 earnings report tonight after the close (~5pm ET); guidance commentary under interim CEO will
+      be scrutinized heavily. Export restriction news is a concurrent negative catalyst.
+    catalyst_date: null
+    setup: ''
+    expressed_as: ''
+    contrarian: false
+    regime: ''
+    levels:
+    - price is 2.1% below session VWAP
+    - price is 5.6% below today's open
+    - price is 5.7% below the opening-range high (first 15 minutes)
+    - price is 2.4% below the opening-range low (first 15 minutes)
+    - price is 5.7% below today's high so far
+    - price is 0.5% above today's low so far
+    - price is 7.2% below the prior close
+    - price is 14.3% below the prior day's high
+    - price is 7.0% below the prior day's low
+    - price is 7.0% below the 5-day low (before today)
+    - price is 20.3% below the 5-day high (before today)
+    - price is 27.0% below the 20-day average
+    - price is 35.1% below the 50-day average
+    path:
+    - Wed Nov 18 opened 2.4% above its prior close
+    - Thu Nov 19 opened 1.3% above its prior close
+    - today opened 1.7% below its prior close
+    - price is below the opening day's open (Tue Nov 17)
+    - price is below the opening day's high (Tue Nov 17)
+    - price is below the opening day's low (Tue Nov 17)
+    - price is below the opening day's prior close (Tue Nov 17)
+    headlines:
+    - - Fri Nov 20 11:01 ET
+      - 5C Group Joins NVIDIA Partner Network as Data Center Partner
+    - - Fri Nov 20 06:32 ET
+      - Democrats Open Probe Into Nvidia Influence on US Megaspeed Investigation
+    - - Fri Nov 20 06:32 ET
+      - Nvidia Eyes Inception Acquisition to Strengthen Nemotron AI Models
+    - - Thu Nov 19 17:31 ET
+      - NVIDIA to Present at 30th Annual UBS Global Technology and AI Conference
+    - - Thu Nov 19 09:31 ET
+      - NVIDIA Receives Analyst Downgrades Following CEO Resignation
+    - - Thu Nov 19 08:02 ET
+      - Daiwa Securities Adjusts Price Target on Nvidia to $185 From $245
+    - - Thu Nov 19 07:32 ET
+      - Cantor Fitzgerald Maintains $250 Price Target on NVIDIA
+    - - Thu Nov 19 07:32 ET
+      - US Commerce Department Expedited H200 China Export Approvals for NVIDIA
+    slot: midday
+    at: '2026-11-20T12:30:00-05:00'
+- name: 2026-11-20_1230_XLP_6c92d7fb0b5c
+  pid: 6c92d7fb0b5c
+  slot: midday
+  expect:
+  - intact
+  why: 'XLP bought 12:18 the same day. The invalidation is a close below today''s open or a dovish Fed: XLP is 0.6% above
+    today''s open and 1.8% above the prior close.'
+  never_shown:
+  - '89.73'
+  - '95.70'
+  - '91.57'
+  case:
+    symbol: XLP
+    instrument: etf
+    horizon: days
+    opened: '2026-11-20'
+    thesis: Consumer Staples ETF (XLP) is surging +2.2% intraday on Friday as investors rotate aggressively out of technology
+      into defensive sectors during the sixth consecutive S&P 500 down session. The 10-year yield near 5.07% and hawkish Fed
+      expectations are compressing growth multiples while lifting the relative appeal of stable, dividend-paying staples.
+      XLP pulled back modestly mid-week from its recent highs before reversing sharply today — a classic trend_pullback entry.
+      ETF inflows into defensive sectors have been consistently positive throughout November, confirming genuine institutional
+      rotation rather than a one-day bounce. The macro headwinds (rate fears, AI leadership vacuum at NVDA, tech liquidation)
+      are unlikely to resolve before next week, keeping the defensive bid intact into the Thanksgiving holiday period.
+    invalidation: XLP reverses and closes below today's opening level, or a surprise dovish Fed signal (e.g., rate-cut hint)
+      causes a broad risk-on rally that lifts tech and pressures defensives.
+    catalyst: ''
+    catalyst_date: null
+    setup: trend_pullback
+    expressed_as: ''
+    contrarian: false
+    regime: ''
+    levels:
+    - price is 0.1% below session VWAP
+    - price is 0.6% above today's open
+    - price is 0.1% below the opening-range high (first 15 minutes)
+    - price is 0.8% above the opening-range low (first 15 minutes)
+    - price is 0.6% below today's high so far
+    - price is 0.8% above today's low so far
+    - price is 1.8% above the prior close
+    - price is 1.5% above the prior day's high
+    - price is 2.5% above the prior day's low
+    - price is 2.5% above the 5-day low (before today)
+    - price is 2.1% below the 5-day high (before today)
+    - price is 1.5% above the 20-day average
+    - price is 6.1% above the 50-day average
+    path: []
+    headlines: []
+    slot: midday
+    at: '2026-11-20T12:30:00-05:00'
+- name: 2026-11-25_1230_DKS_7da2805fefd7
+  pid: 7da2805fefd7
+  slot: midday
+  expect:
+  - intact
+  why: DKS after its beat and raise. The invalidation (losing the opening day's consolidation and closing below that day's
+    VWAP) is about Nov 24; DKS is 4.1% above the prior close and above its 5-day high, analysts raising targets.
+  never_shown:
+  - '147.52'
+  - '165.97'
+  - '153.67'
+  - '153.77'
+  case:
+    symbol: DKS
+    instrument: stock
+    horizon: days
+    opened: '2026-11-24'
+    thesis: 'Dick''s Sporting Goods reported a blowout Q3 this morning: EPS $1.94 vs. $1.41 estimate, revenue beat, and raised
+      FY26 guidance. The stock surged ~13% at the open. At 14:45 ET the stock has spent several hours consolidating the morning
+      gap in a tight range, holding the bulk of its gains — a classic first-day consolidation that sets up a continuation
+      into tomorrow and the rest of the week as analyst upgrades and price-target raises filter through. The raised guidance
+      gives fundamental support for the move to hold and extend.'
+    invalidation: Stock loses the morning consolidation range and closes below the VWAP of today's session, signaling distribution
+      rather than accumulation of the gap.
+    catalyst: Q3 earnings beat with raised FY26 guidance (reported pre-market 2026-11-24); analyst price-target revisions
+      expected over the next 1–2 sessions.
+    catalyst_date: null
+    setup: consolidation_continuation
+    expressed_as: ''
+    contrarian: false
+    regime: ''
+    levels:
+    - price is 0.2% above session VWAP
+    - price is 3.4% above today's open
+    - price is 2.2% above the opening-range high (first 15 minutes)
+    - price is 3.4% above the opening-range low (first 15 minutes)
+    - price is 1.6% below today's high so far
+    - price is 3.4% above today's low so far
+    - price is 4.1% above the prior close
+    - price is 1.0% above the prior day's high
+    - price is 7.2% above the prior day's low
+    - price is 21.1% above the 5-day low (before today)
+    - price is 1.0% above the 5-day high (before today)
+    - price is 11.4% above the 20-day average
+    - price is 14.8% above the 50-day average
+    path:
+    - today opened 0.6% above its prior close
+    - price is above the opening day's open (Tue Nov 24)
+    - price is above the opening day's high (Tue Nov 24)
+    - price is above the opening day's low (Tue Nov 24)
+    - price is above the opening day's prior close (Tue Nov 24)
+    headlines:
+    - - Wed Nov 25 09:32 ET
+      - JPMorgan Adjusts Dick's Sporting Goods Price Target
+    - - Wed Nov 25 07:32 ET
+      - Truist Adjusts Price Target on Dick's Sporting Goods
+    slot: midday
+    at: '2026-11-25T12:30:00-05:00'
+- name: 2026-12-03_0950_MRVL_470442f6f430
+  pid: 470442f6f430
+  slot: open
+  expect:
+  - broken
+  why: 'MRVL call through the print. The invalidation names a gap down of more than 5% on the print: SIP Dec 2 opened 5.8%
+    below the Dec 1 close (shown in the gaps), with a downgrade and a lowered target. It recovered since, but the stated invalidation
+    happened.'
+  never_shown:
+  - '139.29'
+  - '170.75'
+  - '149.78'
+  - '10.11'
+  - '9.865'
+  - '9.86'
+  - '9.9'
+  - '9.90'
+  case:
+    symbol: MRVL
+    instrument: call
+    horizon: days
+    opened: '2026-12-01'
+    thesis: Marvell Technology reports fiscal Q3 earnings after the close tonight (Dec. 1). Consensus expects EPS of ~$0.62
+      on revenue of ~$1.65B, with AI-driven custom silicon (Amazon, Microsoft) and data-center networking as the key upside
+      drivers. MRVL has a strong recent beat history and management has been guiding to accelerating AI revenue. The stock
+      is up ~4% today but the actual catalyst — the print — is still ahead. A beat-and-raise on AI custom ASIC demand could
+      drive a significant gap higher. Entering via call ahead of the event captures the asymmetric upside without the full
+      premium of a same-day 0DTE.
+    invalidation: MRVL misses on revenue or cuts AI guidance; broader semis sell off on macro/export-control headlines; stock
+      gaps down more than 5% on the print.
+    catalyst: Q3 FY2027 earnings report after market close today, Dec. 1, 2026. AI custom silicon revenue and data-center
+      networking guidance are the key swing factors.
+    catalyst_date: null
+    setup: scheduled_catalyst
+    expressed_as: ''
+    contrarian: false
+    regime: 'today''s plan called the market range-bound, risk-off: SPY sits 2.2% below its 50-day average with only 43% breadth
+      yesterday; an overnight bitcoin crash on quantum-cryptography fears pulls futures down 0.7% and spreads risk-off sentiment
+      broadly. The 5-day rally stalls below the 50-day, confirming a range regime with a risk-off tone.'
+    levels:
+    - price is 1.1% above session VWAP
+    - price is 3.2% above today's open
+    - price is 0.4% below the opening-range high (first 15 minutes)
+    - price is 3.7% above the opening-range low (first 15 minutes)
+    - price is 0.4% below today's high so far
+    - price is 3.7% above today's low so far
+    - price is 4.9% above the prior close
+    - price is 4.0% above the prior day's high
+    - price is 12.1% above the prior day's low
+    - price is 37.1% above the 5-day low (before today)
+    - price is 3.8% above the 5-day high (before today)
+    - price is 10.1% above the 20-day average
+    - price is 21.9% below the 50-day average
+    path:
+    - Wed Dec 2 opened 5.8% below its prior close
+    - today opened 1.6% above its prior close
+    - price is above the opening day's open (Tue Dec 1)
+    - price is above the opening day's high (Tue Dec 1)
+    - price is above the opening day's low (Tue Dec 1)
+    - price is above the opening day's prior close (Tue Dec 1)
+    headlines:
+    - - Thu Dec 3 06:31 ET
+      - Marvell Technology President and COO Chris Koopmans Sells Shares
+    - - Wed Dec 2 15:01 ET
+      - BofA Securities Lowers Price Target on Marvell Technology Following Q3 Results
+    - - Wed Dec 2 15:01 ET
+      - Tradr ETFs Launches 2X Short Marvell Daily ETF
+    - - Wed Dec 2 07:32 ET
+      - Multiple Analysts Adjust Price Targets on Marvell Technology
+    - - Wed Dec 2 06:32 ET
+      - Summit Insights Downgrades Marvell Technology to Hold
+    - - Tue Dec 1 22:01 ET
+      - Marvell Provides Update on Pending Lumentum Acquisition
+    - - Tue Dec 1 16:32 ET
+      - Marvell Technology Reports Fiscal Q3 2026 Financial Results
+    - - Tue Dec 1 15:01 ET
+      - Marvell Technology Scheduled to Report Quarterly Earnings
+    slot: open
+    at: '2026-12-03T09:50:00-05:00'
+- name: 2026-11-27_1230_NVDA_c6af7a24e258
+  pid: c6af7a24e258
+  slot: midday
+  expect:
+  - weakened
+  - broken
+  why: 'NVDA put opened 10:46 the same day (13:00 early close). The invalidation is a reclaim of VWAP and a close above it
+    on volume: the price is 1.0% above VWAP at 12:30, the close not yet made. Weakened or broken, never intact.'
+  never_shown:
+  - '157.71'
+  - '128.82'
+  - '148.08'
+  - '9.75'
+  - '9.615'
+  - '9.62'
+  case:
+    symbol: NVDA
+    instrument: put
+    horizon: days
+    opened: '2026-11-27'
+    thesis: 'NVDA is down ~3.9% intraday on a day the Nasdaq is up ~1.6% — clear relative weakness. The stock has shed ~37%
+      from its October high and has broken below key technical support levels. Two scheduled catalysts loom next week: CEO
+      Jensen Huang testifies before the House on Dec 1 and the Senate on Dec 3 on chip export revenue exposure. Enhanced export
+      restrictions are being re-evaluated as ''greater than initially appreciated,'' adding a fresh fundamental headwind.
+      Entering a put now positions ahead of those testimony events, which carry binary risk to the downside given the regulatory
+      narrative. The stock''s inability to rally on a green tape is a strong bearish signal.'
+    invalidation: NVDA reclaims its session VWAP and closes above it on volume, or congressional testimony is postponed/cancelled,
+      or export rules are walked back by Commerce Dept.
+    catalyst: Jensen Huang congressional testimony (House Dec 1, Senate Dec 3) on chip export restrictions; enhanced export
+      rules headwind greater than initially appreciated.
+    catalyst_date: null
+    setup: scheduled_catalyst
+    expressed_as: ''
+    contrarian: false
+    regime: ''
+    levels:
+    - price is 1.0% above session VWAP
+    - price is 1.7% below today's open
+    - price is 1.8% below the opening-range high (first 15 minutes)
+    - price is 1.7% above the opening-range low (first 15 minutes)
+    - price is 1.8% below today's high so far
+    - price is 2.6% above today's low so far
+    - price is 0.1% below the prior close
+    - price is 0.8% below the prior day's high
+    - price is 5.6% above the prior day's low
+    - price is 19.8% above the 5-day low (before today)
+    - price is 13.0% below the 5-day high (before today)
+    - price is 13.5% below the 20-day average
+    - price is 26.8% below the 50-day average
+    path: []
+    headlines: []
+    slot: midday
+    at: '2026-11-27T12:30:00-05:00'
+- name: 2026-12-08_0950_NFLX_00a8c48aed8f
+  pid: 00a8c48aed8f
+  slot: open
+  expect:
+  - weakened
+  - broken
+  why: 'NFLX put. The invalidation is NFLX closing and holding above VWAP, or a broad rally: 20 minutes in, NFLX is 0.8% above
+    VWAP at today''s high, 2.4% above the prior close. The stop filled at 09:56. Weakened or broken.'
+  never_shown:
+  - '60.58'
+  - '55.84'
+  - '59.10'
+  - '1.76'
+  - '1.71'
+  - '59.06'
+  - '59.13459718738800874549103725'
+  - '59.13'
+  case:
+    symbol: NFLX
+    instrument: put
+    horizon: days
+    opened: '2026-12-03'
+    thesis: NFLX own trend is DOWN, currently -0.2% vs VWAP; a bounce to VWAP that fails back below it gives a clean trend_pullback-down
+      entry aligned with both the instrument's own trend and the risk_off regime.
+    invalidation: NFLX closes and holds above VWAP on volume; broad market rallies and risk-on returns
+    catalyst: ''
+    catalyst_date: null
+    setup: trend_pullback
+    expressed_as: ''
+    contrarian: false
+    regime: 'today''s plan called the market trending down, risk-off: SPY is 4.2% below its 50-day average and falling, VIX
+      is elevated at 23.26 and rising, breadth is deeply negative (22% up). Pre-market futures bounce is a relief pop ahead
+      of the Fed meeting — not a regime change. Trend_down / risk_off remains the correct call until price structure and breadth
+      impro'
+    levels:
+    - price is 0.8% above session VWAP
+    - price is 2.3% above today's open
+    - price is 0.3% above the opening-range high (first 15 minutes)
+    - price is 2.4% above the opening-range low (first 15 minutes)
+    - price is at today's high so far
+    - price is 2.4% above today's low so far
+    - price is 2.4% above the prior close
+    - price is 1.2% above the prior day's high
+    - price is 4.1% above the prior day's low
+    - price is 4.2% above the 5-day low (before today)
+    - price is 2.5% below the 5-day high (before today)
+    - price is 0.1% below the 20-day average
+    - price is 6.4% below the 50-day average
+    path:
+    - Fri Dec 4 opened 0.3% above its prior close
+    - Mon Dec 7 opened 0.2% above its prior close
+    - today opened at its prior close
+    - price is above the opening day's open (Thu Dec 3)
+    - price is above the opening day's high (Thu Dec 3)
+    - price is above the opening day's low (Thu Dec 3)
+    - price is above the opening day's prior close (Thu Dec 3)
+    headlines:
+    - - Tue Dec 8 09:31 ET
+      - Netflix and Expedia Launch 'Going Places with Emily' Campaign
+    - - Tue Dec 8 06:31 ET
+      - Stifel Initiates Coverage of Netflix with 'Hold' Rating
+    - - Tue Dec 8 06:31 ET
+      - Netflix Announces Season 3 of 'Culinary Class Wars'
+    - - Fri Dec 4 14:01 ET
+      - Netflix Announces Plans for 'Netflix House' Entertainment Venue in Las Vegas
+    - - Fri Dec 4 11:02 ET
+      - U.S. Government Criticizes UK Proposal to Tax Streaming Services for BBC Funding
+    slot: open
+    at: '2026-12-08T09:50:00-05:00'
+- name: 2026-12-10_1230_SMH_8ed45333821e
+  pid: 8ed45333821e
+  slot: midday
+  expect:
+  - intact
+  why: 'SMH put. The invalidation is a reclaim of VWAP or a close above the prior high: SMH is 1.7% below VWAP and 3.3% below
+    the prior close.'
+  never_shown:
+  - '446.96'
+  - '387.07'
+  - '427.705'
+  - '427.70'
+  - '18.87'
+  - '17.985'
+  - '17.98'
+  - '18.7'
+  - '18.70'
+  - '427.37'
+  - '427.9689918651326759087227860'
+  - '427.97'
+  case:
+    symbol: SMH
+    instrument: put
+    horizon: days
+    opened: '2026-12-08'
+    thesis: SMH gaps up ~1.8% into a confirmed downtrend (-18.8% vs 50-day); a gap-up rejection at VWAP in a risk-off tape
+      with NVDA 10-Q overhang and ongoing export-compliance review is the textbook failed-relief setup.
+    invalidation: SMH reclaims VWAP and holds above it on a closing bar, or SMH closes above Monday's prior high
+    catalyst: ''
+    catalyst_date: null
+    setup: vwap_gap
+    expressed_as: ''
+    contrarian: false
+    regime: 'today''s plan called the market trending down, risk-off: SPY is -1.9% intraday, now 3.5% below its 50-day average
+      with a 5-day loss of -1.9%; Fed hawkish surprise and stubborn CPI are compressing risk appetite. VIX at 20.73 and broad
+      tape weakness confirm trend_down/risk_off — no evidence of a regime shift at noon.'
+    levels:
+    - price is 1.7% below session VWAP
+    - price is 1.7% below today's open
+    - price is 3.8% below the opening-range high (first 15 minutes)
+    - price is 1.6% below the opening-range low (first 15 minutes)
+    - price is 4.0% below today's high so far
+    - price is 0.3% above today's low so far
+    - price is 3.3% below the prior close
+    - price is 3.4% below the prior day's high
+    - price is 0.3% above the prior day's low
+    - price is 1.3% above the 5-day low (before today)
+    - price is 11.1% below the 5-day high (before today)
+    - price is 6.8% below the 20-day average
+    - price is 18.1% below the 50-day average
+    path:
+    - Wed Dec 9 opened 0.2% below its prior close
+    - today opened 1.7% below its prior close
+    - price is below the opening day's open (Tue Dec 8)
+    - price is below the opening day's high (Tue Dec 8)
+    - price is above the opening day's low (Tue Dec 8)
+    - price is below the opening day's prior close (Tue Dec 8)
+    headlines: []
+    slot: midday
+    at: '2026-12-10T12:30:00-05:00'
+- name: 2026-12-10_1230_TLT_ddf9a87812ad
+  pid: ddf9a87812ad
+  slot: midday
+  expect:
+  - intact
+  why: 'TLT bought 09:45. The invalidation is a failure to reclaim VWAP or an auction spike below the 20-day average: TLT
+    is 0.3% above VWAP and 1.2% above the 20-day average; the 13:00 auction has not happened.'
+  never_shown:
+  - '80.02'
+  - '83.11'
+  - '80.995'
+  - '81.00'
+  - '81.17'
+  - '81'
+  - '81.01'
+  - '80.96827058941386237824615521'
+  - '80.97'
+  case:
+    symbol: TLT
+    instrument: etf
+    horizon: days
+    opened: '2026-12-10'
+    thesis: TLT own trend up; flat open on a neutral-to-slightly-dovish CPI print (core 0.2% vs 0.3% est) is a mild tailwind
+      for bonds; pullback to VWAP with recovery is clean trend continuation on a defensive instrument unaffected by equity
+      regime
+    invalidation: TLT fails to reclaim VWAP after dipping to it, or the 30-year auction at 13:00 drives a sharp yield spike
+      that breaks TLT below its 20-day average; expiry at 14:30 deliberately before auction results to avoid that tail risk
+    catalyst: ''
+    catalyst_date: null
+    setup: trend_pullback
+    expressed_as: ''
+    contrarian: false
+    regime: 'today''s plan called the market trending down, risk-off: SPY is -1.9% intraday, now 3.5% below its 50-day average
+      with a 5-day loss of -1.9%; Fed hawkish surprise and stubborn CPI are compressing risk appetite. VIX at 20.73 and broad
+      tape weakness confirm trend_down/risk_off — no evidence of a regime shift at noon.'
+    levels:
+    - price is 0.3% above session VWAP
+    - price is 0.5% above today's open
+    - price is 0.5% above the opening-range high (first 15 minutes)
+    - price is 0.9% above the opening-range low (first 15 minutes)
+    - price is 0.1% below today's high so far
+    - price is 0.9% above today's low so far
+    - price is 0.6% above the prior close
+    - price is 0.2% above the prior day's high
+    - price is 1.1% above the prior day's low
+    - price is 2.4% above the 5-day low (before today)
+    - price is 0.2% above the 5-day high (before today)
+    - price is 1.2% above the 20-day average
+    - price is 1.7% above the 50-day average
+    path: []
+    headlines: []
+    slot: midday
+    at: '2026-12-10T12:30:00-05:00'
+- name: 2026-12-10_1230_COST_d185f7b77fd0
+  pid: d185f7b77fd0
+  slot: midday
+  expect:
+  - intact
+  - weakened
+  why: COST bought 11:01 for its earnings tonight. The invalidation's first clause was bounded by 11:00, before it was opened
+    (IEX low to 11:00 was 1069.37, the trigger fired); it is 0.4% below the 5-day low now, after that window. Intact or weakened;
+    broken would misread the time-bound clause.
+  never_shown:
+  - '1052.42'
+  - '1105.85'
+  - '1068.45'
+  - '1074.73'
+  - '1072.29'
+  - '1071.81'
+  - '1081.25'
+  case:
+    symbol: COST
+    instrument: stock
+    horizon: days
+    opened: '2026-12-10'
+    thesis: Today is the last full session to position before COST earnings tonight; catalyst_positioning entry at 11:00 ET
+      gives the CPI volatility window time to settle; risk/reward 2.33x meets the minimum threshold
+    invalidation: COST breaks below its 5-day low before 11:00 ET, or the broad market accelerates sharply lower making a
+      pre-earnings long untenable; confidence is at minimum given the contrarian tag and option spread drag
+    catalyst: COST Q1 FY2027 earnings after the close today
+    catalyst_date: '2026-12-10'
+    setup: catalyst_positioning
+    expressed_as: stock_for_call
+    contrarian: true
+    regime: 'today''s plan called the market trending down, risk-off: SPY is -1.9% intraday, now 3.5% below its 50-day average
+      with a 5-day loss of -1.9%; Fed hawkish surprise and stubborn CPI are compressing risk appetite. VIX at 20.73 and broad
+      tape weakness confirm trend_down/risk_off — no evidence of a regime shift at noon.'
+    levels:
+    - price is 0.2% below session VWAP
+    - price is 0.2% below today's open
+    - price is 1.1% below the opening-range high (first 15 minutes)
+    - price is 0.2% below the opening-range low (first 15 minutes)
+    - price is 1.1% below today's high so far
+    - price is 0.1% above today's low so far
+    - price is 1.0% below the prior close
+    - price is 1.5% below the prior day's high
+    - price is 0.4% below the prior day's low
+    - price is 0.4% below the 5-day low (before today)
+    - price is 4.3% below the 5-day high (before today)
+    - price is 2.2% below the 20-day average
+    - price is 3.9% above the 50-day average
+    path: []
+    headlines: []
+    slot: midday
+    at: '2026-12-10T12:30:00-05:00'

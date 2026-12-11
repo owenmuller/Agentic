@@ -113,6 +113,9 @@ class Board:
     #: 3; ``lab.plan_refusals``), set by the command
     refusal_lines: list[str] = field(default_factory=list)
     refusal_card: str = ""
+    #: the daily thesis check (human rulings 2026-12-10, items 3-4; log-only)
+    thesis_lines: list[str] = field(default_factory=list)
+    thesis_card: str = ""
 
 
 def _day(stamp: str) -> date:
@@ -476,8 +479,10 @@ def build(
     ab_lines, ab_flags = brief_ab(ai_events)
     theme_lines, theme_flags = theme_share(ai_events)
     planned, flags, card = planner_lines(ai_events, planner_start)
-    return Board(rows, table, notes, ab_lines, ab_flags, theme_lines, theme_flags, day_trader_lines(ai_events),
-                 r_lines(trades, fund), r_by(trades), planned, flags, card)
+    board = Board(rows, table, notes, ab_lines, ab_flags, theme_lines, theme_flags, day_trader_lines(ai_events),
+                  r_lines(trades, fund), r_by(trades), planned, flags, card)
+    board.thesis_lines, board.thesis_card = thesis_lines(ai_events)
+    return board
 
 
 def stop_floor_note(table: dict[str, tuple[int, Optional[float]]], floor: Optional[float]) -> str:
@@ -539,6 +544,8 @@ def render(board: Board, as_of: date) -> str:
         lines.extend(board.day_lines + [""])
     if board.planner_lines:
         lines.extend(board.planner_lines + [""])
+    if board.thesis_lines:
+        lines.extend(board.thesis_lines + [""])
     if board.refusal_lines:
         lines.extend(board.refusal_lines + [""])
     if board.twin_lines:
@@ -684,6 +691,82 @@ def planner_lines(events: list[dict], start: Optional[date] = None) -> tuple[lis
     if flags:
         card = "FLAG: " + "; ".join(f.replace("FLAG: ", "") for f in flags) + ". " + card
     return lines, flags, card
+
+
+#: broken verdicts before a live "broken thesis -> exit" rule is proposed
+#: (ruling 2026-12-10, item 4; ``lab.yaml ai_trader.thesis_check.rule_proposal_after``)
+THESIS_RULE_AFTER = 20
+
+
+def thesis_lines(events: list[dict], rule_after: int = THESIS_RULE_AFTER) -> tuple[list[str], str]:
+    """The daily thesis check (human rulings 2026-12-10, items 3-4), log-only:
+    checks by verdict and outcome with their cost, the positions with a
+    broken verdict against the ``rule_after`` that bring the live rule's
+    proposal, and, for closed stocks and ETFs, exiting at the FIRST broken
+    verdict (the shadow's quote: the bid, else the last trade) against
+    holding, per unit of risk. An option's shadow records only its
+    underlying, so options are counted apart, unmeasured."""
+    from lab.review_shadows import realized
+
+    rows = [e for e in events if e.get("event") == "thesis_check"]
+    if not rows:
+        return [], ""
+    outcomes: dict[str, int] = {}
+    verdicts: dict[str, int] = {}
+    for e in rows:
+        outcomes[str(e.get("outcome"))] = outcomes.get(str(e.get("outcome")), 0) + 1
+        if e.get("outcome") == "checked":
+            verdicts[str(e.get("verdict"))] = verdicts.get(str(e.get("verdict")), 0) + 1
+    cost = sum(float(e.get("cost_usd") or 0) for e in rows)
+    checked = [e for e in rows if e.get("outcome") == "checked"]
+    broken: dict[str, dict] = {}
+    for e in checked:
+        if e.get("verdict") == "broken" and e.get("pid") not in broken:
+            broken[str(e["pid"])] = e
+    plans = {str(e["pid"]): e for e in events if e.get("event") == "position_opened" and e.get("pid")}
+    money, at_risk = realized(events), rmultiple.risks(events)
+    held: list[Optional[float]] = []
+    shadow: list[Optional[float]] = []
+    unmeasured = 0
+    for pid, row in broken.items():
+        if pid not in money:
+            continue                                      # still open: graded when it closes
+        exit_ = row.get("shadow_exit") or {}
+        price = rmultiple._f(exit_.get("trigger") or exit_.get("last") or exit_.get("value"))
+        buys = [e for e in events if e.get("event") == "settled" and str(e.get("pid")) == pid
+                and e.get("side") == "buy" and (rmultiple._f(e.get("filled_qty")) or 0) > 0]
+        if (plans.get(pid) or {}).get("instrument") in ("call", "put") or price is None or not buys:
+            unmeasured += 1
+            continue
+        qty = sum(rmultiple._f(b["filled_qty"]) or 0 for b in buys)
+        basis = sum((rmultiple._f(b["filled_qty"]) or 0) * (rmultiple._f(b.get("avg_price")) or 0) for b in buys)
+        risk = at_risk.get(pid)
+        held.append(rmultiple.r_of(money[pid][0], risk))
+        shadow.append(rmultiple.r_of(qty * price - basis, risk))
+    counts = ", ".join(f"{k} {verdicts[k]}" for k in ("intact", "weakened", "broken") if k in verdicts)
+    others = ", ".join(f"{k} {v}" for k, v in sorted(outcomes.items()) if k != "checked")
+    lines = [f"THESIS CHECK (ruling 2026-12-10, log-only): {len(checked)} checks of "
+             f"{len({e.get('pid') for e in checked})} positions (${cost:.2f})" + (f"; {counts}" if counts else "")
+             + (f"; not checked: {others}" if others else ""),
+             f" positions with a broken verdict: {len(broken)} of the {rule_after} that bring the live rule's proposal"]
+    if held or unmeasured:
+        lines.append(f" exit at the first broken verdict vs as held, closed stocks and ETFs: at the verdict "
+                     f"{rmultiple.summary(shadow)}; as held {rmultiple.summary(held)}"
+                     + (f" ({unmeasured} unmeasured: options, or no quote at the verdict)" if unmeasured else ""))
+    pairs = [s - h for s, h in zip(shadow, held) if s is not None and h is not None]
+    if len(pairs) >= rule_after:
+        # the design's 95% interval on the paired difference (normal approximation), from n = rule_after
+        mean = sum(pairs) / len(pairs)
+        sd = (sum((x - mean) ** 2 for x in pairs) / (len(pairs) - 1)) ** 0.5
+        half = 1.96 * sd / len(pairs) ** 0.5
+        lines.append(f" exiting at the verdict minus holding: {mean:+.2f}R a trade, 95% [{mean - half:+.2f}, "
+                     f"{mean + half:+.2f}] over {len(pairs)}")
+    if len(broken) >= rule_after:
+        lines.append(f" DUE: {len(broken)} broken verdicts: the live rule is proposed (the human rules)")
+    card = (f"{len(checked)} checks: {counts or 'none yet'}; broken on {len(broken)}/{rule_after} positions"
+            + (f"; exiting at the verdict {rmultiple.summary(shadow).split(',')[0]} vs held "
+               f"{rmultiple.summary(held).split(',')[0]} (n {len(held)})" if held else ""))
+    return lines, card
 
 
 def day_trader_lines(events: list[dict]) -> list[str]:

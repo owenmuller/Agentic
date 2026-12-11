@@ -191,6 +191,29 @@ class DayTraderConfig(_Strict):
     confirm_max_tokens: int = Field(default=1500, ge=300, le=4000)
 
 
+class ThesisCheckConfig(_Strict):
+    """THE DAILY THESIS CHECK (human rulings 2026-12-10, items 3-4; design
+    section 1.3): once a session at ``midday`` for every open position, and
+    at ``open`` again for a position held overnight, one forced-tool call on
+    ``model`` (no search) judges the thesis intact, weakened or broken.
+    LOG-ONLY: a broken verdict writes the exit the proposed rule would make
+    (a shadow); nothing is sold on it until the human rules, after
+    ``rule_proposal_after`` broken verdicts. The model never sees the entry
+    price, P&L, the return since entry or the account (item 3). Charged to
+    the AI trader's daily cap. Off until its golden replay and live round
+    trip have passed."""
+
+    enabled: bool = False
+    model: str = "claude-haiku-4-5-20251001"
+    midday: str = "12:30"
+    open: str = "09:50"
+    max_tokens: int = Field(default=400, ge=200, le=1500)
+    max_headlines: int = Field(default=8, ge=0, le=20)
+    #: the spend held back before each check (a haiku call is about $0.005)
+    cost_reserve_usd: Decimal = Field(default=Decimal("0.02"), gt=ZERO)
+    rule_proposal_after: int = Field(default=20, ge=1)
+
+
 class PlannerConfig(_Strict):
     """PLAN AHEAD, STRIKE FAST ("planner mode", human ruling 2026-12-02;
     ``lab.planner``). Off: the AI trader runs its scans exactly as before.
@@ -347,6 +370,8 @@ class AiTraderConfig(_Strict):
     #: Plan ahead, strike fast (human ruling 2026-12-02); off until the human
     #: rules on the switch after its history replay and golden replay.
     planner: PlannerConfig = Field(default_factory=PlannerConfig)
+    #: The daily thesis check (human rulings 2026-12-10); off until it ships.
+    thesis_check: ThesisCheckConfig = Field(default_factory=ThesisCheckConfig)
 
     @model_validator(mode="after")
     def _sane(self) -> "AiTraderConfig":
@@ -445,12 +470,13 @@ class LabConfig(_Strict):
         and never a moving ``-latest`` alias."""
         if self.ai_trader is None:
             return self
-        model = self.ai_trader.model
         research = Path(__file__).resolve().parents[2] / "config" / "research.yaml"
         with open(research, "r", encoding="utf-8") as handle:
             pinned = (yaml.safe_load(handle) or {}).get("pinned_models") or []
-        if model.endswith("-latest") or model not in pinned:
-            raise ValueError(f"ai_trader.model {model!r} is not on research.yaml pinned_models {pinned}")
+        for name, model in (("ai_trader.model", self.ai_trader.model),
+                            ("ai_trader.thesis_check.model", self.ai_trader.thesis_check.model)):
+            if model.endswith("-latest") or model not in pinned:
+                raise ValueError(f"{name} {model!r} is not on research.yaml pinned_models {pinned}")
         return self
 
     @model_validator(mode="after")

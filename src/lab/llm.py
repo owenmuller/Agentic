@@ -77,12 +77,14 @@ class LabLLM:
                                          timeout=float(ai_config.request_timeout_seconds), max_retries=1)
         self._client = _CountingClient(self.config, client=client)
 
-    def confirm(self, *, system: str, user: str, tool: dict[str, Any], max_tokens: int) -> PassResult:
+    def confirm(self, *, system: str, user: str, tool: dict[str, Any], max_tokens: int,
+                model: Optional[str] = None) -> PassResult:
         """The day-trader confirm step (human ruling 2026-11-16, item 3): ONE
         forced-tool call on the same pinned model, no search - the client's
         ``single_call``, the path the learning writer already runs. Metered
-        like a pass (tokens priced from research.yaml; no searches)."""
-        result = self._client.single_call(system=system, user=user, tool=tool, model=self._model,
+        like a pass (tokens priced from research.yaml; no searches). The
+        thesis check (ruling 2026-12-10) names its own pinned ``model``."""
+        result = self._client.single_call(system=system, user=user, tool=tool, model=model or self._model,
                                           max_tokens=max_tokens)
         tokens = result.est_cost_usd
         if tokens is None:

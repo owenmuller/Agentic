@@ -46,7 +46,10 @@ from lab import rmultiple, twins
 LIBRARY_DIR = "library"
 INDEX_FILE = "index.jsonl"
 EVENTS_FILE = "events.jsonl"
-PARTS = ("pre_trade", "fill", "exit", "live", "grade", "review", "lesson")
+PARTS = ("pre_trade", "fill", "thesis_check", "exit", "live", "grade", "review", "lesson")
+#: what a case keeps of each daily thesis check (ruling 2026-12-10, items 3-4; log-only)
+THESIS_KEYS = ("slot", "verdict", "invalidation_met", "action", "reason", "levels", "headlines", "regime",
+               "shadow_exit", "model")
 #: what a refused idea's case keeps from its grade row as its proposal
 PROPOSAL_KEYS = ("symbol", "direction", "instrument", "horizon", "confidence", "thesis", "catalyst", "theme",
                  "stop_pct", "target_pct", "moved_since_close", "brief_arm", "reason", "scan", "day")
@@ -214,6 +217,13 @@ def build(paper: Sequence[dict], live: Sequence[dict] = (), journal: Sequence[di
                 add(pid, "fill", f"{e.get('order_id') or e.get('at')}-{e.get('side')}", e.get("at"), {
                     k: e.get(k) for k in ("side", "reason", "symbol", "instrument", "filled_qty", "avg_price",
                                           "limit", "modelled", "multiplier", "order_id")})
+        checked: set[str] = set()
+        for e in paper:
+            if e.get("event") == "thesis_check" and e.get("pid") == pid and e.get("outcome") == "checked":
+                key = f"thesis_check-{_ny_day(e.get('at'))}-{e.get('slot')}"
+                if key not in checked:      # one a day and slot: the first record wins
+                    checked.add(key)
+                    add(pid, "thesis_check", key, e.get("at"), {k: e.get(k) for k in THESIS_KEYS})
         pos, close = positions.get(pid), closes.get(pid)
         if pos is not None and pos.get("closed") is not None:
             risk = risks.get(pid)

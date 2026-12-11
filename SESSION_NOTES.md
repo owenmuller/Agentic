@@ -4167,6 +4167,19 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-10 (night, last) — Step 4, part 1: the AI trader's daily thesis check (built, OFF)
+
+- **Built:** `lab/thesis_check.py`, `lab/thesis_golden.py`, `AiTrader._thesis_checks` / `_thesis_check`, the `thesis-dryrun` and `thesis-golden` commands, the case-file part, the scoreboard section and the Friday card line. `thesis_check.enabled: false`; the switch is a reviewed commit. Details in CLAUDE.md § Trade Library item 4.
+- **Golden cases chosen from the ledger, facts checked first (SIP daily bars):**
+  - MRVL call, Dec 3 09:50: Dec 2 opened 5.8% below the Dec 1 close, which is the invalidation's own "gaps down more than 5% on the print". This is why the session gaps were added; before them, today's levels could not show it. Expected: broken.
+  - NVDA put, Nov 20 12:30: Nov 18 opened up 2.4%, so the invalidation's >7% gap did not happen. But the thesis was the sell-the-news reaction at that open, which gapped UP, and a Nov 19 headline reversed one stated headwind (H200 approvals). Expected: weakened or broken. An earlier prompt let haiku think the earnings were still ahead, and it answered intact 3/3 for that wrong reason. Hence the "written on <day>" note on an undated catalyst.
+  - CRWD's "reclaims the prior close" means the opening day's (Nov 20, 229.44), which was never reclaimed; the levels then gave only the latest prior close. Fixed with the opening day's levels (above or below only). The case was left out: a Guggenheim upgrade is itself named in its invalidation, so the answer is open.
+  - GLD was left out: its invalidation's "$353 recent low" sits above every price since entry, so the level was mis-stated at entry.
+  - COST, today 12:30: the invalidation's "before 11:00" clause ended before the 11:01 entry. Expected: intact or weakened.
+- **Results:** golden 10/10, 30/30 runs, $0.077. The live round trip (today's 3 positions at 12:30 through `_thesis_check`, scratch ledger) gave SMH intact, TLT intact and COST weakened, $0.0024 each; the production ledger was untouched (md5).
+- **Known weakness:** a reason can assert what haiku cannot know. NVDA's says "put now worthless with hours to expiration"; it is never told the expiry, and the put was winning. `invalidation_met` sometimes contradicts the reason. Log fields only.
+- **Next in step 4:** the main-book judged checks (log-only, $0.25-a-day library meter), past cases in plans (A/B), the weekly memo, the cited news, and the main-book case folders.
+
 ### 2026-12-10 (late night, later) — Step 3: self-healing Tier 1
 
 - **Survey: what turns red today.**

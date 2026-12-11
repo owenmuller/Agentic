@@ -368,10 +368,13 @@ class AiTrader:
 
     def spent_today(self, day: date) -> Decimal:
         """Every model call today: the passes, (ruling 2026-11-16) the
-        day-trader confirm steps, (2026-12-02) the plan passes and (2026-12-04)
-        the evening pass that prepared this session - all under the one $3 cap."""
+        day-trader confirm steps, (2026-12-02) the plan passes, (2026-12-04)
+        the evening pass that prepared this session and (2026-12-10) the
+        thesis checks - all under the one $3 cap."""
         own = sum(
-            (Decimal(str(e["cost_usd"])) for e in self.account.ledger.events(["llm_pass", "context_pass", "plan_pass"])
+            (Decimal(str(e["cost_usd"])) for e in self.account.ledger.events(["llm_pass", "context_pass", "plan_pass",
+                                                                                "thesis_check"])
+             if e.get("cost_usd") is not None
              if datetime.fromisoformat(e["at"]).astimezone(NY).date() == day),
             ZERO,
         )
@@ -473,6 +476,8 @@ class AiTrader:
             if reason:
                 self.close(position, reason, now)
         self._counterfactual_expiries(now)
+        if self.config.thesis_check.enabled:
+            self._thesis_checks(now)
         if self.config.planner.enabled:
             # planner mode (ruling 2026-12-02): plans replace the scans; the
             # triggers are watched by ``watch`` between ticks
@@ -485,6 +490,93 @@ class AiTrader:
         if due is not None:
             self.scan(now, label=due)
         return self.notes
+
+    # -- the daily thesis check (human rulings 2026-12-10, items 3-4) ------
+    def _thesis_checks(self, now: datetime) -> None:
+        """Once a session at ``midday`` for every position open then, and at
+        ``open`` for one held overnight (``lab.thesis_check``). LOG-ONLY: a
+        broken verdict records the exit the proposed rule would make; nothing
+        is sold. A slot is marked done before its call, so a crash never
+        buys the same check twice; a failure is a row and a note, never a
+        stopped tick."""
+        from lab import planner as _planner
+
+        cfg = self.config.thesis_check
+        local = now.astimezone(NY)
+        day = local.date()
+        session = self.calendar.session(day)
+        if session is None or now >= session.close:
+            return
+        engine = self.account.state.engine
+        done_all = engine.setdefault("thesis_checks", {})
+        for stale in [k for k in done_all if k != day.isoformat()]:
+            del done_all[stale]
+        done = done_all.setdefault(day.isoformat(), [])
+        for slot, hhmm in (("open", cfg.open), ("midday", cfg.midday)):
+            at = _planner.at(day, hhmm)
+            if local < at or at >= session.close:
+                continue
+            for position in list(self.positions().values()):
+                key = f"{slot}:{position.pid}"
+                opened = datetime.fromisoformat(position.opened_at)
+                if key in done or opened > at or (slot == "open" and position.opened_day >= day):
+                    continue
+                done.append(key)
+                self.account.state.save(self.account.state_path)
+                try:
+                    self._thesis_check(position, slot, now)
+                except Exception as error:  # noqa: BLE001 - log-only: a failed check never costs the tick
+                    self.account.ledger.append("thesis_check", pid=position.pid, symbol=position.symbol, slot=slot,
+                                               outcome="failed", error=f"{type(error).__name__}: {str(error)[:300]}")
+                    datahealth.report("AI trader thesis check",
+                                      f"the {slot} thesis check of {position.symbol} failed "
+                                      f"({type(error).__name__}); nothing depends on it (log-only)")
+
+    def _thesis_check(self, position: Position, slot: str, now: datetime) -> None:
+        import hashlib
+
+        from lab import thesis_check as tc
+
+        cfg, ai = self.config.thesis_check, self.config
+        day = now.astimezone(NY).date()
+        spent = self.spent_today(day)
+        if spent + cfg.cost_reserve_usd > ai.daily_spend_cap_usd:
+            self.account.ledger.append("thesis_check", pid=position.pid, symbol=position.symbol, slot=slot,
+                                       outcome="spend_cap", spent=spent, cap=ai.daily_spend_cap_usd)
+            return
+        data = getattr(getattr(self, "planner", None), "data", None)
+        if data is None:
+            raise RuntimeError("no market data source (the planner's) for the price facts")
+        case = tc.assemble(self.account.ledger.events(["position_opened", "trigger_armed", "trigger_updated",
+                                                       "plan_pass"]),
+                           position.pid, slot=slot, now=now, data=data,
+                           or_minutes=ai.day_trader.opening_range_minutes, max_headlines=cfg.max_headlines)
+        if not case.levels:
+            datahealth.report("AI trader thesis check", f"no price today for {position.symbol}: its {slot} check "
+                                                        f"ran without the price facts")
+        user = tc.user_prompt(case)
+        result = self.llm.confirm(system=tc.SYSTEM, user=user, tool=tc.tool(), max_tokens=cfg.max_tokens,
+                                  model=cfg.model)
+        verdict = tc.parse(result.structured)
+        shadow = None
+        if verdict is not None and verdict["verdict"] == "broken":
+            # the exit the proposed rule would make: the quote now, read by the exit rule's own reader
+            reading = self._reader.quote(position.symbol)
+            shadow = {"at": now.isoformat(), "symbol": position.symbol,
+                      **{k: (str(v) if v is not None else None)
+                         for k, v in (("bid", reading.bid), ("ask", reading.ask), ("value", reading.value),
+                                      ("trigger", reading.trigger), ("last", reading.last))},
+                      "wide": reading.wide}
+        self.account.ledger.append(
+            "thesis_check", pid=position.pid, symbol=position.symbol, slot=slot,
+            outcome="checked" if verdict is not None else "unparsed", model=result.model, cost_usd=result.cost_usd,
+            input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+            transcript_hash=result.transcript_hash, prompt_sha256=hashlib.sha256(user.encode("utf-8")).hexdigest(),
+            levels=case.levels, headlines=len(case.headlines), regime=case.regime,
+            **(verdict or {}), shadow_exit=shadow)
+        if verdict is not None:
+            self.notes.append(f"thesis check {slot} {position.symbol}: {verdict['verdict']} "
+                              f"({verdict['action']}; log-only)")
 
     def watch(self, now: datetime) -> list[str]:
         """Between ticks in planner mode: the armed triggers, once per newly

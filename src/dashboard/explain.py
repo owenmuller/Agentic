@@ -120,6 +120,11 @@ HELP: dict[str, str] = {
     "case_fills": (
         "Each order that filled, with its price and quantity. Good looks like fills close to the plan's entry and "
         "exit levels."),
+    "case_thesis": (
+        "Once a session a small model re-reads the trade's thesis against today's price levels and headlines, never "
+        "told the entry price or the profit, and calls it intact, weakened or broken. Nothing is sold on it yet: a "
+        "broken verdict records the exit a rule would make. Good looks like verdicts that match what later happened "
+        "to the thesis, whatever the trade's result."),
     "case_exit": (
         "How the paper trade ended and its result per unit of risk (R: the gain or loss divided by what it stood "
         "to lose at its stop). A stop hit where planned ends near -1R. Good looks like small losses and some wins "

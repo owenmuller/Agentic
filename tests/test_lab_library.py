@@ -71,6 +71,21 @@ def test_sync_is_append_only_and_idempotent_and_indexes_open_and_close(tmp_path)
     assert [r["part"] for r in library.read_case(tmp_path, "p1")] == ["pre_trade", "fill", "fill", "exit"]
 
 
+def test_each_daily_thesis_check_is_its_own_part_once_a_day_and_slot_and_a_failed_one_is_not(tmp_path):
+    check = {"event": "thesis_check", "pid": "p1", "slot": "midday", "outcome": "checked", "verdict": "weakened",
+             "action": "hold", "reason": "Below VWAP.", "levels": ["price is 0.2% below session VWAP"],
+             "cost_usd": "0.0025", "shadow_exit": None, "at": "2026-12-08T17:30:05+00:00"}
+    rows = paper_round_trip()[:6] + [
+        check, dict(check, at="2026-12-08T17:31:00+00:00", verdict="broken"),      # a repeat of the slot: first wins
+        dict(check, slot="open", outcome="failed", at="2026-12-09T14:50:00+00:00"),
+        dict(check, slot="open", verdict="intact", at="2026-12-09T14:50:02+00:00")] + paper_round_trip()[6:]
+    library.sync(tmp_path, library.build(rows))
+    case = library.read_case(tmp_path, "p1")
+    checks = [r for r in case if r["part"] == "thesis_check"]
+    assert [(c["data"]["slot"], c["data"]["verdict"]) for c in checks] == [("midday", "weakened"), ("open", "intact")]
+    assert "cost_usd" not in checks[0]["data"]
+
+
 def test_a_part_is_written_once_and_a_later_record_of_it_is_not_read(tmp_path):
     rows = paper_round_trip()
     library.sync(tmp_path, library.build(rows))

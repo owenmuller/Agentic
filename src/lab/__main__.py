@@ -1510,6 +1510,122 @@ def day_trader_dryrun(day_text: str, with_confirm: bool, golden_out: Optional[st
     return 0
 
 
+def thesis_dryrun(at_text: str, slot: str, pids: list[str], call: bool, golden_out: Optional[str]) -> int:
+    """The daily thesis check (human rulings 2026-12-10, items 3-4) on the
+    AI trader's REAL positions open at ``at``: each case as the engine would
+    build it then (``lab.thesis_check.assemble``: the production ledger as of
+    that time, read only; the day's IEX minutes, SIP daily bars, headlines).
+    With ``--call``, the engine's own ``_thesis_check`` runs on a SCRATCH copy
+    of the ledger (the production client and model: the live round trip, a
+    fraction of a cent a case). The broken-exit shadow reads a live quote only
+    when ``at`` is within 10 minutes of now. ``--golden-out`` writes the cases
+    frozen for the golden, expected verdicts left for a human."""
+    import os
+    import shutil
+    from datetime import timedelta
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    import httpx
+    import yaml
+
+    from execution import AlpacaPriceSource, load_environment
+    from execution.market_data import DATA_BASE_URL
+    from execution.quotes import QuoteReader
+    from execution.vix import vix_history
+    from lab import scoreboard as board_mod
+    from lab import thesis_check as tc
+    from lab import thesis_golden as tg
+    from lab.account import Ledger
+    from lab.ai_trader import NY, AiTrader, replay_positions
+    from lab.planner_data import PlannerData
+
+    config = LabConfig.load()
+    ai = config.ai_trader
+    path = datasafety.lab_production_dir("ai-trader") / "ledger.jsonl"
+    if not path.exists():
+        print(f"no AI trader ledger at {path}", file=sys.stderr)
+        return 1
+    events = board_mod.read_jsonl(path)
+    at = datetime.strptime(at_text, "%Y-%m-%d %H:%M").replace(tzinfo=NY)
+    load_environment()
+    key, secret = os.environ.get("ALPACA_API_KEY", ""), os.environ.get("ALPACA_API_SECRET", "")
+    calendar = _calendar(key, secret, "thesis dry run calendar")
+    client = httpx.Client(base_url=DATA_BASE_URL, timeout=30.0,
+                          headers={"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret})
+    data = PlannerData(client, calendar=calendar, vix=vix_history)
+    seen = [e for e in events if datetime.fromisoformat(str(e["at"])) <= at]
+    held = [p for p in replay_positions(seen).values() if not pids or p.pid in pids]
+    if slot == "open":
+        held = [p for p in held if p.opened_day < at.date()]
+    print(f"{len(held)} position(s) open at {at:%Y-%m-%d %H:%M} ET ({slot} check)")
+    cases = []
+    try:
+        if call:
+            scratch = datasafety.scratch_data_dir().parent / "thesis-dryrun"
+            if scratch.exists():
+                shutil.rmtree(scratch)
+            scratch.mkdir(parents=True)
+            shutil.copy2(path, scratch / "ledger.jsonl")
+            ledger = Ledger(scratch / "ledger.jsonl", lambda: datetime.now(timezone.utc))
+            live = abs(datetime.now(timezone.utc) - at) < timedelta(minutes=10)
+            prices = AlpacaPriceSource(api_key=key, api_secret=secret)
+            empty = SimpleNamespace(bid=None, ask=None, value=None, trigger=None, last=None, wide=None)
+            reader = (QuoteReader(lambda s: None, sides=prices.sides, last_trade=prices.last_trade,
+                                  engine="thesis dry run") if live else SimpleNamespace(quote=lambda s: empty))
+            from lab.llm import LabLLM
+
+            on = ai.model_copy(update={"thesis_check": ai.thesis_check.model_copy(update={"enabled": True})})
+            trader = SimpleNamespace(config=on, notes=[], account=SimpleNamespace(ledger=ledger), llm=LabLLM(on),
+                                     planner=SimpleNamespace(data=data), spent_today=lambda d: Decimal("0"),
+                                     _reader=reader)
+        for position in held:
+            case = tc.assemble(events, position.pid, slot=slot, now=at, data=data,
+                               or_minutes=ai.day_trader.opening_range_minutes,
+                               max_headlines=ai.thesis_check.max_headlines)
+            print("=" * 100)
+            print(f"{position.pid} {position.symbol} {position.instrument} opened {position.opened_at}")
+            print(tc.user_prompt(case))
+            if call:
+                AiTrader._thesis_check(trader, position, slot, at)
+                row = ledger.events(["thesis_check"])[-1]
+                print(f"--> {row.get('outcome')}: {row.get('verdict')} / {row.get('action')} / invalidation "
+                      f"{row.get('invalidation_met')}: {row.get('reason')}  (${row.get('cost_usd')}, "
+                      f"{row.get('input_tokens')} in / {row.get('output_tokens')} out; shadow "
+                      f"{row.get('shadow_exit')})")
+            cases.append({"name": f"{at:%Y-%m-%d_%H%M}_{position.symbol}_{position.pid}", "pid": position.pid,
+                          "slot": slot, "expect": [], "why": "",
+                          "never_shown": tg.never_shown(events, position.pid), "case": tg.snapshot(case)})
+    finally:
+        client.close()
+    if golden_out:
+        Path(golden_out).write_text(yaml.safe_dump({"cases": cases}, sort_keys=False, allow_unicode=True, width=120),
+                                    encoding="utf-8")
+        print(f"{len(cases)} case(s) written to {golden_out}; set each case's expect after checking its facts")
+    return 0
+
+
+def thesis_golden(runs: int) -> int:
+    """The thesis check's golden replay (ruling 2026-12-10): real positions
+    frozen at a real check time, on the production client and pinned model."""
+    import yaml
+
+    from lab import thesis_golden as tg
+    from lab.llm import LabLLM
+
+    config = LabConfig.load()
+    ai = config.ai_trader
+    path = Path(__file__).resolve().parents[2] / "config" / "golden" / "lab_thesis_check.yaml"
+    cases = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("cases") or []
+    unset = [c["name"] for c in cases if not c.get("expect")]
+    if unset:
+        print(f"cases with no expected verdict: {unset}", file=sys.stderr)
+        return 3
+    results = tg.run(cases, LabLLM(ai), model=ai.thesis_check.model, max_tokens=ai.thesis_check.max_tokens, runs=runs)
+    print(tg.render(results))
+    return 0 if all(r.passed for r in results) else 1
+
+
 def date_from(text: str):
     from datetime import date
 
@@ -1581,9 +1697,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--golden-out")
     p = sub.add_parser("review-golden")
     p.add_argument("--runs", type=int, default=3)
+    p = sub.add_parser("thesis-dryrun")
+    p.add_argument("--at", required=True, help="the check time, ET: 'YYYY-MM-DD HH:MM'")
+    p.add_argument("--slot", choices=("midday", "open"), default="midday")
+    p.add_argument("--pid", action="append", default=[])
+    p.add_argument("--call", action="store_true")
+    p.add_argument("--golden-out")
+    p = sub.add_parser("thesis-golden")
+    p.add_argument("--runs", type=int, default=3)
     args = parser.parse_args(argv)
     if args.command == "day-trader-dryrun":
         return day_trader_dryrun(args.day, args.confirm, args.golden_out)
+    if args.command == "thesis-dryrun":
+        return thesis_dryrun(args.at, args.slot, args.pid, args.call, args.golden_out)
+    if args.command == "thesis-golden":
+        return thesis_golden(args.runs)
     if args.command == "fund-shadow":
         return fund_shadow()
     if args.command == "planner-replay":

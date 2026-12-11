@@ -980,6 +980,13 @@ def case(src: views.Sources, q: dict, now: datetime) -> str:
         out.append(card("Fills", table(["When (ET)", "Side", "Why", "Quantity", "Price"], [
             [e(_et(str(x.get("at") or ""))), e(x["data"].get("side")), e(x["data"].get("reason")),
              e(x["data"].get("filled_qty")), e(x["data"].get("avg_price"))] for x in fills], frozenset({3, 4})), "case_fills"))
+    checks = [x for x in parts if x.get("part") == "thesis_check"]
+    if checks:
+        slots = {"open": "09:50, held overnight", "midday": "12:30"}
+        out.append(card("Daily thesis checks (log-only)", table(["When (ET)", "Check", "Verdict", "Would", "Why"], [
+            [e(_et(str(x.get("at") or ""))), e(slots.get(str(x["data"].get("slot")), x["data"].get("slot"))),
+             e(x["data"].get("verdict")), e(x["data"].get("action")), e(x["data"].get("reason"))] for x in checks]),
+            "case_thesis"))
     exit_ = _part(parts, "exit")
     if exit_ is not None:
         how = dg.EXIT_WORDS.get(str(exit_.get("reason")), _words(exit_.get("reason")))

@@ -165,6 +165,9 @@ def scoreboard_report(board: Any, as_of: date, table: str, grade_at: int, verdic
         if getattr(board, "planner_card", ""):
             # planner mode (ruling 2026-12-02, item 6): R by setup and the retirement flags, on a shown line
             lines.append(cards.BoardLine("AI trader planner", None, None, None, board.planner_card))
+        if getattr(board, "thesis_card", ""):
+            # the daily thesis check, log-only (human rulings 2026-12-10, items 3-4)
+            lines.append(cards.BoardLine("AI trader thesis checks", None, None, None, board.thesis_card))
     if getattr(board, "refusal_card", ""):
         # plan triggers the engine refused, by reason (human ruling 2026-12-08, third, item 3)
         lines.append(cards.BoardLine("Planner refusals", None, None, None, board.refusal_card))
