@@ -325,6 +325,10 @@ def session_observer(alerter: Alerter):
             urgent = detail.startswith("URGENT ")
             source, _, what = detail.removeprefix("URGENT ").partition(": ")
             alerter.card(f"DATA:{detail[:60]}", cards.data_card("Main book", when, source, what, urgent=urgent))
+        elif event == "DATA-BACK":
+            # T1-resolve (ruling 2026-12-10): the gap's source read twice in a row; a ledger row, no card
+            source, _, key = detail.partition("|")
+            alerter.resolved("Main book", source, key)
         elif event == "COST":
             alerter.card(f"COST:{detail[:40]}", cards.cost_card("Main book", when, detail))
         elif event == "READS":
@@ -352,9 +356,13 @@ def session_observer(alerter: Alerter):
 
 
 def session_data_sink(run_log):
-    """The session's datahealth sink: a run-log DATA line, carded by the observer."""
-    return lambda source, message, urgent: run_log.note(
-        "DATA", f"{'URGENT ' if urgent else ''}{source}: {message}")
+    """The session's datahealth sink: a run-log DATA line, carded by the
+    observer; a cleared gap is a DATA-BACK line, a ledger row (T1-resolve)."""
+    def sink(source: str, message: str, urgent: bool) -> None:
+        run_log.note("DATA", f"{'URGENT ' if urgent else ''}{source}: {message}")
+
+    sink.resolved = lambda source, key: run_log.note("DATA-BACK", f"{source}|{key}")  # type: ignore[attr-defined]
+    return sink
 
 
 def _momentum_brief_files(directory: Path, cache_root: Path, config, latest: Optional[dict], now: datetime,

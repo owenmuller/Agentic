@@ -303,6 +303,7 @@ class Form8KFetcher(EdgarFetcherBase):
                 datahealth.report("form_8k", f"8-K document fetches are failing (HTTP {response.status_code}); "
                                              f"latest: {accession} - its signal carries no excerpt")
                 return ""
+            datahealth.ok("form_8k")      # T1-resolve: two documents in a row clear a fetch gap
             return strip_html(response.text, self._excerpt_chars)
         except Exception as error:  # noqa: BLE001 - the excerpt is a courtesy - degraded, never silently
             logger.warning("8-K excerpt for %s failed: %s", accession, error)

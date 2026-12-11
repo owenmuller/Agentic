@@ -549,10 +549,37 @@ def alerts_section(feed: dict, days: int = 14) -> None:
             if row.get("at", "") >= since:
                 rows.append({"at": row["at"], "source": source, "channel": row.get("channel", ""),
                              "tier": row.get("tier", ""), "type": row.get("type", ""), "title": row.get("title", ""),
-                             "delivered": bool(row.get("delivered")), "reason": row.get("reason", "")})
+                             "delivered": bool(row.get("delivered")), "reason": row.get("reason", ""),
+                             **({"resolves": row["resolves"], "key": row.get("key", "")}
+                                if row.get("resolves") else {})})
     produced = {(r["at"], r["type"], r["channel"]) for r in rows if r["source"] != "scratch"}
     rows = [r for r in rows if r["source"] != "scratch" or (r["at"], r["type"], r["channel"]) not in produced]
     feed["alerts"] = sorted(rows, key=lambda r: r["at"], reverse=True)
+
+
+#: self-healing Tier 1 logs (ruling 2026-12-10): the fixer's restarts (its own
+#: state directory, world-readable) and the check runner's re-runs
+FIXER_LOG = Path("/var/lib/agentic-fixer/actions.jsonl")
+RECHECK_LOG = Path.home() / "checks" / "selfheal.jsonl"
+
+
+def selfheal_section(feed: dict, days: int = 14, paths: tuple[Path, ...] = (FIXER_LOG, RECHECK_LOG)) -> None:
+    """What self-healing Tier 1 did (T1-restart, T1-recheck), newest first.
+    A missing log is no gap: the fixer is not installed yet, or nothing has
+    ever been re-run (the files are written on the first action)."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    rows = []
+    for path in paths:
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if str(row.get("at", "")) >= since:
+                rows.append({k: str(row.get(k, "")) for k in ("at", "id", "target", "outcome", "text")})
+    feed["selfheal"] = sorted(rows, key=lambda r: r["at"], reverse=True)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -654,7 +681,8 @@ def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None, sen
     for name, step in (("board", lambda: board_section(feed, directory)), ("home", home),
                        ("kill switches", lambda: kill_section(feed)), ("momentum", lambda: momentum_section(feed)),
                        ("learning", lambda: learning_section(feed)), ("reviews", lambda: reviews_section(feed)),
-                       ("alerts", lambda: alerts_section(feed)), ("units", lambda: units_section(feed)),
+                       ("alerts", lambda: alerts_section(feed)), ("selfheal", lambda: selfheal_section(feed)),
+                       ("units", lambda: units_section(feed)),
                        ("experiments", lambda: experiments_section(feed, today)),
                        ("letter", lambda: letter_section(feed, directory, now, send=send))):
         try:

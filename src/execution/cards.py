@@ -611,16 +611,21 @@ def exec_test_card(day: str, session: int, total: int, live: float, modelled: fl
 
 
 def check_card(name: str, account: str, purpose: str, ok: bool, when: str, exit_code: int, output: str,
-               file_hint: str, sample: bool = False) -> Card:
+               file_hint: str, sample: bool = False, rerun: str = "") -> Card:
+    """``rerun``: T1-recheck's one line (ruling 2026-12-10) when the first run
+    errored and the check ran again, or why it was not run again."""
+    again = (f"First run: {rerun}",) if rerun else ()
     if ok:
         return Card(account, f"scheduled check '{name}' ran", GOOD, (
             f"When: {when}.",
             f"What it checked: {purpose}.",
+            *again,
             "Result: passed. The full output is attached.",
         ), detail=output, detail_name=f"check-{name}.txt", sample=sample)
     return Card(account, f"scheduled check '{name}' failed", ACTION, (
         f"When: {when}.",
         f"What it checked: {purpose}.",
+        *again,
         f"Result: failed (exit code {exit_code}). The full output is attached.",
     ), what_to_do=_ask(f"The scheduled check '{name}' failed at {when}; read {file_hint} and fix it."),
         detail=output, detail_name=f"check-{name}.txt", channel=URGENT, sample=sample)

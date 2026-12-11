@@ -1,0 +1,28 @@
+# T1-restart (self-healing Tier 1, human rulings 2026-12-10): restart a failed
+# non-trading unit once. Runs as the unprivileged user `fixer`; the only power
+# it has is the polkit rule 50-agentic-fixer.rules (restart on the listed
+# units). Install: ops/fixer/SETUP.md (the human runs every step).
+[Unit]
+Description=Agentic self-healing: restart a failed non-trading unit once
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=fixer
+Group=fixer
+ExecStart=/usr/bin/python3 -I /usr/local/lib/agentic-fixer/fixer.py
+StateDirectory=agentic-fixer
+StateDirectoryMode=0755
+UMask=0022
+TimeoutStartSec=2min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+MemoryMax=128M

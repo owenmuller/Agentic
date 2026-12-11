@@ -205,6 +205,10 @@ HELP: dict[str, str] = {
         "Alerts for missing or failed data, such as a price or a filing that did not arrive. The rules raise one "
         "whenever data is expected and absent, so nothing fails silently. Good looks like a few a week, each "
         "explained."),
+    "health_selfheal": (
+        "What the system fixed on its own: a data source that came back after a gap, a failed background program "
+        "restarted once, a scheduled check that errored and was run once more. It never touches trading, orders, "
+        "limits, kill switches or keys. Good looks like few rows, each 'fixed'; 'failed again' needs you."),
     # -- Experiments --
     "experiment": (
         "One open question with its start date, what is measured, the rule that decides it and how close the "

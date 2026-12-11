@@ -1,0 +1,19 @@
+// T1-restart (self-healing Tier 1, human rulings 2026-12-10). The user `fixer`
+// may RESTART exactly these units and do nothing else through systemd. Keep the
+// list equal to UNITS in ops/fixer/fixer.py (tests/test_fixer.py checks it).
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "fixer") {
+        var allowed = [
+            "trading-dashboard.service",
+            "agentic-momentum.service",
+            "agentic-lab-ai-prep.service",
+            "agentic-earnings.service",
+            "agentic-ai-review.service",
+            "agentic-weekly.service"
+        ];
+        if (action.lookup("verb") == "restart" && allowed.indexOf(action.lookup("unit")) >= 0) {
+            return polkit.Result.YES;
+        }
+        return polkit.Result.NO;
+    }
+});

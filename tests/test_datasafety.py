@@ -237,10 +237,23 @@ def _imports(path: Path) -> set[str]:
     return names
 
 
+#: Entry points that may not import the project, each with its reason.
+#: ops/fixer/fixer.py (T1-restart, ruling 2026-12-10) runs as the user `fixer`
+#: from a root-owned copy, stdlib only, with ProtectHome=yes: the OS keeps it
+#: out of every data tree, so the guard has nothing to guard (and importing the
+#: project would make the privileged job run code the agentic user can edit).
+NOT_GUARDED = {ROOT / "ops" / "fixer" / "fixer.py"}
+
 ENTRY_POINTS = sorted(
-    [p for p in (ROOT / "ops").rglob("*.py")]
+    [p for p in (ROOT / "ops").rglob("*.py") if p not in NOT_GUARDED]
     + [p for p in SRC.rglob("__main__.py")]
 )
+
+
+def test_the_unguarded_fixer_cannot_reach_a_data_tree():
+    unit = (ROOT / "ops" / "fixer" / "agentic-fixer.service").read_text(encoding="utf-8")
+    assert "User=fixer" in unit and "ProtectHome=yes" in unit and "ProtectSystem=strict" in unit
+    assert _imports(ROOT / "ops" / "fixer" / "fixer.py") & (set(PACKAGES) | {"datasafety"}) == set()
 
 
 @pytest.mark.parametrize("path", ENTRY_POINTS, ids=lambda p: str(p.relative_to(ROOT)))

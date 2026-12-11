@@ -424,6 +424,30 @@ class Alerter:
             "transport": transport,
             "reason": redact(reason)[:300],
         }
+        self._append_ledger(entry)
+
+    def resolved(self, account: str, source: str, key: str = "") -> None:
+        """T1-RESOLVE (ruling 2026-12-10): ``source`` has read twice in a row
+        since its last data-gap report (``datahealth.ok``). One ledger row, no
+        card: the Digest reads it and shows the gap grey, "fixed itself",
+        instead of red. ``key`` narrows it (one symbol of "Alpaca quotes")."""
+        what = f"{source} ({key})" if key else source
+        self._append_ledger({
+            "at": self._clock().isoformat(timespec="seconds"),
+            "channel": "none",
+            "tier": "resolved",
+            "type": f"RESOLVED:{source}" + (f":{key}" if key else ""),
+            "title": f"{account}: data back ({what})",
+            "delivered": True,
+            "transport": "ledger",
+            "reason": "",
+            "resolves": source,
+            "key": key,
+        })
+
+    def _append_ledger(self, entry: dict) -> None:
+        if self._ledger_path is None:
+            return
         try:
             self._ledger_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self._ledger_path, "a", encoding="utf-8") as handle:
@@ -499,4 +523,13 @@ def data_sink(account: str, alerter: Optional["Alerter"] = None, *,
         holder["alerter"].card(f"DATA:{source}:{message[:60]}",
                                data_card(account, when, source, message, urgent=urgent))
 
+    def resolved(source: str, key: str) -> None:
+        # T1-resolve: a ledger row only; datahealth.set_sink finds it on the sink
+        if holder["alerter"] is None:
+            load_environment()
+            holder["alerter"] = Alerter(status_path=status_path)
+            atexit.register(holder["alerter"].close)
+        holder["alerter"].resolved(account, source, key)
+
+    sink.resolved = resolved  # type: ignore[attr-defined]
     return sink

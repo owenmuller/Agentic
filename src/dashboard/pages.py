@@ -1177,6 +1177,20 @@ def health(src: views.Sources, q: dict, now: datetime) -> str:
     errors = feed.get("errors") or []
     if errors:
         out.append(card("Feed sections that failed", "<ul>" + "".join(f"<li>{e(x)}</li>" for x in errors) + "</ul>", "health_errors"))
+    alerts = feed.get("alerts") or []
+    healed = sorted([{"at": a["at"], "what": "data back", "target": f"{a.get('source')}: {a.get('resolves')}"
+                      + (f" ({a['key']})" if a.get("key") else ""), "outcome": "fixed"}
+                     for a in alerts if a.get("resolves")]
+                    + [{"at": r.get("at"), "what": {"T1-restart": "restart", "T1-recheck": "check re-run"}.get(
+                        str(r.get("id")), str(r.get("id"))), "target": r.get("target"), "outcome": r.get("outcome"),
+                        "text": r.get("text")} for r in feed.get("selfheal") or []],
+                    key=lambda r: str(r["at"]), reverse=True)
+    out.append(card(f"Self-healing, last 14 days ({len(healed)})", table(
+        ["When (ET)", "What", "Where", "Outcome"],
+        [[e(_et(r["at"])), e(r["what"]), e(r.get("text") or r["target"]),
+          f'<span class="badge {"b-good" if r["outcome"] == "fixed" else "b-na" if r["outcome"] == "restarted" else "b-bad"}">'
+          f'{e(r["outcome"])}</span>'] for r in healed[:100]]) if healed else "<p class='note'>Nothing needed fixing.</p>",
+        "health_selfheal"))
     for scope in ("system", "user"):
         units = (feed.get("units") or {}).get(scope) or []
         rows = []

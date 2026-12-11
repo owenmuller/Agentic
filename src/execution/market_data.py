@@ -204,6 +204,14 @@ class AlpacaPriceSource:
         gaps = self.__dict__.setdefault("_gaps", {})
         if body is not None:
             gaps.pop(symbol, None)
+            # T1-resolve (ruling 2026-12-10): two good quotes in a row clear the
+            # symbol's gap on the Digest; a red gap that clears re-arms its daily
+            # card, so a gap that returns the same day is carded again
+            if datahealth.ok("Alpaca quotes", key=symbol):
+                done = self.__dict__.get("_carded", {}).get(symbol)
+                if done is not None and not done[1]:
+                    self._carded.pop(symbol, None)
+            datahealth.ok("Alpaca quotes, nothing due", key=symbol)
             return body
         local = now.astimezone(_NEW_YORK)
         calendar = getattr(self, "calendar", None)
@@ -231,11 +239,11 @@ class AlpacaPriceSource:
                 if routine is None:
                     datahealth.report("Alpaca quotes", f"no usable quote for {symbol} for {minutes} minutes in "
                                                        f"market hours; anything priced off it (a stop, a mark, "
-                                                       f"an order) waits")
+                                                       f"an order) waits", key=symbol)
                 else:
                     datahealth.report("Alpaca quotes, nothing due",
                                       f"no usable quote for {symbol} for {minutes} minutes in market hours; "
-                                      f"{routine}: only its valuation waits")
+                                      f"{routine}: only its valuation waits", key=symbol)
         if now - first >= self.QUOTE_GAP:
             reported = True
         gaps[symbol] = (first, reported)

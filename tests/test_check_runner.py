@@ -102,3 +102,75 @@ def test_remove_refuses_an_ambiguous_name(tmp_path):
     result = _remove(tmp_path, "check-x")
     assert result.returncode == 1 and "ambiguous" in result.stderr
     assert len(list(units.iterdir())) == 4        # nothing removed
+
+
+# -- T1-recheck (self-healing Tier 1, human rulings 2026-12-10) --------------------------------
+
+TRACE = "Traceback (most recent call last):\n  File \"x.py\", line 1, in <module>\nhttpx.ReadTimeout: timed out\n"
+
+
+def _scripted(*results):
+    calls = []
+
+    def runner(command, timeout):
+        calls.append(list(command))
+        return results[len(calls) - 1]
+    return runner, calls
+
+
+def test_a_check_that_errored_runs_once_more_and_one_green_card_says_so(tmp_path):
+    sent, slept = [], []
+    runner, calls = _scripted((1, TRACE), (0, "shadows scored"))
+    code = check_runner.run_check("ai-trader-review-shadows", ["python", "-m", "lab", "review-shadows"],
+                                  out_dir=tmp_path, alert=sent.append, clock=lambda: NOW, runner=runner,
+                                  sleep=slept.append)
+    assert code == 0 and len(calls) == 2 and slept == [check_runner.RECHECK_PAUSE_SECONDS]
+    assert len(sent) == 1 and sent[0].status == cards.GOOD
+    assert any("run again 60 s later: passed" in line for line in sent[0].shown_lines)
+    assert "--- first run: exit 1 (it died on ReadTimeout)" in sent[0].attachment[1]
+    import json
+    row = json.loads((tmp_path / "selfheal.jsonl").read_text().splitlines()[0])
+    assert row["id"] == "T1-recheck" and row["outcome"] == "fixed" and "passed when run again" in row["text"]
+
+
+def test_a_check_that_errors_twice_is_one_red_card_and_never_a_third_run(tmp_path):
+    sent = []
+    runner, calls = _scripted((1, TRACE), (1, TRACE))
+    assert check_runner.run_check("ladder-day1", ["python", "-m", "lab", "status", "ladder"], out_dir=tmp_path,
+                                  alert=sent.append, clock=lambda: NOW, runner=runner, sleep=lambda s: None) == 1
+    assert len(calls) == 2 and len(sent) == 1 and sent[0].status == cards.ACTION
+    assert any("failed again" in line for line in sent[0].shown_lines)
+
+
+def test_a_verdict_failure_is_not_run_again(tmp_path):
+    sent = []
+    for output in ("2 of 5 cases failed", "Traceback (most recent call last):\nAssertionError: plan missing"):
+        runner, calls = _scripted((1, output))
+        check_runner.run_check("planner-first-plan", ["python", "ops/vps/check_planner_first_plan.py"],
+                               out_dir=tmp_path, alert=sent.append, clock=lambda: NOW, runner=runner,
+                               sleep=lambda s: 1 / 0)
+        assert len(calls) == 1
+    assert not (tmp_path / "selfheal.jsonl").exists()
+
+
+def test_only_read_only_checks_are_run_again(tmp_path):
+    assert check_runner.rerunnable(["/v/bin/python", "-m", "lab", "fund-shadow"])
+    assert check_runner.rerunnable(["/v/bin/python", "/h/Agentic/ops/vps/check_prep_draft.py", "--x"])
+    assert not check_runner.rerunnable(["/v/bin/python", "-m", "lab", "roundtrip", "ai-trader", "--pullback"])
+    assert not check_runner.rerunnable(["/v/bin/python", "-m", "orchestrator", "momentum-prep"])
+    assert not check_runner.rerunnable(["/v/bin/python", "-m", "lab", "planner-golden", "--live"])
+    assert not check_runner.rerunnable(["/bin/bash", "deploy.sh"])
+    sent = []
+    runner, calls = _scripted((1, TRACE))
+    check_runner.run_check("ai-trader-pullback-roundtrip", ["python", "-m", "lab", "roundtrip", "ai-trader"],
+                           out_dir=tmp_path, alert=sent.append, clock=lambda: NOW, runner=runner,
+                           sleep=lambda s: 1 / 0)
+    assert len(calls) == 1 and any("not run again: only read-only checks are" in line
+                                   for line in sent[0].shown_lines)
+
+
+def test_what_counts_as_an_error():
+    assert check_runner.errored(127, "could not run") and check_runner.errored(-9, "")
+    assert check_runner.errored(1, TRACE) == "it died on ReadTimeout"
+    assert check_runner.errored(1, "verdict: 1 failure") == ""
+    assert check_runner.errored(0, TRACE) == ""

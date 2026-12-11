@@ -589,6 +589,31 @@ Design: `docs/design/2026-12-10-library-selfheal-ux.md`. Built in steps, each re
   11. Golden replays on agent-written fixes run only after the human approves the diff.
   12. Phone deploys only 16:30-08:00 ET, and never for the risk gate, risk limits, CLAUDE.md, broker code, the live mirror or the data guard.
   13. The investigator runs on its own separate API key with a $5/day cap; the human creates the key.
+- **Self-healing Tier 1 (step 3, BUILT 2026-12-10).** It never touches orders, brokers, limits, kill switches, halts, keys, config or the trading units (the AI trader, the live mirror, `agentic-paper`, the ladder).
+  - **T1-retry** (`datahealth/retry.py`, `Retrier`). A failed READ gets 3 attempts in all, 1 s and then 4 s apart. It retries a dropped connection, a timeout, and 429/500/502/503/504; any other answer returns at once. Once a read has used all 3 attempts, the same source's later reads get one attempt each until one succeeds, so an outage never stalls the poll loop. It is stdlib-only in the `datahealth` leaf, because `signals` may import nothing else; the caller passes in its transport errors.
+    - My reading of "3 tries", flagged: the design's test ("failing 3 times raises one card") rules out the 16 s pause, which would make a fourth attempt.
+    - Adopted in the EDGAR base, so it covers 13F, 13D, Form 4 and 8-K. It replaced a single retry after 2 s, which EDGAR's HTTP 500s and a read timeout outlasted, Nov-Dec.
+    - A Form 4 document that times out on every attempt is now a refused document: kept unseen and retried at the next listing. Before, it failed the whole poll.
+    - X, Quiver, Finnhub and contract awards keep their own single retries.
+    - Orders are never re-sent.
+  - **T1-resolve**: `datahealth.ok(source, key=)` is called on each good read.
+    - Two good reads in a row since the last `report` resolve the gap: a `RESOLVED:` row in the alert ledger (`Alerter.resolved`; no card), and the Digest shows the gap grey ("fixed itself: form_8k data back at 10:42 ET") instead of red. In the main session the route is a run-log `DATA-BACK` line.
+    - A keyed gap clears only for its key, one quote symbol for example.
+    - A gap that returns after it was resolved is always carded, past the burst limit.
+    - A red quote gap that clears re-arms its once-a-day card.
+    - Never cleared: #urgent cards, the live mirror's ledger, and kill-switch, loss-limit and halt states (they are not data gaps).
+    - Wired so far: form_8k (each document read), form4_insiders (each clean poll), and Alpaca quotes (per symbol). The X mirrors' silence check runs once at session start, so it cannot see a recovery. Every other source keeps its 24-hour red.
+  - **T1-recheck** (`ops/check_runner.py`): a scheduled check whose run ERRORED runs once more 60 s later, and one card reports both runs.
+    - "Errored" means it could not start or timed out (exit 127), was killed, or died on an uncaught exception other than AssertionError. A non-zero exit with no traceback, or an AssertionError, is the check's own verdict and is not re-run.
+    - Only read-only commands are re-run: `lab status | scoreboard | review-shadows | fund-shadow`, `orchestrator alerts`, and `ops/vps/check_*.py` without `--live`. The data guard confines a check's files but not its orders: the pullback round trip placed paper orders.
+    - Each re-run is a line in `~/checks/selfheal.jsonl`.
+  - **T1-restart** (`ops/fixer/`): every 5 minutes, as its own user `fixer` (no shell, no keys, no trading data), from a root-owned copy of the script, it restarts a FAILED unit once.
+    - The units: `trading-dashboard`, `agentic-momentum`, `agentic-lab-ai-prep` (never 09:20-16:05 ET), `agentic-earnings`, `agentic-ai-review` and `agentic-weekly`. One polkit rule allows `restart` on exactly these.
+    - Bounds: once per failure and once per unit per ET day. A unit that fails again is left failed for a human; the Digest shows it red.
+    - `dashboard-feed` is excluded: it is agentic's user unit, and its own timer re-runs it within 5 minutes.
+    - Idempotency, checked: ai-prep skips its model pass when the draft exists; momentum-prep's daily line, the learning run and the monthly review are keyed. A re-run weekly re-sends its cards: noise, no risk.
+    - Log: `/var/lib/agentic-fixer/actions.jsonl`. The human installs the user, the rule and the timer (`ops/fixer/SETUP.md`).
+  - **Shown:** the Digest's grey "fixed itself" notes (data back; a restart or re-run that worked), and the Health tab's "Self-healing, last 14 days" card. The feed reads both logs.
 - **The dashboard look (step 1, BUILT 2026-12-10):**
   14. Direction A, calm cards; B's in-timeline story card on Trades (step 2, built); the dark cockpit's colours as automatic dark mode (`prefers-color-scheme`).
   15. Blue only for links and progress; otherwise grey, green and red. Chart series keep the dataviz palette (colour names a line there, it never grades it).

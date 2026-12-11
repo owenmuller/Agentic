@@ -4167,6 +4167,28 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-10 (late night, later) — Step 3: self-healing Tier 1
+
+- **Survey: what turns red today.**
+  - **Main-book error cards, 11 #urgent since Nov 10:** EDGAR HTTP 500s (8-K ×2, 13F full-text search ×2, 13D, Form 4), one 8-K read timeout, and two Form 4 `IndexError`s.
+    - The IndexErrors are not a Tier-2 case: 0e0834d fixed them on 12-04 (a zone suffix on a transaction date emptied the purchase's own cluster). Both happened before the session restarted onto that fix.
+  - **Production data gaps since Nov 10 (red):** Alpaca quotes 20 (mostly MSB), form4_insiders 7, form_8k 5, X mirrors 2.
+    - The 8-K gaps are one burst of 25 document fetches on 11-24.
+    - Quote quality (113) is grey already.
+- **What was built:** see CLAUDE.md § Trade Library, "Self-healing Tier 1". In short:
+  - retries: 3 attempts, 1 s and 4 s apart, then one attempt a read during an outage;
+  - "data back" ledger rows and grey Digest lines;
+  - check re-runs for read-only checks that errored;
+  - a `fixer` user that restarts six non-trading units once.
+- **Readings, flagged:**
+  - "3 tries" means 3 attempts, so the design's 16 s pause is never used.
+  - Only read-only checks are re-run: the round trip check placed orders.
+  - `dashboard-feed` is not restarted: its own timer re-runs it.
+  - A re-run weekly re-sends its cards.
+  - Resolution is wired for form_8k, form4_insiders and quotes only. The X-mirror silence check runs once a session, so it cannot see a recovery.
+  - A gap reported before a restart cannot clear: it keeps its 24-hour red.
+- **Human steps:** `ops/fixer/SETUP.md`: the `fixer` user, the root-owned script, the polkit rule, the unit and timer. Two refusal checks must fail as shown there.
+
 ### 2026-12-10 (late night) — Rulings: put wording fixed, lessons backfilled; step 3 started
 
 - **Human rulings:** "No new trades: nothing set up." on exit-only days is fine; a bought put is a long option position betting on a decline, never "short options" (fix the writer, rerun its golden, then backfill lessons for all 447 entries into a separate file, about $2); go on to step 3.

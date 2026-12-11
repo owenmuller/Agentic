@@ -92,6 +92,39 @@ def _handled(alert: dict) -> bool:
     return wide_quotes(alert) or quote_gap_nothing_due(alert)
 
 
+_GAP_SOURCE = re.compile(r"data missing \((.*)\)")
+
+#: ledgers whose gaps never clear themselves: the live account's are for the human
+NEVER_RESOLVED = frozenset({"live-mirror"})
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def gap_source(alert: dict) -> str:
+    """The datahealth source a data-gap card names ("data missing (form_8k)")."""
+    m = _GAP_SOURCE.search(str(alert.get("title", "")))
+    return m.group(1) if m else ""
+
+
+def resolution(alert: dict, rows: list[dict]) -> Optional[dict]:
+    """T1-RESOLVE (ruling 2026-12-10): the "data back" row that clears this
+    data-gap card, if any: the same process's ledger, the same source, written
+    at or after the card, and, for a keyed row (one symbol), a card that names
+    the key. A #urgent card and the live account's cards never clear: only a
+    human clears those."""
+    if _urgent(alert) or alert.get("source") in NEVER_RESOLVED:
+        return None
+    source, at = gap_source(alert), _at(alert.get("at"))
+    if not source or at is None:
+        return None
+    text = f"{alert.get('type', '')} {alert.get('title', '')}"
+    for r in rows:
+        if (r.get("resolves") == source and r.get("source") == alert.get("source")
+                and (_at(r.get("at")) or EPOCH) >= at
+                and (not r.get("key") or re.search(rf"(?<![A-Za-z0-9]){re.escape(r['key'])}(?![A-Za-z0-9])", text))):
+            return r
+    return None
+
+
 def _urgent(alert: dict) -> bool:
     return "urgent" in str(alert.get("channel", "")).lower()
 
@@ -194,11 +227,19 @@ def status(feed: dict, now: datetime) -> Status:
         red.append(Item(f"{_plural(extra, 'more #urgent card')} in the last 24 hours.", "/health?channel=urgent",
                         extra))
     gaps: dict[str, list[dict]] = {}
+    fixed: dict[str, tuple[list[dict], dict]] = {}
+    back = [a for a in production if a.get("resolves")]
     wide = [a for a in production if data_gap(a) and wide_quotes(a)]
     idle = [a for a in production if data_gap(a) and quote_gap_nothing_due(a)]
     for a in production:
         if data_gap(a) and not _handled(a):
-            gaps.setdefault(str(a.get("source") or "unknown"), []).append(a)
+            done = resolution(a, back)
+            if done is None:
+                gaps.setdefault(str(a.get("source") or "unknown"), []).append(a)
+            else:
+                name = gap_source(a) + (f" ({done['key']})" if done.get("key") else "")
+                cards_, latest = fixed.get(name, ([], done))
+                fixed[name] = ([*cards_, a], max(latest, done, key=lambda r: str(r.get("at"))))
     for source, cards in gaps.items():
         red.append(Item(f"Data gap ({source}): {cards[0].get('title')}"
                         + (f" ({len(cards)} cards)" if len(cards) > 1 else ""), "/health?channel=data"))
@@ -209,6 +250,19 @@ def status(feed: dict, now: datetime) -> Status:
             if u.get("ActiveState") == "failed" or u.get("Result") not in ("success", "", None):
                 red.append(Item(f"{u.get('Id')} failed ({u.get('Result') or u.get('ActiveState')})", "/health"))
     # grey notes
+    for name, (cards, done) in sorted(fixed.items(), key=lambda kv: str(kv[1][1].get("at")), reverse=True):
+        when = _at(done.get("at"))
+        notes.append(Item(f"fixed itself: {name} data back at {when.astimezone(views.NY):%H:%M} ET"
+                          + (f" after {_plural(len(cards), 'card')}" if len(cards) > 1 else ""),
+                          "/health?channel=data"))
+    for action in feed.get("selfheal") or []:          # T1-restart and T1-recheck, newest first
+        when = _at(action.get("at"))
+        if when is None or when <= since:
+            continue
+        if action.get("outcome") == "fixed":
+            notes.append(Item(f"fixed itself: {action.get('text')}", "/health"))
+        elif action.get("outcome") == "refused":
+            notes.append(Item(f"self-healing: {action.get('text')}", "/health"))
     if wide:
         n = wide_quote_count(wide)
         notes.append(Item(f"wide quotes on {_plural(n, 'holding')}, handled by the rules", "/health?channel=data",

@@ -403,6 +403,9 @@ class Form4InsiderFetcher(EdgarFetcherBase):
         if tally["fetch_failed"]:
             datahealth.report("form4_insiders", f"{tally['fetch_failed']} Form 4 document(s) could not be fetched "
                                                 f"this poll; they are retried at the next listing")
+        else:
+            # T1-resolve (ruling 2026-12-10): two clean polls in a row clear the gap
+            datahealth.ok("form4_insiders")
         return items
 
     # -- listing -------------------------------------------------------------------
@@ -667,7 +670,13 @@ class Form4InsiderFetcher(EdgarFetcherBase):
     ) -> Optional[str]:
         """The ownershipDocument XML, sliced from the one-request full submission."""
         base = f"{ARCHIVES_URL}/{int(cik)}/{accession.replace('-', '')}"
-        response = self._get(f"{base}/{accession}.txt", user_agent)
+        try:
+            response = self._get(f"{base}/{accession}.txt", user_agent)
+        except httpx.TransportError as error:
+            # a dropped connection or a timeout after every retry: the same as a
+            # refused document - kept unseen, retried at the next listing (it
+            # used to fail the whole poll)
+            raise FetchFailed(type(error).__name__) from error
         if response.status_code != 200:
             raise FetchFailed(f"HTTP {response.status_code}")
         text = response.text

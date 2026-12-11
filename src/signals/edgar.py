@@ -50,6 +50,7 @@ from typing import Any, Callable, Optional, Sequence
 
 import httpx
 
+from datahealth.retry import Retrier
 from signals.config import SourceConfig
 from signals.scanners import RawItem
 
@@ -117,7 +118,7 @@ def _child_text(element: ET.Element, name: str) -> Optional[str]:
 class EdgarFetcherBase:
     """The shared EDGAR plumbing every SEC fetcher rides (extracted 2026-09-02
     for the Form 4 fetcher): the courtesy throttle, the required contact
-    User-Agent, the single retry, and the JSON/date helpers. Subclasses add
+    User-Agent, the read retry (T1-retry), and the JSON/date helpers. Subclasses add
     what to fetch; this class owns how to fetch it politely."""
 
     def __init__(
@@ -138,6 +139,7 @@ class EdgarFetcherBase:
         self._sleep = sleeper or time.sleep
         self._monotonic = monotonic or time.monotonic
         self._last_request: Optional[float] = None
+        self._retrier = Retrier("EDGAR", transient=(httpx.TransportError,), sleep=self._sleep)
 
     def _resolve_user_agent(self, source: SourceConfig) -> str:
         """The SEC-required contact header. Config first, environment as fallback."""
@@ -155,26 +157,15 @@ class EdgarFetcherBase:
             )
         return candidate
 
-    #: One retry, once, on a throttle or server blip. More than one retry would
-    #: start to look like the hammering the throttle exists to stop.
-    _RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
-    _RETRY_PAUSE_SECONDS = 2.0
-
     def _get(
         self, url: str, user_agent: str, params: Optional[dict] = None
     ) -> httpx.Response:
-        """One throttled request. Conservative against the SEC's 10 req/s ceiling."""
-        response = self._request_once(url, user_agent, params)
-        if response.status_code in self._RETRY_STATUSES:
-            logger.warning(
-                "EDGAR returned HTTP %d for %s; retrying once after %.0fs",
-                response.status_code,
-                url,
-                self._RETRY_PAUSE_SECONDS,
-            )
-            self._sleep(self._RETRY_PAUSE_SECONDS)
-            response = self._request_once(url, user_agent, params)
-        return response
+        """One throttled read, retried on a throttle, a server blip or a dropped
+        connection (T1-retry, ruling 2026-12-10: 3 attempts, 1 s and 4 s apart,
+        each still behind the courtesy throttle; one attempt a read while
+        EDGAR is down, until one succeeds). It replaced a single retry after
+        2 s, which EDGAR's HTTP 500s and a read timeout outlasted in Nov-Dec."""
+        return self._retrier(lambda: self._request_once(url, user_agent, params), label=url)
 
     def _request_once(
         self, url: str, user_agent: str, params: Optional[dict] = None

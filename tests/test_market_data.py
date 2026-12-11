@@ -271,7 +271,7 @@ def test_a_quote_gap_is_carded_once_a_symbol_a_day_even_when_quotes_flicker(monk
     clock = [datetime(2026, 11, 4, 15, 0, tzinfo=timezone.utc)]       # 10:00 New York
     fresh = [False]
     cards: list = []
-    monkeypatch.setattr(datahealth, "report", lambda source, message, urgent=False: cards.append(message))
+    monkeypatch.setattr(datahealth, "report", lambda source, message, urgent=False, key="": cards.append(message))
 
     def handler(request):
         stamp = (clock[0] - timedelta(seconds=10 if fresh[0] else 900)).isoformat().replace("+00:00", "Z")

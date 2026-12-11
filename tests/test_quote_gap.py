@@ -142,7 +142,7 @@ def stale(monkeypatch):
     import datahealth
 
     cards: list[tuple[str, str]] = []
-    monkeypatch.setattr(datahealth, "report", lambda source, message, urgent=False: cards.append((source, message)))
+    monkeypatch.setattr(datahealth, "report", lambda source, message, urgent=False, key="": cards.append((source, message)))
     clock = [datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)]           # 10:00 New York
 
     def handler(request):

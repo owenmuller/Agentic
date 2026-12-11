@@ -660,7 +660,7 @@ def test_a_failed_document_fetch_stays_unseen_and_is_retried(source):
     datahealth.reset()
 
     class Flaky(Form4Recorder):
-        failures = 2  # the base retries a 5xx once: two in a row is a real failure
+        failures = 3  # the base tries a 5xx three times (T1-retry 2026-12-10): three in a row is a real failure
 
         def handler(self, request):
             if str(request.url).endswith(".txt") and Flaky.failures:
