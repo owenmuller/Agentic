@@ -386,7 +386,7 @@ def test_the_fixer_is_stdlib_only():
     imported = {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | {
         a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert imported <= {"__future__", "json", "subprocess", "sys", "dataclasses", "datetime", "pathlib", "typing",
-                        "zoneinfo", "base64", "hashlib", "hmac", "re", "struct", "os", "time"}
+                        "zoneinfo", "base64", "hashlib", "hmac", "re", "struct", "os", "time", "decimal"}
 
 
 # -- the authenticator (step 5a) ---------------------------------------------------------------

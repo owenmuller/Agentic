@@ -230,11 +230,35 @@ QUEUE_KEY = Path("/etc/agentic-dashboard/queue.key")
 OWNER_FILE = Path("/etc/agentic-dashboard/owner")
 #: equal to ``dashboard.actions`` (tested)
 ACCOUNTS: tuple[str, ...] = ("main", "ai-trader", "live-mirror", "ladder")
+#: limit id -> (account, floor %, ceiling %): a phone tightening must lie in
+#: [floor, ceiling) (human ruling 2026-12-15); the executor also checks it is
+#: below the value in the config when it acts. Equal to dashboard.actions.LIMITS.
+LIMITS: dict[str, tuple[str, str, str]] = {
+    "ai-trader.risk_per_trade": ("ai-trader", "0.25", "2"),
+    "live-mirror.risk_per_trade": ("live-mirror", "0.25", "2"),
+    "live-mirror.position_cap": ("live-mirror", "2", "18.75"),
+    "live-mirror.kill_switch": ("live-mirror", "3", "12"),
+    "live-mirror.daily_loss": ("live-mirror", "0.5", "4"),
+    "main.kill_switch": ("main", "3", "12"),
+    "main.position_cap": ("main", "2", "10"),
+}
+VALUE = re.compile(r"^\d{1,2}(\.\d{1,2})?$")
 ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "restart": ("low", "unit", UNITS),
     "halt": ("high", "account", ACCOUNTS),
     "resume": ("high", "account", ACCOUNTS),
+    "tighten": ("high", "limit", tuple(LIMITS)),
 }
+
+
+def value_ok(limit: str, value: object) -> bool:
+    """A percent with at most two decimals, at or above the floor, below the ceiling."""
+    from decimal import Decimal
+
+    if limit not in LIMITS or not isinstance(value, str) or not VALUE.match(value):
+        return False
+    _, floor, ceiling = LIMITS[limit]
+    return Decimal(floor) <= Decimal(value) < Decimal(ceiling)
 EXECUTOR = "agentic-action@{id}.service"
 ID = re.compile(r"^[0-9a-f]{32}$")
 MAX_REQUEST_BYTES = 16384
@@ -311,8 +335,11 @@ def _check(request: object, name: str, now: float, key: Optional[bytes], owner: 
     if spec is None or not isinstance(params, dict):
         raise Refused("the action is not on the allowlist")
     _, pname, allowed = spec
-    if set(params) != {pname} or params[pname] not in allowed:
+    names = {pname, "value"} if action == "tighten" else {pname}
+    if set(params) != names or params[pname] not in allowed:
         raise Refused(f"the {pname} is not on the allowlist")
+    if action == "tighten" and not value_ok(params[pname], params["value"]):
+        raise Refused("the new value is not a tightening the phone may make")
     for field in ("typed", "reason", "code"):
         if not isinstance(request.get(field), str):
             raise Refused("the request's fields are malformed")
@@ -381,7 +408,8 @@ def process_queue(now: datetime, paths: Optional[QueuePaths] = None, systemctl: 
                 fails[:] = [t for t in fails if at - t < LOCKOUT_SECONDS]
                 if len(fails) >= LOCKOUT_FAILS:
                     raise Refused("high-risk actions are locked for 15 minutes after 5 wrong codes")
-                if request["typed"].strip() != target:
+                account = LIMITS[target][0] if action == "tighten" else target
+                if request["typed"].strip() != account:
                     raise Refused("the account name typed does not match")
                 reason = request["reason"].strip()
                 if not (REASON_MIN <= len(reason) <= REASON_MAX and reason.isprintable()):
@@ -397,8 +425,11 @@ def process_queue(now: datetime, paths: Optional[QueuePaths] = None, systemctl: 
                 used.append(step)
                 save()
                 approved_dir.mkdir(mode=0o755, exist_ok=True)
-                order = {"id": request["id"], "action": action, "account": target, "login": login,
+                order = {"id": request["id"], "action": action, "account": account, "login": login,
                          "reason": reason, "approved_at": stamp}
+                if action == "tighten":
+                    order.update(limit=target, value=request["params"]["value"])
+                    target = f"{target} to {request['params']['value']}%"
                 temp = approved_dir / f".{request['id']}.tmp"
                 temp.write_text(json.dumps(order, sort_keys=True), encoding="utf-8")
                 os.chmod(temp, 0o644)

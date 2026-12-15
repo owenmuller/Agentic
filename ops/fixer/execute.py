@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -41,7 +42,23 @@ RESULTS = Path("/var/lib/agentic-actions")
 ID = re.compile(r"^[0-9a-f]{32}$")
 LOGIN = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$")
 ACCOUNTS = ("main", "ai-trader", "live-mirror", "ladder")
-ACTIONS = ("halt", "resume")
+ACTIONS = ("halt", "resume", "tighten")
+#: limit id -> (account, config file, section, key, floor %, ceiling %): equal to
+#: dashboard.actions.LIMITS and the fixer's (tested). A tightening is a dated
+#: commit (human ruling 2026-12-15), effective at each program's next start.
+LIMITS = {
+    "ai-trader.risk_per_trade": ("ai-trader", "lab.yaml", "ai_trader", "risk_fraction", "0.25", "2"),
+    "live-mirror.risk_per_trade": ("live-mirror", "lab.yaml", "live_mirror", "risk_fraction", "0.25", "2"),
+    "live-mirror.position_cap": ("live-mirror", "lab.yaml", "live_mirror", "max_position_fraction", "2", "18.75"),
+    "live-mirror.kill_switch": ("live-mirror", "lab.yaml", "live_mirror", "kill_fraction", "3", "12"),
+    "live-mirror.daily_loss": ("live-mirror", "lab.yaml", "live_mirror", "daily_loss_fraction", "0.5", "4"),
+    "main.kill_switch": ("main", "risk_limits.yaml", "kill_switch", "drawdown_from_high_water_mark", "3", "12"),
+    "main.position_cap": ("main", "risk_limits.yaml", "equity_sleeve", "max_single_position", "2", "10"),
+}
+VALUE = re.compile(r"^\d{1,2}(\.\d{1,2})?$")
+RULINGS = "docs/dashboard-rulings.md"
+#: the commit's author: never the owner's own address (the commit reaches GitHub)
+AUTHOR = ("-c", "user.name=Agentic dashboard", "-c", "user.email=dashboard@agentic.invalid")
 RESUME_PHRASE = "I CONFIRM MANUAL RESET"          # orchestrator.halt.RESUME_PHRASE (tested equal)
 TIMEOUT_SECONDS = 300
 OUTPUT_CHARS = 4000
@@ -49,6 +66,10 @@ OUTPUT_CHARS = 4000
 
 class Refused(Exception):
     pass
+
+
+class _Done(Exception):
+    """The order was handled in-process (a tightening)."""
 
 
 def load_order(rid: str, approved: Path = APPROVED, fixer_uid: Optional[int] = None) -> dict:
@@ -74,7 +95,123 @@ def load_order(rid: str, approved: Path = APPROVED, fixer_uid: Optional[int] = N
     reason = order.get("reason")
     if not isinstance(reason, str) or not (3 <= len(reason.strip()) <= 200) or not reason.isprintable():
         raise Refused("the reason is malformed")
+    if order["action"] == "tighten":
+        limit, value = order.get("limit"), order.get("value")
+        if limit not in LIMITS or LIMITS[limit][0] != order["account"]:
+            raise Refused("the limit is not on the allowlist")
+        if not isinstance(value, str) or not VALUE.match(value) or \
+                not Decimal(LIMITS[limit][4]) <= Decimal(value) < Decimal(LIMITS[limit][5]):
+            raise Refused("the new value is not a tightening the phone may make")
     return order
+
+
+# -- a tightening: one value in one config file, a dated commit -------------------------------
+
+def replace_leaf(text: str, section: str, key: str, value: str, note: str) -> str:
+    """``text`` with ``section.key``'s number replaced by ``value`` and
+    ``note`` as its comment. Only a top-level section's direct child; the
+    caller checks by parsing that nothing else changed."""
+    lines = text.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if re.match(rf"^{re.escape(section)}:\s*(#.*)?$", line)), None)
+    if start is None:
+        raise Refused(f"config section {section} not found")
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if line.strip() and not line[0].isspace() and not line.lstrip().startswith("#"):
+            break                                          # the next top-level section
+        m = re.match(rf"^(\s+){re.escape(key)}:\s*[0-9.]+\s*(#.*)?$", line.rstrip("\n"))
+        if m and len(m.group(1)) == 2:
+            was = (m.group(2) or "").lstrip("#").strip()
+            lines[i] = f"{m.group(1)}{key}: {value}  # {note}" + (f"; {was}" if was else "") + "\n"
+            return "".join(lines)
+    raise Refused(f"{section}.{key} not found in its section")
+
+
+def _validate(file: str, data: dict) -> None:
+    if file == "lab.yaml":
+        from lab.config import LabConfig
+
+        LabConfig.model_validate(data)
+    else:
+        from risk_gate.limits import RiskLimits
+
+        RiskLimits.model_validate(data)
+
+
+def _git(runner: Runner, root: Path, *args: str) -> tuple[int, str]:
+    done = runner(["git", "-C", str(root), *AUTHOR, *args], capture_output=True, text=True, timeout=120)
+    return done.returncode, ((done.stdout or "") + (done.stderr or "")).strip()
+
+
+def tighten(order: dict, *, root: Path = ROOT, runner: Runner = subprocess.run,
+            now: Optional[Callable[[], datetime]] = None) -> tuple[int, str]:
+    """Lower one limit and record it: the config value, a line in
+    docs/dashboard-rulings.md, one commit, pushed to the server's repository
+    (the laptop pulls it). Refused unless the checkout is clean and in step
+    with that repository, the value is below the one in the file NOW, and the
+    edited file passes the same model the programs load it with."""
+    import copy
+
+    import yaml
+
+    from zoneinfo import ZoneInfo
+
+    account, file, section, key, floor, ceiling = LIMITS[order["limit"]]
+    when = (now or (lambda: datetime.now(timezone.utc)))().astimezone(ZoneInfo("America/New_York"))
+    path, rulings = root / "config" / file, root / RULINGS
+    code, out = _git(runner, root, "status", "--porcelain", "--", f"config/{file}", RULINGS)
+    if code != 0 or out:
+        raise Refused(f"the server's checkout has local changes to config/{file} or {RULINGS}: {out[:200]}")
+    code, out = _git(runner, root, "fetch", "-q", "origin")
+    if code != 0:
+        raise Refused(f"git fetch failed: {out[:200]}")
+    heads = [_git(runner, root, "rev-parse", ref) for ref in ("HEAD", "origin/main")]
+    if any(c != 0 for c, _ in heads) or heads[0][1] != heads[1][1]:
+        raise Refused("the server's checkout is not in step with its repository: deploy first, then try again")
+    text = path.read_text(encoding="utf-8")
+    before = yaml.safe_load(text)
+    current = Decimal(str(before[section][key])) * 100
+    new_pct = Decimal(order["value"])
+    if not new_pct < current:
+        raise Refused(f"not a tightening: {account}'s {key} is {current.normalize()}% now")
+    fraction = format((new_pct / 100).normalize(), "f")
+    note = (f"{current.normalize()}% -> {new_pct}%: dashboard ruling {when:%Y-%m-%d} "
+            f"({order['reason'].strip()[:60]})")
+    edited = replace_leaf(text, section, key, fraction, note)
+    after = yaml.safe_load(edited)
+    expected = copy.deepcopy(before)
+    expected[section][key] = yaml.safe_load(fraction)
+    if after != expected:
+        raise Refused("the edit changed more than the one value: nothing written")
+    try:
+        _validate(file, after)
+    except Exception as error:  # noqa: BLE001 - the model refuses it: nothing written
+        raise Refused(f"the new config does not validate: {type(error).__name__}: {str(error)[:200]}")
+    line = (f"- {when:%Y-%m-%d %H:%M} ET: {account} {key} ({file} {section}) {current.normalize()}% -> {new_pct}%. "
+            f"Reason: {order['reason'].strip()}. Requested by {order['login']} from the dashboard; code checked by "
+            "the fixer. Effective at the program's next start. To fold into CLAUDE.md.\n")
+    old_rulings = rulings.read_text(encoding="utf-8") if rulings.exists() else ""
+    path.write_text(edited, encoding="utf-8")
+    rulings.write_text(old_rulings + line, encoding="utf-8")
+    message = (f"Ruling {when:%Y-%m-%d} (dashboard): {account} {key} {current.normalize()}% -> {new_pct}%\n\n"
+               f"{order['reason'].strip()}\n\nRequested by {order['login']} from the dashboard (request "
+               f"{order['id']}); the one-time code was checked by the fixer. Tighten-only from the phone "
+               "(human ruling 2026-12-15); loosening is a laptop ruling.")
+    code, out = _git(runner, root, "add", "--", f"config/{file}", RULINGS)
+    if code == 0:
+        code, out = _git(runner, root, "commit", "-q", "-m", message, "--", f"config/{file}", RULINGS)
+    if code != 0:
+        path.write_text(text, encoding="utf-8")
+        rulings.write_text(old_rulings, encoding="utf-8")
+        _git(runner, root, "reset", "-q", "--", f"config/{file}", RULINGS)
+        raise Refused(f"the commit failed, the files are restored: {out[:200]}")
+    _, sha = _git(runner, root, "rev-parse", "--short", "HEAD")
+    code, out = _git(runner, root, "push", "-q", "origin", "HEAD:main")
+    if code != 0:
+        return 1, (f"{account} {key}: {current.normalize()}% -> {new_pct}% committed as {sha} on the server, but the "
+                   f"push to its repository FAILED ({out[:200]}): the laptop must pull it before its next push")
+    return 0, (f"{account} {key}: {current.normalize()}% -> {new_pct}%, commit {sha} pushed to the server's "
+               "repository; effective at the program's next start. GitHub is behind until the laptop pulls.")
 
 
 def command(order: dict, python: str = sys.executable) -> tuple[list[str], dict]:
@@ -107,9 +244,14 @@ def run(rid: str, *, approved: Path = APPROVED, results: Path = RESULTS, runner:
         if out_path.exists():
             raise Refused("already run: an approved order runs once")
         order = load_order(rid, approved, fixer_uid)
-        argv, extra = command(order)
         result.update(action=order["action"], account=order["account"], login=order["login"],
                       reason=order["reason"])
+        if order["action"] == "tighten":
+            result.update(limit=order["limit"], value=order["value"])
+            code, output = tighten(order, runner=runner, now=clock)
+            result.update(exit=code, output=output)
+            raise _Done()
+        argv, extra = command(order)
         env = {**os.environ, **extra}
         try:
             done = runner(argv, cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
@@ -117,6 +259,8 @@ def run(rid: str, *, approved: Path = APPROVED, results: Path = RESULTS, runner:
             result.update(exit=done.returncode, output=output[-OUTPUT_CHARS:])
         except subprocess.TimeoutExpired:
             result.update(exit=124, output=f"the command did not finish in {TIMEOUT_SECONDS} s")
+    except _Done:
+        pass
     except Refused as why:
         result.update(exit=2, output=f"refused by the executor: {why}")
     result["finished_at"] = clock().isoformat(timespec="seconds")
@@ -128,6 +272,8 @@ def run(rid: str, *, approved: Path = APPROVED, results: Path = RESULTS, runner:
         temp.replace(out_path)
     if alert is not None:
         what = f"{result.get('action', 'action')} {result.get('account', '?')}"
+        if result.get("limit"):
+            what = f"tighten {result['limit']} to {result.get('value')}%"
         ok = result["exit"] == 0
         alert(f"dashboard-action-{rid}",
               f"Dashboard: {what} {'done' if ok else 'REFUSED or FAILED'}",

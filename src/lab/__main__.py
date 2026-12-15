@@ -247,7 +247,7 @@ def resume(name: str, ack: str) -> int:
     state.save(directory / "state.json")
     print(f"LAB {name}: kill switch {'reset' if row['was_tripped'] else 'was clear'}; halt marker cleared; "
           f"high-water mark {row['previous_high_water_mark']} -> {row['high_water_mark']} ({row['basis']}); "
-          f"the 12% switch measures from it")
+          + ("the 12% switch measures from it" if row["was_tripped"] else "no re-base"))
     return 0
 
 

@@ -4167,6 +4167,26 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-15 (00:00-01:00 ET) — Buttons verified; the ladder's peak restored; risk limits from the phone (5d)
+
+- **5b-5c verified by the human:**
+  - Root steps 9a-9i all passed.
+  - Phone test 9j: a wrong code was refused and shown red. A real-code halt of the ladder ran (exit 0, #urgent "halt ladder done"), and so did the resume.
+  - The fixer's audit and the executor's results agree: three rows (refused, started, started) and two results, both exit 0.
+- **A side effect I did not warn about when I proposed the ladder for the test:**
+  - Every `lab resume` re-based the peak to the last snapshot, so the resume moved the ladder's peak from 100,001.91 to 77,813.14.
+  - The ladder sat 22.2% below its peak. Its only safety, the -25% urgent alert, moved from 75,001 to 58,360.
+- **Rulings (human, 2026-12-15):**
+  1. Restore the ladder's peak. Done at 04:48 UTC, with the ladder's unit not running: `state.json` is back to 100001.913506, and a `ledger_correction` row (row 129, `corrects: high_water_mark`) records the restore. Nothing traded.
+  2. A resume that only lifts a halt keeps the peak: `lab.account.reset_kill_switch` re-bases only when the switch was tripped. The dashboard's resume preview says which.
+  3. Risk limits from the phone, tighten only: ruling 12 covers code deploys. A tightening is a dated config commit, allowed at any time, effective at the next start. Built (CLAUDE.md § Trade Library, item 10).
+- **5d, what was built:**
+  - Controls → Risk limits: 7 limits in one table shared by the web, the fixer and the executor.
+  - The flow: a value-entry step, then the HIGH RISK preview, then the fixer, then the executor's one-line edit. The executor validates with the programs' own model, commits with a line in `docs/dashboard-rulings.md`, and pushes to the server's repository.
+  - Tests: a throwaway git repo with a bare origin covers the commit, the dirty and stale refusals, the model refusal, and the main kill switch through `RiskLimits`.
+- **For the laptop:** a phone tightening lands in `vps` first. Pull `vps` before pushing. A push would be refused as non-fast-forward anyway, so nothing can be overwritten.
+- **Waiting on the human:** re-install the fixer (SETUP § 10, the hash above).
+
 ### 2026-12-14 (night, last) — 5a verified; steps 5b-5c: the buttons, built
 
 - **5a, verified by the human and from the agentic account:**

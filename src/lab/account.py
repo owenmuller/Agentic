@@ -116,10 +116,17 @@ def reset_kill_switch(state: "LabState", ledger: Ledger, ack: str) -> dict:
     12% switch measures from there and the old peak cannot re-trip it at once.
     The reset row records the previous peak, the new one and its basis (the
     snapshot it came from, dated). With no snapshot the peak is left as it
-    was, and the row says so."""
+    was, and the row says so.
+
+    A resume that only lifts an operator halt (the switch was never tripped)
+    KEEPS the peak (human ruling 2026-12-15): there is no trip to measure
+    past, and a re-base would weaken the switch, or the ladder's -25% alert,
+    for nothing. Origin: the dashboard's phone test re-based the ladder's
+    peak 100,001.91 -> 77,813.14."""
     previous = state.high_water_mark
     was = state.kill_switch_tripped
-    basis = next((s for s in reversed(ledger.events(["snapshot"])) if s.get("equity")), None)
+    basis = (next((s for s in reversed(ledger.events(["snapshot"])) if s.get("equity")), None)
+             if was else None)
     state.kill_switch_tripped = False
     state.tripped_at = state.trip_reason = None
     if basis is not None:
@@ -128,7 +135,8 @@ def reset_kill_switch(state: "LabState", ledger: Ledger, ack: str) -> dict:
         "kill_switch_reset", acknowledgement=ack.strip(), was_tripped=was, previous_high_water_mark=previous,
         high_water_mark=state.high_water_mark,
         basis=(f"snapshot equity at {basis['at']}" if basis is not None
-               else "no snapshot: the high-water mark is unchanged"))
+               else "no snapshot: the high-water mark is unchanged" if was
+               else "the kill switch was clear (only a halt lifted): the high-water mark is kept"))
 
 
 CORRECTION = "ledger_correction"

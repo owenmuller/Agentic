@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional
 
@@ -32,6 +33,8 @@ ORIGIN_FILE = Path("/etc/agentic-dashboard/origin")
 #: what the fixer decided (``ops/fixer/fixer.py``) and what the executor did
 AUDIT = Path("/var/lib/agentic-fixer/audit.jsonl")
 RESULTS = Path("/var/lib/agentic-actions")
+#: the config the tightenable limits live in (read-only here)
+CONFIG = Path(__file__).resolve().parents[2] / "config"
 
 EXPIRY_SECONDS = 300
 SESSION_COOKIE = "dash_session"
@@ -56,16 +59,86 @@ ACCOUNTS = {
     "live-mirror": "Live mirror (Robinhood, real money)",
     "ladder": "Leverage ladder (paper)",
 }
-#: action -> (risk, its parameter's name and allowed values)
+@dataclass(frozen=True)
+class Limit:
+    """A risk limit the phone may TIGHTEN (human ruling 2026-12-15): one value
+    in one config file, lowered only, never below ``floor_pct`` and never above
+    ``ceiling_pct`` (the value ruled on the laptop when this was built).
+    Loosening stays a laptop ruling."""
+    account: str
+    label: str
+    file: str
+    section: str
+    key: str
+    floor_pct: str
+    ceiling_pct: str
+    effect: str
+
+
+#: equal to ``LIMITS`` in ops/fixer/fixer.py and ops/fixer/execute.py (tested)
+LIMITS: dict[str, Limit] = {
+    "ai-trader.risk_per_trade": Limit(
+        "ai-trader", "risk per trade", "lab.yaml", "ai_trader", "risk_fraction", "0.25", "2",
+        "Each new AI-trader trade risks this share of the paper account; the live mirror copies at its own setting."),
+    "live-mirror.risk_per_trade": Limit(
+        "live-mirror", "risk per trade", "lab.yaml", "live_mirror", "risk_fraction", "0.25", "2",
+        "Each live copy risks this share of live equity."),
+    "live-mirror.position_cap": Limit(
+        "live-mirror", "position cap", "lab.yaml", "live_mirror", "max_position_fraction", "2", "18.75",
+        "No live stock position may be larger than this share of live equity."),
+    "live-mirror.kill_switch": Limit(
+        "live-mirror", "kill switch", "lab.yaml", "live_mirror", "kill_fraction", "3", "12",
+        "The live mirror halts when equity falls this far below its starting equity plus deposits."),
+    "live-mirror.daily_loss": Limit(
+        "live-mirror", "daily loss limit", "lab.yaml", "live_mirror", "daily_loss_fraction", "0.5", "4",
+        "The live mirror opens nothing more today once it has lost this much since the prior close."),
+    "main.kill_switch": Limit(
+        "main", "kill switch", "risk_limits.yaml", "kill_switch", "drawdown_from_high_water_mark", "3", "12",
+        "The main book halts opening orders at this drawdown from its high-water mark. risk_limits.yaml is also "
+        "the base of every lab account's cap table, so the AI trader's, the ladder's and the live mirror's gates "
+        "move with it."),
+    "main.position_cap": Limit(
+        "main", "judged position cap", "risk_limits.yaml", "equity_sleeve", "max_single_position", "2", "10",
+        "No judged position may be larger than this share of the judged sleeve."),
+}
+#: a new limit, in percent: at most two decimals
+VALUE_RE = re.compile(r"^\d{1,2}(\.\d{1,2})?$")
+
+#: action -> (risk, its parameter's name and allowed values); ``tighten``
+#: also takes ``value`` (``limit_problem``)
 ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "restart": ("low", "unit", UNITS),
     "halt": ("high", "account", tuple(ACCOUNTS)),
     "resume": ("high", "account", tuple(ACCOUNTS)),
+    "tighten": ("high", "limit", tuple(LIMITS)),
 }
 
 
 def high_risk(action: str) -> bool:
     return ACTIONS.get(action, ("", "", ()))[0] == "high"
+
+
+def param_names(action: str) -> tuple[str, ...]:
+    spec = ACTIONS.get(action)
+    if spec is None:
+        return ()
+    return (spec[1], "value") if action == "tighten" else (spec[1],)
+
+
+def limit_problem(limit: str, value: str) -> Optional[str]:
+    """Why ``value`` (percent) is not a possible new value for ``limit``,
+    before the current value is known: the shape, the floor, the ceiling."""
+    spec = LIMITS.get(limit)
+    if spec is None:
+        return f"{limit!r} is not an allowed limit"
+    if not VALUE_RE.match(value or ""):
+        return "Give the new value as a percent, e.g. 1.5"
+    if Decimal(value) < Decimal(spec.floor_pct):
+        return f"The phone may not set the {spec.label} below {spec.floor_pct}%"
+    if Decimal(value) >= Decimal(spec.ceiling_pct):
+        return (f"Only a tightening: below {spec.ceiling_pct}%. Loosening, or anything at or above the ruled "
+                "value, is a laptop ruling")
+    return None
 
 
 def validate(action: str, params: dict) -> Optional[str]:
@@ -74,11 +147,32 @@ def validate(action: str, params: dict) -> Optional[str]:
     if spec is None:
         return "this action is not on the allowlist"
     _, name, allowed = spec
-    if set(params) != {name}:
-        return f"this action takes exactly one parameter, {name}"
+    names = param_names(action)
+    if set(params) != set(names):
+        return f"this action takes exactly {', '.join(names)}"
     if params[name] not in allowed:
         return f"{params[name]!r} is not an allowed {name}"
+    if action == "tighten":
+        return limit_problem(params["limit"], params["value"])
     return None
+
+
+def confirm_name(action: str, params: dict) -> str:
+    """What the human types to confirm a high-risk action: the account's id."""
+    return LIMITS[params["limit"]].account if action == "tighten" else params.get("account", "")
+
+
+def current_pct(limit: str, config_dir: Optional[Path] = None) -> Optional[Decimal]:
+    """The limit's value now, in percent, read from its config file (None when
+    unreadable). The executor reads it again at the moment it acts."""
+    import yaml
+
+    spec = LIMITS[limit]
+    try:
+        data = yaml.safe_load(((config_dir or CONFIG) / spec.file).read_text(encoding="utf-8"))
+        return (Decimal(str(data[spec.section][spec.key])) * 100).normalize()
+    except (OSError, KeyError, TypeError, ValueError, ArithmeticError):
+        return None
 
 
 def reason_ok(reason: str) -> bool:

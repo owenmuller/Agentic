@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from decimal import Decimal
 from datetime import date, datetime, timedelta, timezone
 from html import escape, unescape
 from typing import Any, Callable, Optional
@@ -1422,10 +1423,10 @@ WHAT = {
         "Writes the account's halt marker: at its next tick it trips its kill switch and opens nothing until a "
         "human resumes it.", ""),
     ("resume", "lab"): (
-        "Clears the halt marker and resets the account's kill switch; its high-water mark re-bases to its last "
-        "snapshot equity.",
+        "Clears the halt marker and resets the account's kill switch. Only a tripped switch re-bases the "
+        "high-water mark (to its last snapshot equity); lifting a halt alone keeps it (ruling 2026-12-15).",
         "It is refused while the account's program is running (the live mirror: only while its kill switch is "
-        "tripped); then wait for the session to end. Once reset, the 12% switch measures from the new "
+        "tripped); then wait for the session to end. After a trip, the 12% switch measures from the new "
         "high-water mark."),
 }
 HALT_RISK = {
@@ -1482,7 +1483,7 @@ def action_preview(src: views.Sources, action: str, params: dict, form: Optional
         return layout("/action", "Action", body, feed, now)
     name, value = next(iter(params.items()))
     hidden = "".join(f'<input type="hidden" name="{k}" value="{e(v)}">'
-                     for k, v in (("csrf", form["csrf"]), ("do", action), (name, value),
+                     for k, v in (("csrf", form["csrf"]), ("do", action), *params.items(),
                                   ("expires", form["expires"]), ("token", form["token"])))
     until = datetime.fromtimestamp(int(form["expires"]), timezone.utc).astimezone(views.NY)
     expiry = f"<p class='small muted'>This page's form works until {until:%H:%M} ET (5 minutes).</p>"
@@ -1496,27 +1497,95 @@ def action_preview(src: views.Sources, action: str, params: dict, form: Optional
             f'<form method="post" action="/action/confirm" class="act">{hidden}'
             '<button type="submit" class="go">Approve the restart</button></form>' + expiry), "action_restart")
         return layout("/action", "Action", body, feed, now)
+    if action == "tighten":
+        spec = actions.LIMITS[value]
+        current = actions.current_pct(value)
+        warn = _tighten_warning(feed, value, params["value"])
+        panel = (
+            f"<dl class='facts'><dt>Account</dt><dd>{e(actions.ACCOUNTS[spec.account])}</dd>"
+            f"<dt>Limit</dt><dd>{e(spec.label)} (config/{e(spec.file)}: {e(spec.section)}.{e(spec.key)})</dd>"
+            f"<dt>What it does</dt><dd>{e(spec.effect)}</dd>"
+            f"<dt>Now</dt><dd>{e(current)}%</dd><dt>After</dt><dd>{e(params['value'])}%</dd>"
+            "<dt>When</dt><dd>From the program's next start (each reads its config when it starts). A dated commit "
+            "and a line in docs/dashboard-rulings.md record it; only a laptop ruling can loosen it again.</dd>"
+            f"<dt>What could go wrong</dt><dd>{e(warn)}</dd></dl>"
+            + _high_risk_inputs(hidden, spec.account, f"Tighten to {params['value']}%") + expiry)
+        body = (f'<section class="card highrisk"><h2>HIGH RISK: tighten the {e(spec.label)} of {e(spec.account)}</h2>'
+                f'{qmark("action_high_risk")}{panel}</section>')
+        return layout("/action", "Action", body, feed, now)
     account = value
     state = account_states(feed).get(account)
     does, wrong = WHAT[(action, "main" if account == "main" else "lab")]
     if action == "halt" and account != "main":
         wrong = HALT_RISK[account]
-    after = "halted by hand (kill switch tripped)" if action == "halt" else "clear, high-water mark re-based"
+    if action == "halt":
+        after = "halted by hand (kill switch tripped)"
+    elif account == "main" or (state or {}).get("tripped"):
+        after = "clear, high-water mark re-based"
+    else:
+        after = "clear, high-water mark kept (only a halt is lifted)"
     verb = "Halt" if action == "halt" else "Resume"
     panel = (
         f"<dl class='facts'><dt>Account</dt><dd>{e(actions.ACCOUNTS[account])}</dd>"
         f"<dt>What it does</dt><dd>{e(does)}</dd><dt>What could go wrong</dt><dd>{e(wrong)}</dd>"
         f"<dt>Now</dt><dd>{_state_badge(state)}</dd><dt>After</dt><dd>{e(after)}</dd></dl>"
-        f'<form method="post" action="/action/confirm" class="act">{hidden}'
-        f'<label>Type <b>{e(account)}</b> to confirm<input name="typed" autocomplete="off" autocapitalize="none" '
-        'autocorrect="off" spellcheck="false" required></label>'
-        f'<label>Reason<input name="reason" minlength="{actions.REASON_MIN}" maxlength="{actions.REASON_MAX}" '
-        'autocomplete="off" required></label>'
-        '<label>Code from your authenticator<input name="code" inputmode="numeric" pattern="[0-9]{6}" '
-        'maxlength="6" autocomplete="one-time-code" required></label>'
-        f'<button type="submit" class="go danger">{verb} {e(account)}</button></form>' + expiry)
+        + _high_risk_inputs(hidden, account, f"{verb} {account}") + expiry)
     body = (f'<section class="card highrisk"><h2>HIGH RISK: {verb.lower()} {e(account)}</h2>'
             f'{qmark("action_high_risk")}{panel}</section>')
+    return layout("/action", "Action", body, feed, now)
+
+
+def _high_risk_inputs(hidden: str, account: str, button: str) -> str:
+    return (f'<form method="post" action="/action/confirm" class="act">{hidden}'
+            f'<label>Type <b>{e(account)}</b> to confirm<input name="typed" autocomplete="off" autocapitalize="none" '
+            'autocorrect="off" spellcheck="false" required></label>'
+            f'<label>Reason<input name="reason" minlength="{actions.REASON_MIN}" maxlength="{actions.REASON_MAX}" '
+            'autocomplete="off" required></label>'
+            '<label>Code from your authenticator<input name="code" inputmode="numeric" pattern="[0-9]{6}" '
+            'maxlength="6" autocomplete="one-time-code" required></label>'
+            f'<button type="submit" class="go danger">{e(button)}</button></form>')
+
+
+def _tighten_warning(feed: dict, limit: str, value: str) -> str:
+    """What a tighter value could do at once: a kill switch already past its
+    new line trips at the next start."""
+    spec = actions.LIMITS[limit]
+    if spec.key in ("kill_fraction", "drawdown_from_high_water_mark"):
+        prefix = "Main book: kill switch" if spec.account == "main" else "Live mirror: kill switch"
+        old = actions.current_pct(limit)
+        for k in feed.get("kill") or []:
+            equity, trip = k.get("equity"), k.get("trip")
+            if not str(k.get("label", "")).startswith(prefix) or equity is None or trip is None or old is None:
+                continue
+            base = float(trip) / (1 - float(old) / 100)          # the switch's basis: its peak or starting equity
+            line = base * (1 - float(value) / 100)
+            if float(equity) <= line:
+                return (f"Equity {equity:,.2f} is already at or below the new line {line:,.2f}: it trips at the "
+                        "program's next start and opens nothing until a human resumes it.")
+            return (f"The new line is {line:,.2f}, {1 - line / float(equity):.1%} below equity now ({equity:,.2f}); "
+                    f"today's is {float(trip):,.2f}. A tighter switch trips sooner and opens nothing until a human "
+                    "resumes it.")
+        return "A tighter switch trips sooner, and opens nothing until a human resumes it."
+    if spec.key == "daily_loss_fraction":
+        return "A smaller daily loss limit stops new live entries sooner on a losing day."
+    return "Smaller positions from the next start: each trade earns and loses less."
+
+
+def limit_entry(src: views.Sources, limit: str, now: datetime) -> str:
+    """The first step of a tightening: the value now and a field for the new
+    one. A GET form back to /action; nothing is issued or queued here."""
+    feed = src.feed()
+    spec = actions.LIMITS[limit]
+    current = actions.current_pct(limit)
+    form = (f'<form method="get" action="/action" class="act"><input type="hidden" name="do" value="tighten">'
+            f'<input type="hidden" name="limit" value="{e(limit)}">'
+            f'<label>New value, in percent (below {e(current)}, at least {e(spec.floor_pct)})'
+            '<input name="value" inputmode="decimal" pattern="[0-9]{1,2}([.][0-9]{1,2})?" autocomplete="off" '
+            'required></label><button type="submit" class="go">Preview</button></form>')
+    body = card(f"Tighten the {spec.label} of {spec.account}",
+                f"<dl class='facts'><dt>Account</dt><dd>{e(actions.ACCOUNTS[spec.account])}</dd>"
+                f"<dt>Now</dt><dd>{e(current)}%</dd><dt>What it does</dt><dd>{e(spec.effect)}</dd></dl>{form}"
+                "<p class='small muted'>Only lower: loosening is a laptop ruling.</p>", "action_tighten")
     return layout("/action", "Action", body, feed, now)
 
 
@@ -1594,8 +1663,15 @@ def controls(src: views.Sources, q: dict, now: datetime) -> str:
                else "<span class='muted'>only when failed</span>")
         unit_rows.append([e(unit.removesuffix(".service")), e(state), act])
     units = card("Programs the fixer may restart", table(["Program", "State", "Act"], unit_rows), "controls_units")
+    limit_rows = []
+    for lid, spec in actions.LIMITS.items():
+        current = actions.current_pct(lid)
+        limit_rows.append([f"{e(spec.label)}<br><span class='muted'>{e(spec.account)}</span>",
+                           f"{e(current)}%" if current is not None else "unreadable",
+                           f'<a href="/action?do=tighten&amp;limit={lid}">Tighten</a>'])
+    limits = card("Risk limits (tighten only)", table(["Limit", "Now", "Act"], limit_rows), "controls_limits")
     log = "<p><a href='/actions'>Every request and what happened</a></p>"
-    return layout("/controls", "Controls", accounts + units + log, feed, now)
+    return layout("/controls", "Controls", accounts + limits + units + log, feed, now)
 
 
 # -- Who am I (the identity probe, step 5a) ---------------------------------------------------

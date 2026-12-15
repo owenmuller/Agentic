@@ -528,6 +528,19 @@ def test_a_reset_rebases_the_peak_to_the_last_snapshot_and_the_switch_measures_f
             assert "from high-water mark 97947.29" in account.state.trip_reason
 
 
+def test_lifting_a_halt_alone_keeps_the_peak(lab_env):
+    """Human ruling 2026-12-15: only a tripped switch re-bases. Origin: the
+    dashboard's phone test re-based the ladder's peak 100,001.91 -> 77,813.14."""
+    from lab.account import LabState, Ledger, reset_kill_switch
+
+    state = LabState(high_water_mark="100001.913506", kill_switch_tripped=False)
+    ledger = Ledger(lab_env / "ladder-ledger.jsonl", lambda: datetime(2026, 12, 15, 4, 45, tzinfo=timezone.utc))
+    ledger.append("snapshot", equity="77813.14", cash="444.75", positions=[])
+    row = reset_kill_switch(state, ledger, "owner via the dashboard: test")
+    assert state.high_water_mark == "100001.913506" and row["high_water_mark"] == row["previous_high_water_mark"]
+    assert not row["was_tripped"] and "only a halt lifted" in row["basis"]
+
+
 def test_a_resume_is_refused_while_the_accounts_unit_runs(monkeypatch, lab_env):
     import lab.__main__ as lab_main
 

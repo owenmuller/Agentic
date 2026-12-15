@@ -26,6 +26,7 @@ import sys
 import threading
 import traceback
 from datetime import datetime, timezone
+from decimal import Decimal
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -60,6 +61,8 @@ PARAMS = {
     "do": re.compile(r"^[a-z]{1,20}$"),
     "unit": re.compile(r"^[a-z0-9-]{1,60}\.service$"),
     "account": re.compile(r"^[a-z-]{1,20}$"),
+    "limit": re.compile(r"^[a-z-]{1,20}\.[a-z_]{1,30}$"),
+    "value": re.compile(r"^\d{1,2}(\.\d{1,2})?$"),
 }
 #: the time a page is rendered at (tests pin it)
 CLOCK = lambda: datetime.now(timezone.utc)  # noqa: E731
@@ -86,12 +89,22 @@ def clean_query(raw: str) -> dict:
 
 
 def action_params(action: str, source: dict) -> dict:
-    """The one parameter ``action`` takes, read from a query or a form."""
-    spec = actions.ACTIONS.get(action)
-    if spec is None:
-        return {}
-    name = spec[1]
-    return {name: str(source.get(name, ""))}
+    """The parameters ``action`` takes, read from a query or a form."""
+    return {name: str(source.get(name, "")) for name in actions.param_names(action)}
+
+
+def tighter_problem(action: str, params: dict) -> Optional[str]:
+    """A tightening must be below the limit's value NOW (the executor checks
+    it again when it acts)."""
+    if action != "tighten":
+        return None
+    spec = actions.LIMITS[params["limit"]]
+    now = actions.current_pct(params["limit"])
+    if now is None:
+        return f"The {spec.label}'s current value could not be read from config/{spec.file}."
+    if Decimal(params["value"]) >= now:
+        return f"Not a tightening: the {spec.label} is {now}% now. Loosening is a laptop ruling."
+    return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -185,9 +198,14 @@ class Handler(BaseHTTPRequestHandler):
             session = actions.new_session()
             extra = self._cookie(session)
         key = actions.read_key(self.key_file)
+        if ok and key is not None and action == "tighten" and "value" not in q and q.get("limit") in actions.LIMITS:
+            # the first step: the limit now, and a field for the new value (a GET form back here)
+            html = pages.limit_entry(self.sources, q["limit"], now)
+            self._send(200, html.encode("utf-8"), head=head, extra=extra)
+            return
         problem = (why if not ok else
                    "The action key is not installed on the server (/etc/agentic-dashboard/queue.key)."
-                   if key is None else actions.validate(action, params))
+                   if key is None else actions.validate(action, params) or tighter_problem(action, params))
         form = None
         if problem is None:
             expires = int(now.timestamp()) + actions.EXPIRY_SECONDS
@@ -248,6 +266,9 @@ class Handler(BaseHTTPRequestHandler):
         problem = actions.validate(action, params)
         if problem is not None:
             return self._deny(400, problem)
+        problem = tighter_problem(action, params)
+        if problem is not None:
+            return self._deny(400, problem)
         try:
             expires = int(form.get("expires", ""))
         except ValueError:
@@ -258,8 +279,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._deny(403, "This preview has expired (5 minutes): open the action again.")
         typed, reason, code = form.get("typed", ""), form.get("reason", ""), form.get("code", "")
         if actions.high_risk(action):
-            if typed.strip() != params["account"]:
-                return self._deny(400, f"Type the account name exactly: {params['account']}")
+            name = actions.confirm_name(action, params)
+            if typed.strip() != name:
+                return self._deny(400, f"Type the account name exactly: {name}")
             if not actions.reason_ok(reason):
                 return self._deny(400, f"Give a reason of {actions.REASON_MIN} to {actions.REASON_MAX} characters.")
             if not actions.CODE_RE.match(code.strip()):

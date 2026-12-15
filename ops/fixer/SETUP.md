@@ -28,9 +28,9 @@ it is below 1000).
 ```powershell
 ssh root@137.184.59.200 'install -d -m 0755 /usr/local/lib/agentic-fixer && install -m 0644 -o root -g root /home/agentic/Agentic/ops/fixer/fixer.py /usr/local/lib/agentic-fixer/fixer.py && ls -l /usr/local/lib/agentic-fixer/fixer.py && sha256sum /usr/local/lib/agentic-fixer/fixer.py'
 ```
-Prints: `-rw-r--r-- 1 root root 21639 ... /usr/local/lib/agentic-fixer/fixer.py` and
-`5cc874545034dde7999d2e5e526f89f8d3926f43b0f738e66b0642b9ae2a0c74  /usr/local/lib/agentic-fixer/fixer.py`
-(the hash of `ops/fixer/fixer.py` since steps 5b-5c, which added the action queue).
+Prints: `-rw-r--r-- 1 root root 23285 ... /usr/local/lib/agentic-fixer/fixer.py` and
+`1ce161abb233c1bb1f2155113b1612910183b634f73159199e97011459bd06a8  /usr/local/lib/agentic-fixer/fixer.py`
+(the hash of `ops/fixer/fixer.py` since step 5d, which added limit tightening).
 
 ## 3. The polkit rule: restart on the six units, nothing else
 
@@ -208,6 +208,16 @@ disturb; it rebalances only on the first session of a month):
    (a new code: each works once).
 
 Five wrong codes in 15 minutes lock halt and resume for 15 minutes.
+## 10. Risk limits from the phone (step 5d, human ruling 2026-12-15)
+
+Only one root step: re-install the fixer (step 2's command; it now knows the limit table). Prints
+`23285` bytes and `1ce161abb233c1bb1f2155113b1612910183b634f73159199e97011459bd06a8`.
+The executor runs from the checkout, so the deploy brings it. The polkit rule and the units are unchanged.
+
+A tightening edits `config/lab.yaml` or `config/risk_limits.yaml` in `/home/agentic/Agentic` as `agentic`,
+commits it with a line in `docs/dashboard-rulings.md`, and pushes to `/home/agentic/agentic.git`. It is
+refused while the checkout has local changes to those files or is behind its repository (deploy first).
+
 ## Remove
 
 ```powershell

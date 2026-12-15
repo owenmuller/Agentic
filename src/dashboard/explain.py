@@ -236,14 +236,22 @@ HELP: dict[str, str] = {
         "The three questions this whole system is asking. Every account and report exists to answer one of them. "
         "Good looks like knowing which question a number answers before reading it."),
     "controls_accounts": (
-        "Halt stops an account opening anything; resume clears a halt or a tripped kill switch and re-bases its "
-        "high-water mark. Both are high risk: each asks for the account name, a reason and a code from your "
+        "Halt stops an account opening anything; resume clears a halt or a tripped kill switch (a trip also "
+        "re-bases the high-water mark; lifting a halt alone keeps it). Both are high risk: each asks for the account name, a reason and a code from your "
         "authenticator, and runs the same command you would type on the server. Good looks like every account "
         "clear, and this page rarely used."),
     "controls_units": (
         "The background programs the fixer may restart, and their state. It restarts a failed one once a day by "
         "itself; after that a restart waits for your approval here. Good looks like every program active or "
         "inactive with a clean result, and nothing to approve."),
+    "controls_limits": (
+        "The risk limits the phone may lower: risk per trade, position caps, kill switches and the daily loss "
+        "limit. Each change is a dated commit that takes effect when the program next starts; raising a limit "
+        "again is a laptop ruling. Good looks like rarely needing it, and every change written down."),
+    "action_tighten": (
+        "The first step of lowering a limit: its value now and the new one you want, in percent. The next page "
+        "shows what it changes and asks for the account name, a reason and a code. Good looks like a value below "
+        "today's and not past the floor shown."),
     "actions_log": (
         "Every request a button sent, and what the fixer decided: taken, or refused with the reason. A refused "
         "high-risk request also turns the Digest red, because it may not have been you. Good looks like only "

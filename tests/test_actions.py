@@ -25,6 +25,7 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -119,6 +120,11 @@ def env(site, monkeypatch):  # noqa: F811
     monkeypatch.setattr(actions, "AUDIT", state / "audit.jsonl")
     monkeypatch.setattr(actions, "RESULTS", results)
     monkeypatch.setattr(actions, "QUEUE", queue)
+    config = folder / "config"
+    config.mkdir()
+    for name in ("lab.yaml", "risk_limits.yaml"):
+        shutil.copy(ROOT / "config" / name, config / name)
+    monkeypatch.setattr(actions, "CONFIG", config)
     sock = folder / "web.sock"
     srv = web.make_unix_server(sources, sock, owner_file=owner, key_file=key, origin_file=origin, queue=queue)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -671,3 +677,175 @@ def test_a_request_still_being_written_is_waited_for_and_an_abandoned_one_remove
 
     [row] = fixer.process_queue(NOW, env.paths, ctl, wait=finish)
     assert row["outcome"] == "started" and queued(env) == []
+
+
+# -- tightening a risk limit from the phone (human ruling 2026-12-15) -------------------------------
+
+def test_the_three_sides_share_one_limit_table():
+    for lid, spec in actions.LIMITS.items():
+        assert fixer.LIMITS[lid] == (spec.account, spec.floor_pct, spec.ceiling_pct)
+        assert execute.LIMITS[lid] == (spec.account, spec.file, spec.section, spec.key, spec.floor_pct,
+                                       spec.ceiling_pct)
+        assert spec.account in actions.ACCOUNTS
+        # the ceiling is today's ruled value: the phone can only go below it
+        assert actions.current_pct(lid, ROOT / "config") == Decimal(spec.ceiling_pct)
+    assert set(fixer.LIMITS) == set(execute.LIMITS) == set(actions.LIMITS)
+
+
+def test_tightening_from_the_phone_end_to_end_through_the_fixer(env):
+    status, _, html, session, fields = preview(env, "do=tighten&limit=live-mirror.daily_loss")
+    assert status == 200 and 'name="value"' in html and "4%" in html and fields == {"do": "tighten",
+                                                                                 "limit": "live-mirror.daily_loss"}
+    status, _, html, session, fields = preview(env, "do=tighten&limit=live-mirror.daily_loss&value=3")
+    assert status == 200 and "HIGH RISK: tighten the daily loss limit of live-mirror" in html
+    assert set(fields) == {"csrf", "do", "limit", "value", "expires", "token"}
+    fields = dict(fields, typed="live-mirror", reason="losing streak", code=code_at(NOW))
+    assert confirm(env, session, dict(fields, typed="ladder"))[0] == 400
+    status, headers, _ = confirm(env, session, fields)
+    assert status == 303
+    [row] = fixer.process_queue(NOW, env.paths, Ctl())
+    assert row["outcome"] == "started" and row["target"] == "live-mirror.daily_loss to 3%"
+    rid = headers["location"].split("=")[1]
+    order = json.loads((env.state / "approved" / f"{rid}.json").read_text())
+    assert (order["action"], order["account"], order["limit"], order["value"]) == \
+        ("tighten", "live-mirror", "live-mirror.daily_loss", "3")
+
+
+@pytest.mark.parametrize("value,why", [
+    ("4", "Only a tightening"), ("5", "Only a tightening"), ("0.25", "below 0.5%"), ("3.125", None)])
+def test_a_value_that_is_not_a_phone_tightening_gets_no_form(env, value, why):
+    status, _, html, _, fields = preview(env, f"do=tighten&limit=live-mirror.daily_loss&value={value}")
+    if why is None:                                   # not the value's shape: the query drops it, the entry step shows
+        assert status == 200 and "token" not in fields
+    else:
+        assert status == 403 and why in html and "token" not in fields
+
+
+def test_a_tightening_above_todays_value_is_refused_even_under_the_ceiling(env):
+    lab = env.folder / "config" / "lab.yaml"
+    lab.write_text(lab.read_text().replace("daily_loss_fraction: 0.04", "daily_loss_fraction: 0.02"))
+    status, _, html, _, _ = preview(env, "do=tighten&limit=live-mirror.daily_loss&value=3")
+    assert status == 403 and "Not a tightening: the daily loss limit is 2% now" in html
+
+
+@pytest.mark.parametrize("params,why", [
+    ({"limit": "live-mirror.daily_loss", "value": "4"}, "not a tightening the phone may make"),
+    ({"limit": "live-mirror.daily_loss", "value": "0.1"}, "not a tightening the phone may make"),
+    ({"limit": "live-mirror.daily_loss"}, "not on the allowlist"),
+    ({"limit": "ladder.kill_switch", "value": "3"}, "not on the allowlist"),
+])
+def test_the_fixer_refuses_a_tightening_outside_its_table(env, params, why):
+    _queue(env, action="tighten", params=params, typed="live-mirror")
+    [row] = fixer.process_queue(NOW, env.paths, Ctl())
+    assert row["outcome"] == "refused" and why in row["why"]
+
+
+def _repo(tmp_path: Path) -> Path:
+    bare, work = tmp_path / "origin.git", tmp_path / "work"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"]
+    subprocess.run(git + ["init", "-q", "--bare", str(bare)], check=True)
+    subprocess.run(git + ["clone", "-q", str(bare), str(work)], check=True, capture_output=True)
+    (work / "config").mkdir()
+    (work / "docs").mkdir()
+    for name in ("lab.yaml", "risk_limits.yaml"):
+        shutil.copy(ROOT / "config" / name, work / "config" / name)
+    shutil.copy(ROOT / "docs" / "dashboard-rulings.md", work / "docs" / "dashboard-rulings.md")
+    subprocess.run(git + ["-C", str(work), "add", "."], check=True)
+    subprocess.run(git + ["-C", str(work), "commit", "-q", "-m", "base"], check=True)
+    subprocess.run(git + ["-C", str(work), "push", "-q", "origin", "HEAD:main"], check=True, capture_output=True)
+    return work
+
+
+def _tighten_order(limit="live-mirror.daily_loss", value="3", **extra):
+    return {"id": "e" * 32, "action": "tighten", "account": execute.LIMITS[limit][0], "limit": limit, "value": value,
+            "login": OWNER, "reason": "losing streak", **extra}
+
+
+def test_the_executor_commits_one_value_and_one_ruling_line(tmp_path):
+    import yaml
+
+    work = _repo(tmp_path)
+    before = yaml.safe_load((work / "config" / "lab.yaml").read_text())
+    code, out = execute.tighten(_tighten_order(), root=work, now=lambda: NOW)
+    assert code == 0 and "4% -> 3%" in out and "pushed" in out, out
+    text = (work / "config" / "lab.yaml").read_text()
+    after = yaml.safe_load(text)
+    before["live_mirror"]["daily_loss_fraction"] = 0.03
+    assert after == before
+    line = next(l for l in text.splitlines() if "daily_loss_fraction:" in l)
+    assert line.startswith("  daily_loss_fraction: 0.03  # 4% -> 3%: dashboard ruling ")
+    ruling = (work / "docs" / "dashboard-rulings.md").read_text().splitlines()[-1]
+    assert "live-mirror daily_loss_fraction (lab.yaml live_mirror) 4% -> 3%" in ruling and "losing streak" in ruling
+    log = subprocess.run(["git", "-C", str(work), "log", "-1", "--format=%an <%ae>%n%s"], capture_output=True,
+                         text=True).stdout
+    assert log.startswith("Agentic dashboard <dashboard@agentic.invalid>\nRuling ") and "(dashboard)" in log
+    assert OWNER not in log.splitlines()[0]
+    heads = [subprocess.run(["git", "-C", str(work), "rev-parse", r], capture_output=True, text=True).stdout
+             for r in ("HEAD", "origin/main")]
+    assert heads[0] == heads[1]
+    names = subprocess.run(["git", "-C", str(work), "show", "--name-only", "--format=", "HEAD"], capture_output=True,
+                           text=True).stdout.split()
+    assert names == ["config/lab.yaml", "docs/dashboard-rulings.md"]
+    # the same value again is no longer a tightening
+    with pytest.raises(execute.Refused, match="not a tightening"):
+        execute.tighten(_tighten_order(), root=work, now=lambda: NOW)
+
+
+def test_the_main_kill_switch_validates_with_the_gates_own_model(tmp_path):
+    import yaml
+
+    work = _repo(tmp_path)
+    code, out = execute.tighten(_tighten_order("main.kill_switch", "10"), root=work, now=lambda: NOW)
+    assert code == 0, out
+    data = yaml.safe_load((work / "config" / "risk_limits.yaml").read_text())
+    assert data["kill_switch"]["drawdown_from_high_water_mark"] == 0.1
+
+
+def test_the_executor_refuses_a_dirty_or_stale_checkout(tmp_path):
+    work = _repo(tmp_path)
+    lab = work / "config" / "lab.yaml"
+    lab.write_text(lab.read_text() + "\n# a local edit\n")
+    with pytest.raises(execute.Refused, match="local changes"):
+        execute.tighten(_tighten_order(), root=work, now=lambda: NOW)
+    subprocess.run(["git", "-C", str(work), "checkout", "--", "config/lab.yaml"], check=True)
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True, capture_output=True)
+    (other / "x.txt").write_text("laptop")
+    g = ["git", "-C", str(other), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(g + ["add", "x.txt"], check=True)
+    subprocess.run(g + ["commit", "-q", "-m", "laptop"], check=True)
+    subprocess.run(g + ["push", "-q", "origin", "HEAD:main"], check=True, capture_output=True)
+    with pytest.raises(execute.Refused, match="not in step"):
+        execute.tighten(_tighten_order(), root=work, now=lambda: NOW)
+
+
+def test_a_model_refusal_writes_nothing(tmp_path, monkeypatch):
+    work = _repo(tmp_path)
+    original = (work / "config" / "lab.yaml").read_text()
+
+    def refuse(file, data):
+        raise ValueError("no")
+
+    monkeypatch.setattr(execute, "_validate", refuse)
+    with pytest.raises(execute.Refused, match="does not validate"):
+        execute.tighten(_tighten_order(), root=work, now=lambda: NOW)
+    assert (work / "config" / "lab.yaml").read_text() == original
+
+
+def test_the_executor_rechecks_a_tightening_order(tmp_path):
+    for change, why in (({"value": "4"}, "not a tightening the phone may make"),
+                        ({"limit": "ladder.kill_switch"}, "limit is not on the allowlist"),
+                        ({"account": "main"}, "limit is not on the allowlist")):
+        order = dict(_tighten_order(), **change)
+        order["id"] = "d" * 32
+        folder = tmp_path / why.replace(" ", "_")
+        _order(folder, **{k: v for k, v in order.items() if k != "id"})
+        with pytest.raises(execute.Refused, match=why):
+            execute.load_order("d" * 32, folder, fixer_uid=os.getuid())
+
+
+def test_the_controls_list_each_limit_with_its_value(env):
+    status, _, html, = call(env.sock, "GET", "/controls", [(LOGIN, OWNER)])
+    assert status == 200 and "Risk limits (tighten only)" in html
+    for lid in actions.LIMITS:
+        assert f"/action?do=tighten&amp;limit={lid}" in html
