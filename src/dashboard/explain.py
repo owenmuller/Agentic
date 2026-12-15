@@ -274,6 +274,11 @@ HELP: dict[str, str] = {
         "it recommends. It only reads, so a restart is still your button and a code change is reviewed on the "
         "laptop; its text comes from logs that can hold outside content, so it is shown, never acted on. Good "
         "looks like a cause you can confirm from the evidence below."),
+    "investigation_fix": (
+        "When the diagnosis is a code bug, the investigator writes the fix and a test as a branch in its own "
+        "repository, and the full test suite then runs on exactly that change, with no network and no keys, "
+        "between 16:30 and 08:00 ET. Nothing is deployed: you read the change here and approve it later. Good "
+        "looks like a small change, a test that covers it, and the tests passed."),
     "investigation_evidence": (
         "The lines the investigator quoted from logs, the journal or the code to support its diagnosis, with where "
         "each came from, secret-shaped text (webhook tokens, keys) blanked before the model saw it. Good looks "

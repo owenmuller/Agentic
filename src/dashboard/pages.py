@@ -94,6 +94,7 @@ table.stack td[data-label="SPY"]{padding-left:14px;font-size:12px;color:var(--in
 .meter{height:8px;background:var(--grid);border-radius:4px;overflow:hidden;min-width:80px}
 .meter i{display:block;height:100%;border-radius:4px}
 pre{white-space:pre-wrap;font-size:12px;background:var(--page);padding:8px;border-radius:6px;overflow-x:auto}
+pre.diff{white-space:pre;max-height:70vh;overflow:auto}
 form.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end}form.filters label{font-size:12px;color:var(--ink-2)}
 form.filters select,form.filters input{display:block;font:inherit;padding:4px;border-radius:6px;border:1px solid var(--axis);
 background:var(--surface-1);color:var(--ink)}
@@ -413,8 +414,10 @@ def _inbox_item(i: dg.Item, found: dict, waiting: set) -> str:
     if i.key and i.key in waiting:
         out += "<div class='diag'>Investigating: the diagnosis appears here within a few minutes.</div>"
     elif report is not None:
+        fixed = investigations.fix_line(investigations.read_fix(str(report.get("id", ""))))
         out += (f"<div class='diag'>Diagnosis: <a href='/investigation?id={e(report.get('id'))}'>"
-                f"{e(report.get('summary') or 'read the report')}</a></div>")
+                f"{e(report.get('summary') or 'read the report')}</a>"
+                + (f" &middot; {e(fixed)}" if fixed else "") + "</div>")
     elif i.key:
         out += f' <a class="act" href="/action?do=investigate&amp;incident={e(i.key)}">Investigate</a>'
     return out + "</div>"
@@ -1593,10 +1596,15 @@ def investigation(src: views.Sources, q: dict, now: datetime) -> str:
     feed = src.feed()
     report = investigations.read_report(q.get("id", ""))
     if report is None:
-        rows = [[e(_et(str(r.get("finished_at", "")))),
-                 f"<a href='/investigation?id={e(r.get('id'))}'>{e(r.get('title') or r.get('incident'))}</a>",
-                 e(r.get("summary") or r.get("status")), e(f"${float(r.get('cost_usd') or 0):.2f}")]
-                for r in investigations.read_reports(now=now)[:40]]
+        rows = []
+        for r in investigations.read_reports(now=now)[:40]:
+            fx = investigations.read_fix(str(r.get("id", "")))
+            cost = float(r.get("cost_usd") or 0) + float((fx or {}).get("cost_usd") or 0)
+            rows.append([e(_et(str(r.get("finished_at", "")))),
+                         f"<a href='/investigation?id={e(r.get('id'))}'>{e(r.get('title') or r.get('incident'))}</a>",
+                         e(r.get("summary") or r.get("status"))
+                         + (f"<br><span class='muted'>{e(investigations.fix_line(fx))}</span>" if fx else ""),
+                         e(f"${cost:.2f}")])
         body = card("Investigations, last 14 days", table(["When", "Item", "Diagnosis", "Cost"], rows),
                     "investigation_list")
         return layout("/investigation", "Investigations", body, feed, now)
@@ -1625,9 +1633,60 @@ def investigation(src: views.Sources, q: dict, now: datetime) -> str:
              + (f"<p><a href='/action?do=reply&amp;incident={e(report.get('incident'))}'>"
                 "Reply to the investigator</a></p>"
                 if investigations.KEY_RE.match(str(report.get("incident", ""))) else ""))
+    fx = investigations.read_fix(str(report.get("id", "")))
     body = (card("The investigator's report", facts + links, "investigation_report")
+            + (_fix_card(fx) if fx else "")
             + (card("Evidence it read", evidence, "investigation_evidence") if evidence else ""))
     return layout("/investigation", "Investigation", body, feed, now)
+
+
+_SUITE_BADGE = {"passed": "b-good", "failed": "b-bad", "error": "b-bad", "did_not_finish": "b-bad",
+                "could_not_start": "b-bad"}
+
+
+def _fix_card(fx: dict) -> str:
+    """The fix the investigator proposed (step 6b): what it does, what it
+    needs before it may ship, its test suite, and the diff. All of it is the
+    model's or git's text: escaped, never acted on."""
+    status = str(fx.get("status") or "")
+    cost = f"<p class='small muted'>Cost ${float(fx.get('cost_usd') or 0):.2f}.</p>"
+    if status != "proposed":
+        why = fx.get("why") if status == "declined" else fx.get("error")
+        text = investigations.fix_line(fx)
+        return card("Proposed fix", f"<p>{e(text[:1].upper() + text[1:])}.</p>"
+                    + (f"<p>{e(why)}</p>" if why else "") + cost, "investigation_fix")
+    suite = fx.get("suite") or {}
+    files = table(["File", "Added", "Removed"],
+                  [[e(f.get("path")), e(f.get("added") if f.get("added") is not None else "binary"),
+                    e(f.get("removed") if f.get("removed") is not None else "")]
+                   for f in (fx.get("files") or [])[:40] if isinstance(f, dict)])
+    needs = []
+    if fx.get("laptop_review"):
+        needs.append(f"a review on the laptop (it changes {', '.join(fx['laptop_review'][:6])})")
+    if fx.get("golden_pending"):
+        needs.append(f"a golden replay before it ships (it touches {', '.join(fx['golden_pending'][:6])})")
+    failed = "".join(f"<p class='small'><b>{e(f.get('test'))}</b></p><pre>{e(f.get('message'))}</pre>"
+                     for f in (suite.get("failed") or [])[:10] if isinstance(f, dict))
+    tail = (f"<details><summary>The suite's last lines</summary><pre>{e(suite.get('tail'))}</pre></details>"
+            if suite.get("tail") else "")
+    diff = str(fx.get("diff") or "")
+    facts = (
+        f"<dl class='facts'><dt>What it does</dt><dd>{e(fx.get('summary'))}</dd>"
+        f"<dt>Why</dt><dd>{e(fx.get('why'))}</dd>"
+        f"<dt>Its test</dt><dd>{e(fx.get('tests'))}</dd>"
+        f"<dt>Could break</dt><dd>{e(fx.get('risks'))}</dd>"
+        f"<dt>Tests</dt><dd><span class='badge {_SUITE_BADGE.get(str(suite.get('status')), 'b-na')}'>"
+        f"{e(' '.join(str(suite.get('status') or 'waiting').split('_')))}</span> "
+        f"{e(investigations.suite_text(suite))}</dd>"
+        f"<dt>Before it ships</dt><dd>{e('; '.join(needs) if needs else 'your approval of the diff')}</dd>"
+        f"<dt>Branch</dt><dd>{e(fx.get('branch'))} at {e(str(fx.get('commit', ''))[:12])}, on the deployed "
+        f"{e(str(fx.get('base', ''))[:12])}, in the investigator's own repository</dd></dl>")
+    body = (facts + files + failed + tail
+            + f"<details><summary>The change ({diff.count(chr(10))} lines)</summary><pre class='diff'>{e(diff)}</pre>"
+            + ("<p class='small muted'>Cut at 200,000 characters.</p>" if fx.get("diff_cut") else "") + "</details>"
+            + "<p class='small muted'>Nothing here is deployed. Approving a fix comes with the next step (6c); "
+            "until then the laptop reviews it.</p>" + cost)
+    return card("Proposed fix", body, "investigation_fix")
 
 
 def _high_risk_inputs(hidden: str, account: str, button: str) -> str:

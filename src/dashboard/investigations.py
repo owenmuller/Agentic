@@ -124,3 +124,53 @@ def pending(audit: Iterable, reports: Iterable[dict], now: datetime) -> set[str]
             if at is not None and at > since and getattr(a, "id", "") not in answered:
                 out.add(str(getattr(a, "target", "")))
     return out
+
+
+# -- proposed fixes (step 6b): ``<report id>.fix.json`` beside each report --------------------------
+
+def read_fix(report_id: str, folder: Optional[Path] = None) -> Optional[dict]:
+    """The fix the investigator proposed after a report, or None."""
+    if not ID_RE.match(report_id or ""):
+        return None
+    try:
+        fix = json.loads(((folder or REPORTS) / f"{report_id}.fix.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return fix if isinstance(fix, dict) and fix.get("report_id") == report_id else None
+
+
+_FIX_STATUS = {
+    "declined": "no fix proposed: the investigator judged it not a code change",
+    "no_change": "no fix: the attempt changed no file",
+    "refused": "no fix: the attempt was refused by the checks",
+    "failed": "no fix: the attempt failed",
+    "over_budget": "no fix: the day's spending cap was reached",
+}
+
+
+def suite_text(suite: Optional[dict]) -> str:
+    """The test suite's state in plain words."""
+    s = suite or {}
+    status = s.get("status")
+    if status == "waiting":
+        return "the tests wait for the test window (16:30-08:00 ET, or a weekend)"
+    if status == "running":
+        return "the tests are running (about 6 minutes)"
+    if status == "passed":
+        return f"the tests passed ({s.get('tests')} tests, {s.get('skipped') or 0} skipped)"
+    if status == "failed":
+        return f"the tests FAILED ({(s.get('failures') or 0) + (s.get('errors') or 0)} of {s.get('tests')})"
+    if status == "did_not_finish":
+        return "the tests did not finish"
+    if status == "could_not_start":
+        return "the tests could not start"
+    return "the tests could not run"
+
+
+def fix_line(fix: Optional[dict]) -> str:
+    """One short line for the Inbox and the list: what became of the fix."""
+    if not fix:
+        return ""
+    if fix.get("status") == "proposed":
+        return f"fix proposed, {suite_text(fix.get('suite'))}"
+    return _FIX_STATUS.get(str(fix.get("status")), "no fix")

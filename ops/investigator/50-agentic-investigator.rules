@@ -1,0 +1,14 @@
+// The investigator (step 6b). The user `investigator` may, through systemd,
+// do exactly one thing: START one instance of investigator-suite@<40 hex>.service
+// (the full test suite on one proposed fix, as another user with no network).
+// Install: ops/investigator/SETUP.md.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "investigator") {
+        var verb = action.lookup("verb");
+        var unit = action.lookup("unit");
+        if (verb == "start" && /^investigator-suite@[0-9a-f]{40}\.service$/.test(unit)) {
+            return polkit.Result.YES;
+        }
+        return polkit.Result.NO;
+    }
+});

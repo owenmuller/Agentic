@@ -246,7 +246,12 @@ def _imports(path: Path) -> set[str]:
 #: stdlib only, and writes one file under /etc (the owner's login); it reads
 #: no data tree, and importing the project would run code the agentic user
 #: can edit with root's rights.
-NOT_GUARDED = {ROOT / "ops" / "fixer" / "fixer.py", ROOT / "ops" / "dashboard" / "pin_owner.py"}
+#: ops/investigator/suite.py (step 6b) runs the test suite of an agent-written
+#: commit as a systemd DynamicUser, not agentic: ProtectSystem=strict,
+#: ProtectHome=read-only, its one writable path the results folder, no network.
+#: The OS keeps it out of every data tree; the guard keys on agentic's units.
+NOT_GUARDED = {ROOT / "ops" / "fixer" / "fixer.py", ROOT / "ops" / "dashboard" / "pin_owner.py",
+               ROOT / "ops" / "investigator" / "suite.py"}
 
 ENTRY_POINTS = sorted(
     [p for p in (ROOT / "ops").rglob("*.py") if p not in NOT_GUARDED]
@@ -258,6 +263,15 @@ def test_the_unguarded_fixer_cannot_reach_a_data_tree():
     unit = (ROOT / "ops" / "fixer" / "agentic-fixer.service").read_text(encoding="utf-8")
     assert "User=fixer" in unit and "ProtectHome=yes" in unit and "ProtectSystem=strict" in unit
     assert _imports(ROOT / "ops" / "fixer" / "fixer.py") & (set(PACKAGES) | {"datasafety"}) == set()
+
+
+def test_the_unguarded_suite_runner_cannot_write_a_data_tree():
+    unit = (ROOT / "ops" / "investigator" / "investigator-suite@.service").read_text(encoding="utf-8")
+    lines = {ln.strip() for ln in unit.splitlines() if ln.strip() and not ln.lstrip().startswith("#")}
+    assert {"DynamicUser=yes", "ProtectSystem=strict", "ProtectHome=read-only", "PrivateNetwork=yes"} <= lines
+    writable = [ln for ln in lines if ln.startswith("ReadWritePaths=")]
+    assert writable == ["ReadWritePaths=/var/lib/agentic-investigator/suite"]
+    assert not any(ln.startswith(("User=", "Group=")) for ln in lines)
 
 
 def test_the_unguarded_owner_pin_writes_only_under_etc():

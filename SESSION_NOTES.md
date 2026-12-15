@@ -4167,6 +4167,23 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-15 (afternoon) — 6a installed and passed; old logs scrubbed; step 6b (proposed fixes) built
+
+- **6a, verified by the human:** user and groups as designed; folders as expected; the key file 600 root, 134 bytes; fixer re-installed at the new hash; selftest PASSED (12 checks, `claude-sonnet-4-6` served); the replay diagnosed `gap:main:2026-12-15` (FPDS dropped one connection at 15:43 ET and recovered, $0.12); the timer, the path unit and the dashboard active.
+  - SETUP § 4 fixed: the hidden-prompt paste left the key file empty twice (28 bytes). It now uses `nano` and checks mode, length (over 100 bytes) and the key's prefix.
+- **Old logs holding webhook tokens (human: delete them; rotation not now):**
+  - `orchestrator.log.1` and its copy: deleted earlier this session.
+  - A scan of every file under `data/`, `agentic-scratch` and `~/checks` for a webhook URL WITH its token: none.
+  - Two archived user journals still hold tokens (from 2026-10-14, before the redaction deployed): `…00065d92d55f3002.journal` (6 lines) and `…00065dd15c915c6b.journal` (2). They are root's; the command is in the reply.
+- **6b, what was built** (CLAUDE.md § Trade Library, item 13; install SETUP § 9):
+  - After a code-bug diagnosis (medium or high confidence), the model edits files in the investigator's own clone, reset to the deployed commit; code commits `fix/<id>` and pushes it to the investigator's own repository only.
+  - The full suite runs on that commit in `investigator-suite@<commit>`: a DynamicUser, no network, no key, no view of other processes, read-only but its results folder. Polkit lets the investigator start exactly that pattern.
+  - The report page shows the fix card: files, flags (laptop review, golden replay pending), the suite's result and the diff.
+  - Rehearsal on the droplet: the whole suite in an empty environment with a throwaway HOME, 768M: about 6 minutes, green.
+  - Gated on the suite folder: before SETUP § 9a, no fix is attempted.
+- **Readings, flagged:** the agent's code runs only in the suite unit (the design said pytest in the clone); one pass, no test-and-retry; the 16:30-08:00 weekday window; $1.50 and 2 a day; the laptop-review additions (`ops/`, `config/lab.yaml`, the dashboard's actions, web and identity, `pyproject.toml`); CLAUDE.md and SESSION_NOTES never writable by it.
+- **Waiting on the human:** delete the two journal archives; SETUP § 9 (9a-9g). Then 6c (approve and deploy).
+
 ### 2026-12-15 (01:00 ET) — Step 6a: the investigator (diagnose only), built and waiting on its install
 
 - **What it does:**

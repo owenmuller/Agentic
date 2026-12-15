@@ -1,0 +1,50 @@
+# The full test suite on ONE proposed fix (step 6b). %i is the fix's 40-hex
+# commit (the investigator starts it, through one polkit rule, in the deploy
+# window) or "selftest" (the human, at install).
+#
+# The code under test was written by a model, so the unit is built to hold it:
+#   - another user (DynamicUser), not the investigator: it cannot see the
+#     investigator's processes or key (ProtectProc=invisible), nor agentic's;
+#   - no network at all (PrivateNetwork: only its own loopback);
+#   - the file system read-only except the results folder; key files and the
+#     investigator's state hidden.
+# Its name is NOT agentic-*: the data guard treats it as a non-production
+# process. Low priority and killed first under memory pressure: this server
+# has one CPU and 1 GB. Install: ops/investigator/SETUP.md.
+[Unit]
+Description=Investigator: the test suite on proposed fix %i (no network, no keys)
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+SupplementaryGroups=agentic investigator
+ExecStart=/home/agentic/Agentic/.venv/bin/python -I /home/agentic/Agentic/ops/investigator/suite.py %i
+UMask=0027
+TimeoutStartSec=1h30min
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/agentic-investigator/suite
+InaccessiblePaths=-/home/agentic/Agentic/.env -/home/agentic/.config -/home/agentic/.ssh -/etc/agentic-investigator -/etc/agentic-dashboard -/etc/agentic-fixer -/var/lib/agentic-investigator/requests -/var/lib/agentic-investigator/work -/var/lib/agentic-investigator/state.json
+ProtectProc=invisible
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=768M
+MemorySwapMax=0
+OOMScoreAdjust=1000
+CPUWeight=20
+IOWeight=20
+Nice=10
+TasksMax=256

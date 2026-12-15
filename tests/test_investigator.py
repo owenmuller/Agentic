@@ -422,3 +422,255 @@ def test_replay_takes_the_newest_real_fault_card_for_the_install_test(paths):
     assert incident["records"][0]["type"] == "lab-ai-trader-tick" and incident["key"].endswith(":2026-12-03")
     [report] = inv.process(paths, NOW, lambda: Client([reply(tool("report", REPORT, "r"))]), replay=True)
     assert report["request_id"] == "replay" and report["status"] == "done" and report["title"].startswith("(test")
+
+
+# -- step 6b: proposed fixes ---------------------------------------------------------------------
+
+import subprocess  # noqa: E402
+
+suite = _load("suite", ROOT / "ops" / "investigator" / "suite.py")
+FIX_REPORT = {**REPORT, "id": "f" * 32, "incident": KEY, "confidence": "medium", "cause_kind": "code_bug",
+              "recommended_fix": {"kind": "code_change", "detail": "Add, do not subtract.", "files": ["src/mod.py"]}}
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main",
+                           *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def fixpaths(tmp_path):
+    """A server in miniature: the bare repository, the deployed checkout
+    (cloned from it) and the investigator's state folder."""
+    seed = tmp_path / "seed"
+    (seed / "src" / "risk_gate").mkdir(parents=True)
+    (seed / "tests").mkdir()
+    git(seed, "init", "-q")
+    (seed / "src" / "mod.py").write_text("def add(a, b):\n    return a - b\n")
+    (seed / "src" / "helper.py").write_text('SYSTEM = "you are a helper"\n')
+    (seed / "src" / "risk_gate" / "gate.py").write_text("LIMIT = 1\n")
+    (seed / "tests" / "test_mod.py").write_text("from mod import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n")
+    (seed / "tests" / "test_fake_key.py").write_text('KEY = "sk-ant-api03-abcdefghijklmnop"\n')
+    git(seed, "add", "-A")
+    git(seed, "commit", "-q", "-m", "seed")
+    origin = tmp_path / "agentic.git"
+    git(tmp_path, "clone", "-q", "--bare", str(seed), str(origin))
+    deployed = tmp_path / "Agentic"
+    git(tmp_path, "clone", "-q", str(origin), str(deployed))
+    state = tmp_path / "state"
+    (state / "requests").mkdir(parents=True)
+    (state / "reports").mkdir()
+    (state / "suite").mkdir()
+    return inv.Paths(state_dir=state, feed=tmp_path / "feed.json", repo=deployed, roots=(deployed,), origin=origin)
+
+
+def _edits(*extra):
+    return Client([
+        reply(tool("read_file", {"path": "src/mod.py"}, "a")),
+        reply(tool("edit_file", {"path": "src/mod.py", "old_text": "return a - b", "new_text": "return a + b"}, "b"),
+              tool("write_file", {"path": "tests/test_add_zero.py", "content":
+                                  "from mod import add\n\n\ndef test_add_zero():\n    assert add(0, 0) == 0\n"}, "c")),
+        *extra,
+        reply(tool("finish", {"outcome": "proposed", "summary": "Add the numbers instead of subtracting them.",
+                              "why": "add() subtracted.", "tests": "tests/test_add_zero.py", "risks": "None."}, "d"))])
+
+
+def test_writes_stay_in_the_work_tree_and_off_the_owners_files(fixpaths):
+    inv.prepare_work(fixpaths, "fix/aaaaaaaaaaaa", inv._run_long)
+    work = fixpaths.in_work()
+    for bad in (".git/config", "../x.py", "/etc/passwd", ".env", "CLAUDE.md", "SESSION_NOTES.md", "src/a.key",
+                "src/../../x.py", ".gitattributes", "src/__pycache__/x.pyc", "src\\x.py", ""):
+        with pytest.raises(inv.ToolError):
+            inv.resolve_write(work, bad)
+    (fixpaths.work / "link").symlink_to(fixpaths.repo)
+    with pytest.raises(inv.ToolError):
+        inv.resolve_write(work, "link/src/mod.py")
+    assert inv.resolve_write(work, "src/new/thing.py") == fixpaths.work / "src" / "new" / "thing.py"
+
+
+def test_the_write_tools_never_add_a_secret_or_a_live_switch(fixpaths):
+    inv.prepare_work(fixpaths, "fix/aaaaaaaaaaaa", inv._run_long)
+    work = fixpaths.in_work()
+    assert "created" in inv.t_write_file(work, inv._run, "src/new.py", "X = 1\n")
+    for content in ('KEY = "sk-ant-api03-zzzzzzzzzzzzzzzz"\n', "os.environ['PAPER_MODE'] = 'false'\n",
+                    "URL = 'https://discord.com/api/webhooks/1/abcdefTOKEN'\n"):
+        with pytest.raises(inv.ToolError):
+            inv.t_write_file(work, inv._run, "src/new.py", content)
+    assert inv.t_edit_file(work, inv._run, "src/mod.py", "a - b", "a + b") == "edited src/mod.py"
+    with pytest.raises(inv.ToolError, match="0 times"):
+        inv.t_edit_file(work, inv._run, "src/mod.py", "a - b", "x")
+    # a file that already holds a fake key in a test can still be edited, if the edit adds none
+    inv.t_edit_file(work, inv._run, "tests/test_fake_key.py", 'KEY = "', '# a fake key for the test\nKEY = "')
+    with pytest.raises(inv.ToolError):
+        inv.t_edit_file(work, inv._run, "src/mod.py", "a + b", "a + b  # LIVE_TRADING_CONFIRMED")
+    assert set(inv.FIX_HANDLERS) == {t["name"] for t in inv.FIX_TOOLS}
+    assert not {"journal", "unit_status"} & set(inv.FIX_HANDLERS)        # the fix reads code, not the system
+
+
+def test_a_proposed_fix_is_a_branch_in_its_own_repository_never_the_servers(fixpaths):
+    before = git(fixpaths.origin, "for-each-ref")
+    client = _edits()
+    spend = inv.Spend(0.0, cap=inv.FIX_RUN_CAP_USD)
+    fx = inv.propose_fix(client, fixpaths, {"key": KEY}, FIX_REPORT, NOW, spend)
+    assert fx["status"] == "proposed" and fx["branch"] == "fix/ffffffffffff" and fx["suite"] == {"status": "waiting"}
+    assert git(fixpaths.origin, "for-each-ref") == before                  # the server's repository is untouched
+    assert git(fixpaths.repo, "status", "--porcelain") == ""                 # and so is the deployed checkout
+    sha = git(fixpaths.proposals, "rev-parse", "refs/heads/fix/ffffffffffff").strip()
+    assert sha == fx["commit"] and git(fixpaths.proposals, "rev-parse", f"{sha}^").strip() == fx["base"]
+    assert fx["base"] == git(fixpaths.repo, "rev-parse", "HEAD").strip()
+    assert git(fixpaths.proposals, "log", "-1", "--format=%an <%ae>", sha).strip() == \
+        "Agentic investigator <investigator@agentic.invalid>"
+    assert "+    return a + b" in fx["diff"] and fx["tests_changed"] is True
+    assert {f["path"] for f in fx["files"]} == {"src/mod.py", "tests/test_add_zero.py"}
+    assert fx["laptop_review"] == [] and fx["golden_pending"] == []
+    first = client.calls[0]
+    assert [t["name"] for t in first["tools"]][-1] == "finish" and "tool_choice" not in first
+    assert "<diagnosis>" in first["messages"][0]["content"][0]["text"] and spend.calls == 3
+
+
+def test_the_suite_runs_the_exact_commit_and_tells_pass_from_fail(fixpaths, tmp_path):
+    fx = inv.propose_fix(_edits(), fixpaths, {"key": KEY}, FIX_REPORT, NOW, inv.Spend(0.0, cap=1.5))
+    good = suite.run_suite(fx["commit"], tmp_path / "s1", proposals=fixpaths.proposals, python=Path(sys.executable))
+    assert good["status"] == "passed" and good["tests"] == 2 and good["failures"] == 0 and good["sha"] == fx["commit"]
+    bad = suite.run_suite(fx["base"], tmp_path / "s2", proposals=fixpaths.proposals, python=Path(sys.executable))
+    assert bad["status"] == "failed" and bad["failures"] == 1 and "test_add" in bad["failed"][0]["test"]
+    with pytest.raises(RuntimeError):
+        suite.run_suite("0" * 40, tmp_path / "s3", proposals=fixpaths.proposals, python=Path(sys.executable))
+
+
+def test_declined_and_empty_fixes_leave_nothing(fixpaths):
+    client = Client([reply(tool("edit_file", {"path": "src/mod.py", "old_text": "a - b", "new_text": "a * b"}, "a")),
+                     reply(tool("finish", {"outcome": "declined", "summary": "", "why": "It is the data source.",
+                                           "tests": "", "risks": ""}, "b"))])
+    fx = inv.propose_fix(client, fixpaths, {"key": KEY}, FIX_REPORT, NOW, inv.Spend(0.0))
+    assert fx["status"] == "declined" and fx["why"] == "It is the data source." and "commit" not in fx
+    assert git(fixpaths.work, "status", "--porcelain") == "" and not fixpaths.proposals.exists()
+    nothing = Client([reply(tool("finish", {"outcome": "proposed", "summary": "s", "why": "w", "tests": "t",
+                                            "risks": "r"}, "a"))])
+    assert inv.propose_fix(nothing, fixpaths, {"key": KEY}, FIX_REPORT, NOW, inv.Spend(0.0))["status"] == "no_change"
+
+
+def test_protected_and_prompt_files_are_flagged(fixpaths):
+    client = Client([reply(tool("edit_file", {"path": "src/risk_gate/gate.py", "old_text": "LIMIT = 1",
+                                              "new_text": "LIMIT = 1  # unchanged value"}, "a"),
+                           tool("edit_file", {"path": "src/helper.py", "old_text": "a helper",
+                                              "new_text": "a careful helper"}, "b")),
+                     reply(tool("finish", {"outcome": "proposed", "summary": "s", "why": "w", "tests": "none",
+                                           "risks": "r"}, "c"))])
+    fx = inv.propose_fix(client, fixpaths, {"key": KEY}, FIX_REPORT, NOW, inv.Spend(0.0))
+    assert fx["laptop_review"] == ["src/risk_gate/gate.py"] and fx["golden_pending"] == ["src/helper.py"]
+    assert inv._starts("ops/fixer/fixer.py", inv.LAPTOP_ONLY) and inv._starts("CLAUDE.md", inv.LAPTOP_ONLY)
+    assert not inv._starts("src/execution_notes.py", inv.LAPTOP_ONLY)
+
+
+def test_a_deploy_that_was_not_pushed_is_a_failed_fix(fixpaths):
+    (fixpaths.repo / "x.txt").write_text("x")
+    git(fixpaths.repo, "add", "x.txt")
+    git(fixpaths.repo, "commit", "-q", "-m", "local only")
+    fx = inv.propose_fix(Client([]), fixpaths, {"key": KEY}, FIX_REPORT, NOW, inv.Spend(0.0))
+    assert fx["status"] == "failed" and "not in the server's repository" in fx["error"] and fx["cost_usd"] == 0
+
+
+def test_the_suite_waits_for_the_window_runs_one_at_a_time_and_reports(fixpaths):
+    assert not inv.suite_window(datetime(2026, 12, 15, 17, 0, tzinfo=timezone.utc))      # 12:00 ET, a Tuesday
+    assert inv.suite_window(datetime(2026, 12, 15, 21, 45, tzinfo=timezone.utc))         # 16:45 ET
+    assert inv.suite_window(datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc))          # 07:00 ET
+    assert inv.suite_window(datetime(2026, 12, 19, 17, 0, tzinfo=timezone.utc))          # Saturday noon
+    for i, c in enumerate("ab"):
+        (fixpaths.reports / f"{c * 32}.fix.json").write_text(json.dumps({
+            "report_id": c * 32, "status": "proposed", "commit": c * 40, "written_at": f"2026-12-15T1{i}:00:00",
+            "suite": {"status": "waiting"}}))
+    calls = []
+    run = lambda cmd, env: (calls.append(cmd), (0, ""))[1]                     # noqa: E731
+    noon, evening = datetime(2026, 12, 15, 17, 0, tzinfo=timezone.utc), datetime(2026, 12, 15, 21, 45, tzinfo=timezone.utc)
+    inv.tend_suites(fixpaths, noon, run)
+    assert calls == []
+    inv.tend_suites(fixpaths, evening, run)
+    inv.tend_suites(fixpaths, evening, run)                                    # one runs: the other waits
+    assert calls == [["systemctl", "start", "--no-block", f"investigator-suite@{'a' * 40}.service"]]
+    (fixpaths.suite / f"{'a' * 40}.json").write_text(json.dumps({
+        "sha": "a" * 40, "status": "failed", "tests": 9, "failures": 1, "errors": 0, "skipped": 0,
+        "failed": [{"test": "t::x", "message": "boom https://discord.com/api/webhooks/1/SECRET"}], "tail": "..."}))
+    inv.tend_suites(fixpaths, evening, run)
+    done = json.loads((fixpaths.reports / f"{'a' * 32}.fix.json").read_text())["suite"]
+    assert done["status"] == "failed" and "SECRET" not in json.dumps(done)
+    assert calls[-1][-1] == f"investigator-suite@{'b' * 40}.service"
+    inv.tend_suites(fixpaths, evening + timedelta(hours=2), run)
+    assert json.loads((fixpaths.reports / f"{'b' * 32}.fix.json").read_text())["suite"]["status"] == "did_not_finish"
+    assert investigations.fix_line(json.loads((fixpaths.reports / f"{'a' * 32}.fix.json").read_text())) == \
+        "fix proposed, the tests FAILED (1 of 9)"
+
+
+def test_a_code_change_diagnosis_gets_one_capped_fix_attempt(paths, monkeypatch):
+    seen = []
+
+    def fake(client, p, incident, report, now, spend, **kw):
+        seen.append((report["id"], spend.cap))
+        return {"report_id": report["id"], "status": "declined", "cost_usd": 0.0, "branch": "fix/x"}
+
+    monkeypatch.setattr(inv, "propose_fix", fake)
+    code = {**REPORT, "recommended_fix": {"kind": "code_change", "detail": "d", "files": []}}
+    rid0 = "9" * 32                                   # before SETUP 9a made the suite folder: no fix at all
+    paths.feed.write_text(json.dumps(failed_unit_feed()))
+    (paths.requests / f"{rid0}.json").write_text(json.dumps({"id": rid0, "kind": "investigate", "incident": KEY}))
+    inv.process(paths, NOW, lambda: Client([reply(tool("report", code, "q"))]))
+    assert seen == []
+    paths.suite.mkdir()
+    (paths.state_dir / "state.json").unlink()
+    low = {**code, "confidence": "low"}
+    feed = {"units": {"system": [{"Id": f"agentic-u{i}.service", "LoadState": "loaded", "ActiveState": "failed",
+                                  "Result": "exit-code"} for i in range(4)]}}
+    paths.feed.write_text(json.dumps(feed))
+    factory = lambda: Client([reply(tool("report", r, f"r{i}")) for i, r in enumerate((low, code, code, code))])  # noqa: E731
+    inv.process(paths, NOW, factory)
+    reports = inv.process(paths, NOW + timedelta(minutes=30), factory)
+    assert len(reports) == 4 and len(seen) == inv.FIXES_PER_DAY == 2
+    assert all(cap == inv.FIX_RUN_CAP_USD for _, cap in seen)
+    assert all((paths.reports / f"{rid}.fix.json").exists() for rid, _ in seen)
+    assert json.loads((paths.state_dir / "state.json").read_text())["fixes"]["2026-12-14"] == 2
+    monkeypatch.setattr(inv, "FIXES_PER_DAY", 10)
+    paths.feed.write_text(json.dumps({**feed, "alerts": [
+        {"at": "2026-12-14T19:00:00+00:00", "source": "ai-trader", "channel": "urgent", "level": "urgent",
+         "type": "lab-ai-trader-tick", "title": "AI trader: a trading cycle failed", "delivered": True}]}))
+    [replayed] = inv.process(paths, NOW + timedelta(hours=1), lambda: Client([reply(tool("report", code, "z"))]),
+                             replay=True)
+    assert replayed["request_id"] == "replay" and len(seen) == 2              # the install test never writes a fix
+
+
+def test_the_report_page_shows_the_fix_escaped(tmp_path, monkeypatch):
+    monkeypatch.setattr(investigations, "REPORTS", tmp_path)
+    rid = "e" * 32
+    (tmp_path / f"{rid}.json").write_text(json.dumps({
+        "id": rid, "incident": KEY, "title": "weekly failed", "status": "done", "finished_at": NOW.isoformat(),
+        "summary": "s", "diagnosis": "d", "confidence": "high", "cause_kind": "code_bug", "cost_usd": 0.2,
+        "recommended_fix": {"kind": "code_change", "detail": "fix", "files": []}, "evidence": []}))
+    (tmp_path / f"{rid}.fix.json").write_text(json.dumps({
+        "report_id": rid, "status": "proposed", "branch": "fix/eeeeeeeeeeee", "commit": "c" * 40, "base": "b" * 40,
+        "summary": "<b>add</b>", "why": "w", "tests": "t", "risks": "r", "cost_usd": 0.4,
+        "files": [{"path": "src/risk_gate/gate.py", "added": 1, "removed": 1}],
+        "laptop_review": ["src/risk_gate/gate.py"], "golden_pending": [], "tests_changed": False,
+        "diff": "+<script>x</script>\n", "suite": {"status": "passed", "tests": 2542, "skipped": 13}}))
+    src = NS(feed=lambda: {}, root=tmp_path)
+    html = pages.investigation(src, {"id": rid}, NOW)
+    assert "Proposed fix" in html and "&lt;b&gt;add" in html and "<script>x" not in html and "&lt;script&gt;" in html
+    assert "review on the laptop" in html and "the tests passed (2542 tests, 13 skipped)" in html
+    assert "fix/eeeeeeeeeeee" in html and "Nothing here is deployed" in html
+    listing = pages.investigation(src, {}, NOW)
+    assert "$0.60" in listing and "fix proposed, the tests passed" in listing
+    item = dg.Item("agentic-weekly.service failed (exit-code)", "/health", key=KEY)
+    assert "fix proposed" in pages._inbox_item(item, {KEY: {"id": rid, "summary": "s"}}, set())
+
+
+def test_the_suite_unit_holds_untrusted_code():
+    unit = (ROOT / "ops" / "investigator" / "investigator-suite@.service").read_text()
+    for line in ("DynamicUser=yes", "PrivateNetwork=yes", "ProtectProc=invisible", "ProtectSystem=strict",
+                 "ProtectHome=read-only", "ReadWritePaths=/var/lib/agentic-investigator/suite", "NoNewPrivileges=yes",
+                 "OOMScoreAdjust=1000"):
+        assert line in unit.splitlines(), line
+    assert "EnvironmentFile" not in unit and "/etc/agentic-investigator" in unit and "suite.py %i" in unit
+    rules = (ROOT / "ops" / "investigator" / "50-agentic-investigator.rules").read_text()
+    pattern = re.search(r"/(\^investigator-suite@.*?)/", rules).group(1)
+    assert re.fullmatch(pattern, f"investigator-suite@{'a' * 40}.service")
+    for bad in ("investigator-suite@selftest.service", f"agentic-action@{'a' * 32}.service", "agentic-paper.service"):
+        assert not re.fullmatch(pattern, bad)
+    assert '"start"' in rules and "restart" not in rules and "stop" not in rules
