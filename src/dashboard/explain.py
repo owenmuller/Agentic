@@ -235,6 +235,14 @@ HELP: dict[str, str] = {
     "guide_experiments": (
         "The three questions this whole system is asking. Every account and report exists to answer one of them. "
         "Good looks like knowing which question a number answers before reading it."),
+    "whoami": (
+        "The Tailscale identity this request carried, exactly as the dashboard received it, and whether it is "
+        "the owner pinned on the server. The buttons will act only for that owner, through Tailscale. Good looks "
+        "like one login, yours, reached through the Unix socket."),
+    "whoami_test": (
+        "Tailscale adds your login to every request, and it must remove any login header your device sent "
+        "itself, or anyone on the tailnet could claim to be you. This page shows every value that arrived. Good "
+        "looks like a request carrying a made-up login still showing only yours."),
     "more": (
         "Every tab the phone's bottom bar does not carry, each with the question it answers. The bottom bar keeps "
         "the three you need most: the Digest, the trades and the experiments. Good looks like finding any figure "

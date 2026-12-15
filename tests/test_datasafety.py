@@ -242,7 +242,11 @@ def _imports(path: Path) -> set[str]:
 #: from a root-owned copy, stdlib only, with ProtectHome=yes: the OS keeps it
 #: out of every data tree, so the guard has nothing to guard (and importing the
 #: project would make the privileged job run code the agentic user can edit).
-NOT_GUARDED = {ROOT / "ops" / "fixer" / "fixer.py"}
+#: ops/dashboard/pin_owner.py (step 5a) is run once by the human as root,
+#: stdlib only, and writes one file under /etc (the owner's login); it reads
+#: no data tree, and importing the project would run code the agentic user
+#: can edit with root's rights.
+NOT_GUARDED = {ROOT / "ops" / "fixer" / "fixer.py", ROOT / "ops" / "dashboard" / "pin_owner.py"}
 
 ENTRY_POINTS = sorted(
     [p for p in (ROOT / "ops").rglob("*.py") if p not in NOT_GUARDED]
@@ -254,6 +258,12 @@ def test_the_unguarded_fixer_cannot_reach_a_data_tree():
     unit = (ROOT / "ops" / "fixer" / "agentic-fixer.service").read_text(encoding="utf-8")
     assert "User=fixer" in unit and "ProtectHome=yes" in unit and "ProtectSystem=strict" in unit
     assert _imports(ROOT / "ops" / "fixer" / "fixer.py") & (set(PACKAGES) | {"datasafety"}) == set()
+
+
+def test_the_unguarded_owner_pin_writes_only_under_etc():
+    text = (ROOT / "ops" / "dashboard" / "pin_owner.py").read_text(encoding="utf-8")
+    assert _imports(ROOT / "ops" / "dashboard" / "pin_owner.py") & (set(PACKAGES) | {"datasafety"}) == set()
+    assert 'OWNER = Path("/etc/agentic-dashboard/owner")' in text and text.count("write_text") == 1
 
 
 @pytest.mark.parametrize("path", ENTRY_POINTS, ids=lambda p: str(p.relative_to(ROOT)))

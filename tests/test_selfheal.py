@@ -385,4 +385,44 @@ def test_the_fixer_is_stdlib_only():
     imported = {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | {
         a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert imported <= {"__future__", "json", "subprocess", "sys", "dataclasses", "datetime", "pathlib", "typing",
-                        "zoneinfo"}
+                        "zoneinfo", "base64", "hashlib", "hmac", "re", "struct"}
+
+
+# -- the authenticator (step 5a) ---------------------------------------------------------------
+
+RFC_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"      # base32 of b"12345678901234567890" (RFC 6238, SHA-1)
+
+
+@pytest.mark.parametrize("at,code", [(59, "287082"), (1111111109, "081804"), (1234567890, "005924"),
+                                     (2000000000, "279037")])
+def test_the_authenticator_matches_rfc_6238(at, code):
+    assert fixer.totp_at(RFC_SECRET, at // 30) == code
+    assert fixer.totp_match(RFC_SECRET, code, at) == at // 30
+
+
+def test_a_code_is_good_for_one_step_either_side_and_only_once():
+    at = 1234567890
+    now = fixer.totp_at(RFC_SECRET, at // 30)
+    assert fixer.totp_match(RFC_SECRET, now, at + 30) == at // 30          # the phone's clock a step behind
+    assert fixer.totp_match(RFC_SECRET, now, at - 30) == at // 30          # or ahead
+    assert fixer.totp_match(RFC_SECRET, now, at + 61) is None             # two steps: too late
+    assert fixer.totp_match(RFC_SECRET, now, at, used=[at // 30]) is None  # spent
+    for bad in ("", "12345", "1234567", "12345a", " 005924", None):
+        assert fixer.totp_match(RFC_SECRET, bad, at) is None
+
+
+def test_the_code_check_reads_the_fixers_key_and_says_so_when_it_cannot(tmp_path):
+    key = tmp_path / "totp.key"
+    assert fixer.totp_check("005924", 1234567890, key)[0] == 2
+    key.write_text(RFC_SECRET + "\n", encoding="ascii")
+    assert fixer.totp_check("005924", 1234567890, key) == (0, "ok: the code matches")
+    assert fixer.totp_check("005925", 1234567890, key)[0] == 1
+
+
+def test_the_enrolment_never_replaces_a_key_and_leaves_it_to_the_fixer_alone():
+    script = (ROOT / "ops" / "fixer" / "totp_enroll.sh").read_text(encoding="utf-8")
+    assert 'if [ -e "$K" ]; then' in script and "not replaced" in script
+    assert "install -d -m 0700 -o fixer -g fixer /etc/agentic-fixer" in script
+    assert 'chown fixer:fixer "$K"' in script and 'chmod 0400 "$K"' in script and "umask 077" in script
+    assert "os.urandom(20)" in script
+    assert fixer.TOTP_KEY == Path("/etc/agentic-fixer/totp.key")

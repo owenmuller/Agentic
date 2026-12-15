@@ -1,12 +1,15 @@
 # The READ-ONLY dashboard's web process (human ruling 2026-12-09). Runs as its
 # own user `dashboard` (no login, no keys, in group agentic for read access),
-# binds to 127.0.0.1:8050 only; Tailscale serves it to the tailnet (no port is
+# listens on the Unix socket /run/dashboard/web.sock only (step 5a, ruling
+# 2026-12-10 item 8: only tailscaled, as root, and this user can open it, so
+# the Tailscale identity headers on it are Tailscale's alone); Tailscale serves it
+# to the tailnet with `tailscale serve unix:/run/dashboard/web.sock` (no port is
 # opened). NOT named agentic-*: the data guard treats it as a non-production
 # process and refuses any write into a marked tree; on top of that this unit
 # sees /home only as the read-only directories bound below, never the .env
 # file or ~/.config/agentic (the Robinhood grant). Install: ops/dashboard/SETUP.md.
 [Unit]
-Description=Trading dashboard (read-only, localhost only)
+Description=Trading dashboard (read-only, Unix socket only)
 After=network.target
 
 [Service]
@@ -19,10 +22,13 @@ Environment=PYTHONIOENCODING=utf-8
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONPATH=/home/agentic/Agentic/src
-ExecStart=/home/agentic/Agentic/.venv/bin/python -m dashboard serve --host 127.0.0.1 --port 8050 --root /home/agentic/Agentic --feed /home/agentic/dashboard-feed/feed.json
+ExecStart=/home/agentic/Agentic/.venv/bin/python -m dashboard serve --unix /run/dashboard/web.sock --root /home/agentic/Agentic --feed /home/agentic/dashboard-feed/feed.json
 Restart=on-failure
 RestartSec=10
 MemoryMax=256M
+# the socket's directory: dashboard:dashboard 0750, removed whenever the unit stops
+RuntimeDirectory=dashboard
+RuntimeDirectoryMode=0750
 # -- filesystem: everything read-only; /home is an empty tmpfs with only these bound in
 ProtectSystem=strict
 ProtectHome=tmpfs
@@ -47,10 +53,9 @@ RestrictNamespaces=true
 RestrictRealtime=true
 SystemCallArchitectures=native
 UMask=0077
-# -- network: loopback only, in and out
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# -- network: none; the Unix socket is its only way in
+RestrictAddressFamilies=AF_UNIX
 IPAddressDeny=any
-IPAddressAllow=localhost
 
 [Install]
 WantedBy=multi-user.target

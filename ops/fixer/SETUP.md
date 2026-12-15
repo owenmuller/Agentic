@@ -28,9 +28,9 @@ it is below 1000).
 ```powershell
 ssh root@137.184.59.200 'install -d -m 0755 /usr/local/lib/agentic-fixer && install -m 0644 -o root -g root /home/agentic/Agentic/ops/fixer/fixer.py /usr/local/lib/agentic-fixer/fixer.py && ls -l /usr/local/lib/agentic-fixer/fixer.py && sha256sum /usr/local/lib/agentic-fixer/fixer.py'
 ```
-Prints: `-rw-r--r-- 1 root root 6707 ... /usr/local/lib/agentic-fixer/fixer.py` and
-`63c9c5584296cf0dc926e2586dcfda2ef7e65842d3794a81258174af8ad10c8a  /usr/local/lib/agentic-fixer/fixer.py`
-(the hash of `ops/fixer/fixer.py` at commit eea81b9).
+Prints: `-rw-r--r-- 1 root root 9273 ... /usr/local/lib/agentic-fixer/fixer.py` and
+`d225804d7072555e7f0e36f60ba18ed0e19194e21647b60c68ab86ce58048a8a  /usr/local/lib/agentic-fixer/fixer.py`
+(the hash of `ops/fixer/fixer.py` since step 5a, which added the code check).
 
 ## 3. The polkit rule: restart on the six units, nothing else
 
@@ -93,8 +93,47 @@ unit names and times only).
 When `ops/fixer/fixer.py` changes in a later commit, repeat step 2: the job
 runs the installed copy, never the checkout.
 
+## 7. The authenticator (step 5a, ruling 2026-12-10 item 9)
+
+High-risk buttons (step 5c) will ask for a 6-digit code from an authenticator
+app. The secret is the fixer's alone: `/etc/agentic-fixer/totp.key`, readable
+by `fixer` only, so the web (and anything that breaks into it) cannot forge
+a code. First re-install the fixer (step 2: it now carries the code check),
+then:
+
+```powershell
+ssh root@137.184.59.200 'install -m 0755 -o root -g root /home/agentic/Agentic/ops/fixer/totp_enroll.sh /usr/local/lib/agentic-fixer/totp_enroll.sh && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qrencode >/dev/null && /usr/local/lib/agentic-fixer/totp_enroll.sh'
+```
+
+Prints a QR code, `setup key:` and 32 letters and digits, the account line,
+and "shown once". Scan the QR code with the authenticator app (or choose
+"enter a setup key" and type it: time-based). **Do not paste this output
+anywhere, the agent included.** Then clear the window (`cls`). Run again, it
+refuses: `refused: a key already exists`.
+
+## 8. Check a code, and that nobody else can read the secret
+
+With the app's current code in place of 123456:
+
+```powershell
+ssh root@137.184.59.200 'runuser -u fixer -- python3 -I /usr/local/lib/agentic-fixer/fixer.py totp-check 123456; echo exit=$?'
+```
+
+Prints `ok: the code matches` and `exit=0`. A wrong code (`000000`) prints
+`wrong code ...` and `exit=1`.
+
+The refusal test: the web's user and the agentic user cannot read it.
+
+```powershell
+ssh root@137.184.59.200 'runuser -u dashboard -- cat /etc/agentic-fixer/totp.key; echo exit=$?; runuser -u agentic -- cat /etc/agentic-fixer/totp.key; echo exit=$?; ls -ld /etc/agentic-fixer; ls -l /etc/agentic-fixer'
+```
+
+Prints `Permission denied` and `exit=1` twice, then
+`drwx------ 2 fixer fixer ... /etc/agentic-fixer` and
+`-r-------- 1 fixer fixer 33 ... totp.key`.
+
 ## Remove
 
 ```powershell
-ssh root@137.184.59.200 'systemctl disable --now agentic-fixer.timer; rm -f /etc/systemd/system/agentic-fixer.service /etc/systemd/system/agentic-fixer.timer /etc/polkit-1/rules.d/50-agentic-fixer.rules; systemctl daemon-reload; rm -rf /usr/local/lib/agentic-fixer /var/lib/agentic-fixer; userdel fixer'
+ssh root@137.184.59.200 'systemctl disable --now agentic-fixer.timer; rm -f /etc/systemd/system/agentic-fixer.service /etc/systemd/system/agentic-fixer.timer /etc/polkit-1/rules.d/50-agentic-fixer.rules; systemctl daemon-reload; rm -rf /usr/local/lib/agentic-fixer /var/lib/agentic-fixer /etc/agentic-fixer; userdel fixer'
 ```

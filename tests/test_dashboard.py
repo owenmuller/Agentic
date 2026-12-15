@@ -28,13 +28,15 @@ import pytest
 import datasafety
 from dashboard import feed as feed_mod
 from dashboard import digest as dg
+from dashboard import identity as identity_mod
 from dashboard import pages, svg, views, web
 from lab import goals
 from lab import scoreboard as board_mod
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py", "digest.py", "explain.py", "experiments.py", "letter.py")
+WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py", "digest.py", "explain.py", "experiments.py", "letter.py",
+               "identity.py")
 
 FAKE_WEBHOOK = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyzABCDEF0123456789"
 FAKE_ANTHROPIC = "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE"
@@ -224,7 +226,7 @@ def test_every_page_renders(server, path):
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
-@pytest.mark.parametrize("path", ["/", "/trades", "/halt", "/resume"])
+@pytest.mark.parametrize("path", ["/", "/trades", "/halt", "/resume", "/whoami"])
 def test_every_method_but_get_and_head_is_refused(server, method, path):
     status, _ = _get(server, path, method)
     assert status == 405
@@ -340,7 +342,8 @@ def test_the_web_unit_cannot_see_the_env_file_or_the_oauth_grant():
     unit = (ROOT / "ops" / "dashboard" / "trading-dashboard.service").read_text(encoding="utf-8")
     assert "User=dashboard" in unit and "ProtectHome=tmpfs" in unit and "ProtectSystem=strict" in unit
     assert "/home/agentic/Agentic/.env" in unit and "/home/agentic/.config/agentic" in unit
-    assert "IPAddressDeny=any" in unit and "--host 127.0.0.1" in unit
+    assert "IPAddressDeny=any" in unit and "--unix /run/dashboard/web.sock" in unit and "--host" not in unit
+    assert "RestrictAddressFamilies=AF_UNIX\n" in unit and "RuntimeDirectoryMode=0750" in unit and "IPAddressAllow" not in unit
     bound = next(line for line in unit.splitlines() if line.startswith("BindReadOnlyPaths="))
     assert ".env" not in bound and ".config" not in bound and "/home/agentic/Agentic " not in bound + " "
     assert "EnvironmentFile" not in unit
@@ -1228,3 +1231,128 @@ def test_the_home_kill_switch_table_stacks_on_a_phone(server):
     status, html = _get(server, "/home")
     assert status == 200
     assert '<table class="stack">' in html and 'data-label="Trips at"' in html
+
+
+# -- step 5a: the Unix socket and the identity probe -----------------------------------------
+
+def _unix_get(sock: str, path: str, headers: list[tuple[str, str]] = (), method: str = "GET") -> tuple[int, str]:
+    import http.client
+    import socket as socket_mod
+
+    class Conn(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket_mod.socket(socket_mod.AF_UNIX, socket_mod.SOCK_STREAM)
+            self.sock.settimeout(20)
+            self.sock.connect(sock)
+
+    conn = Conn("dashboard")
+    conn.putrequest(method, path)
+    for name, value in headers:
+        conn.putheader(name, value)
+    conn.endheaders()
+    response = conn.getresponse()
+    body = response.read().decode("utf-8")
+    conn.close()
+    return response.status, body
+
+
+@pytest.fixture
+def unix_server(site, monkeypatch):
+    import tempfile
+
+    sources, _ = site
+    monkeypatch.setattr(web, "CLOCK", lambda: datetime(DAYS[-1].year, DAYS[-1].month, DAYS[-1].day, 19, 0,
+                                                       tzinfo=timezone.utc))
+    folder = Path(tempfile.mkdtemp(prefix="dash", dir="/tmp"))       # a socket path must stay under 108 bytes
+    owner = folder / "owner"
+    owner.write_text("owner@example.com\n", encoding="utf-8")
+    sock = folder / "web.sock"
+    srv = web.make_unix_server(sources, sock, owner_file=owner)
+    import threading
+
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield str(sock), owner
+    srv.shutdown()
+    srv.server_close()
+    import shutil
+
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+LOGIN = "Tailscale-User-Login"
+
+
+def test_the_owner_through_the_socket_is_the_owner(unix_server):
+    sock, _ = unix_server
+    status, html = _unix_get(sock, "/whoami", [(LOGIN, "owner@example.com"), ("Tailscale-User-Name", "Owner")])
+    assert status == 200 and "b-good" in html and "pinned owner&#x27;s, through Tailscale" in html
+    assert "Login header (1)" in html and "the Unix socket" in html
+    status, text = _unix_get(sock, "/whoami?format=text", [(LOGIN, "owner@example.com")])
+    assert status == 200 and text.startswith("verdict: OWNER\n") and "login values (1): owner@example.com" in text
+
+
+def test_a_forged_header_that_got_through_shows_itself_and_fails(unix_server):
+    sock, _ = unix_server
+    # what the page would see if tailscale serve passed the client's header on beside its own
+    status, html = _unix_get(sock, "/whoami", [(LOGIN, "forged@example.com"), (LOGIN, "owner@example.com")])
+    assert status == 200 and "b-bad" in html and "forged-header test FAILS" in html
+    assert "forged@example.com | owner@example.com" in html and "Login header (2)" in html
+
+
+@pytest.mark.parametrize("headers,why", [
+    ([], "carries no Tailscale login"),
+    ([(LOGIN, "someone@example.com")], "someone other than the pinned owner"),
+    ([(LOGIN, "<script>alert(1)</script>")], "someone other than the pinned owner"),
+])
+def test_no_login_or_another_login_is_not_trusted(unix_server, headers, why):
+    sock, _ = unix_server
+    status, html = _unix_get(sock, "/whoami", headers)
+    assert status == 200 and "b-bad" in html and why in html
+    assert "<script>alert(1)</script>" not in html
+
+
+def test_without_a_pinned_owner_nobody_is_trusted(unix_server):
+    sock, owner = unix_server
+    owner.unlink()
+    _, text = _unix_get(sock, "/whoami?format=text", [(LOGIN, "owner@example.com")])
+    assert text.startswith("verdict: NOT TRUSTED\n") and "not pinned" in text
+
+
+def test_the_same_headers_over_the_localhost_port_are_never_trusted(server):
+    request = urllib.request.Request(server + "/whoami?format=text", headers={LOGIN: "owner@example.com"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        text = response.read().decode("utf-8")
+    assert text.startswith("verdict: NOT TRUSTED\n") and "localhost port" in text
+
+
+def test_the_socket_serves_the_pages_read_only(unix_server):
+    sock, _ = unix_server
+    assert _unix_get(sock, "/home")[0] == 200
+    assert _unix_get(sock, "/whoami", method="POST")[0] == 405
+    assert _unix_get(sock, "/.env")[0] == 404
+
+
+def test_the_socket_path_must_be_absolute(site):
+    sources, _ = site
+    with pytest.raises(ValueError):
+        web.make_unix_server(sources, Path("web.sock"))
+
+
+def _pin_owner():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pin_owner", ROOT / "ops" / "dashboard" / "pin_owner.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_owner_is_the_servers_own_tailscale_user_and_a_tagged_server_has_none():
+    pin = _pin_owner()
+    status = {"Self": {"UserID": 7, "Tags": None}, "User": {"7": {"LoginName": "owner@example.com"}}}
+    assert pin.owner_login(status) == "owner@example.com"
+    with pytest.raises(SystemExit, match="tagged"):
+        pin.owner_login({"Self": {"UserID": 7, "Tags": ["tag:server"]}, "User": status["User"]})
+    with pytest.raises(SystemExit, match="no login"):
+        pin.owner_login({"Self": {"UserID": 8}, "User": status["User"]})
+    assert pin.OWNER == identity_mod.OWNER_FILE

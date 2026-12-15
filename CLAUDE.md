@@ -518,7 +518,7 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
 ## Read-Only Dashboard (human ruling 2026-12-09)
 
 - **Strictly read-only.** No route places, halts, resumes, edits config or writes a data file.
-  - The web answers GET and HEAD on thirteen pages: Digest (the landing page, `/`), Guide (`/guide`), Experiments (`/experiments`), Home (`/home`), Report card, Plan, Trades, a case file (`/case?id=<folder>`, ruling 2026-12-10), Returns, Momentum, Learning, Health and More (`/more`, the phone's fourth tab). One read-only JSON probe, `/api/digest` (when the feed was written, the red count), serves live updates (ruling 2026-12-10, item 16). Every other method is 405. No file is served by path.
+  - The web answers GET and HEAD on thirteen pages: Digest (the landing page, `/`), Guide (`/guide`), Experiments (`/experiments`), Home (`/home`), Report card, Plan, Trades, a case file (`/case?id=<folder>`, ruling 2026-12-10), Returns, Momentum, Learning, Health and More (`/more`, the phone's fourth tab). One read-only JSON probe, `/api/digest` (when the feed was written, the red count), serves live updates (ruling 2026-12-10, item 16). One read-only identity probe, `/whoami` (step 5a), shows the Tailscale identity a request carried. Every other method is 405. No file is served by path.
   - Query parameters are whitelisted by name and shape.
   - No web module opens a file to write or imports a broker. Tests: `tests/test_dashboard.py`.
 - **Two processes, split by privilege** (`src/dashboard/`):
@@ -529,7 +529,7 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
   - **The web** (`python -m dashboard serve`) runs in system unit `trading-dashboard.service` (`ops/dashboard/`).
     - It runs as user `dashboard`, with group agentic for reads. Its name is NOT `agentic-*`, so the guard refuses its writes.
     - The unit holds no keys and sees no `.env` or OAuth grant: `ProtectHome=tmpfs` binds only src, .venv, config, data-lab and the feed directory, read-only.
-    - It binds 127.0.0.1:8050 only (the code refuses any other address), with IPAddressDeny=any except localhost and MemoryMax 256M.
+    - It listens only on the Unix socket `/run/dashboard/web.sock` (step 5a; directory 0750 dashboard, umask 0077), so only tailscaled (root) and the dashboard user can open it; no network (`RestrictAddressFamilies=AF_UNIX`, IPAddressDeny=any); MemoryMax 256M. A hand run may still bind 127.0.0.1 (the code refuses any other address), where identity is never trusted.
     - Pages are scrubbed of secret shapes a second time.
 - **The Digest (human request 2026-12-09, later):** the landing page, readable on a phone in 30 seconds (`dashboard/digest.py`, templates over the same sources, no model call). Top to bottom:
   - **Status line, shown as the Inbox at the top (ruling 2026-12-10):** "All clear", or red with "Inbox · N things need you" and one linked line each (no buttons until the action inbox is built and ruled). **Red is reserved for what the human must act on (human rulings 2026-12-09, later and night):**
@@ -597,7 +597,9 @@ Design: `docs/design/2026-12-10-library-selfheal-ux.md`. Built in steps, each re
 - **Self-healing and the action inbox:**
   7. The 2026-12-09 read-only ruling is reversed for the action inbox, built LAST: POST routes and one queue directory; the web still executes nothing; a separate fixer validates and executes.
   8. The web moves to a Unix socket behind `tailscale serve unix:`; before building, a forged identity header sent from another device must be shown stripped.
+     - **Step 5a BUILT 2026-12-14:** `--unix /run/dashboard/web.sock` in the unit (`ops/dashboard/SETUP.md` § 6); `dashboard/identity.py` trusts the `Tailscale-User-Login` header only over the socket, only as the ONE value received, and only when it equals the owner pinned in `/etc/agentic-dashboard/owner` (`ops/dashboard/pin_owner.py`, run once by the human as root: the Tailscale user the server is signed in as; never in git; a tagged server is refused). `/whoami` (and `?format=text`) shows every value received, for the test: the phone's Shortcuts app sends `Tailscale-User-Login: forged@example.com`, and it passes when the page shows one login, the owner's. **No button is built until the human reports it passed.**
   9. High-risk buttons require a 6-digit authenticator (TOTP) code held by the fixer, never by the web.
+     - **Enrolment BUILT 2026-12-14 (step 5a):** RFC 6238 (SHA-1, 6 digits, 30 s, one step either side, a step never matches twice) in `ops/fixer/fixer.py`, stdlib only. The secret, `/etc/agentic-fixer/totp.key` (0400 fixer in a 0700 directory), is written once by the human's `ops/fixer/totp_enroll.sh` (never replaced; shown once, as a QR code and a setup key, and pasted nowhere). `fixer.py totp-check CODE` checks a code and records nothing (`ops/fixer/SETUP.md` §§ 7-8).
   10. Risk limits from the phone: tighten only; loosening stays a laptop ruling.
   11. Golden replays on agent-written fixes run only after the human approves the diff.
   12. Phone deploys only 16:30-08:00 ET, and never for the risk gate, risk limits, CLAUDE.md, broker code, the live mirror or the data guard.

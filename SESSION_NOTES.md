@@ -4167,6 +4167,21 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-14 (night, later) — Fixer verified; step 5a: the socket, the owner, the authenticator
+
+- **Fixer setup, verified from the agentic account:** user `fixer` (uid 997, gid 987); the installed script is byte-identical to the repo (sha256 63c9c558...); the timer is enabled and fires every 5 minutes as `fixer`; a pass by hand succeeded; `state.json` lists the six allowed units, none acted on; no `actions.jsonl` yet (nothing has failed). The polkit rules folder is not readable from agentic: the refusal tests (4a, 4b exit 1) and the allowed test (4c, exit 0) are the human's outputs. The web unit restarted with the Plan fix: Plan answers 200.
+- **Step 5 split** (ruling 2026-12-10, item 8: no button before the forged-header test passes):
+  - 5a: the web on a Unix socket, the owner pinned on the server, `/whoami`, the authenticator enrolment. BUILT tonight.
+  - 5b: the queue, Approve and Reply on Tier-1 items, CSRF, the confirm step.
+  - 5c: the high-risk buttons with the code.
+- **5a, what was built** (CLAUDE.md § Trade Library, items 8-9):
+  - `dashboard/identity.py`: the login header is trusted only over the socket, only as one value, only when it equals the pinned owner.
+  - The droplet and the phone are signed in as the same Tailscale user (not tagged), so `pin_owner.py` takes the owner from the server's own sign-in.
+  - Tailscale 1.106.4's `serve --help` lists `unix:` targets.
+  - Smoke test on the droplet: `python -m dashboard serve --unix` served Home and `/whoami` over a socket.
+  - The authenticator: RFC 6238's published SHA-1 vectors pass; the secret is the fixer's alone.
+- **Waiting on the human:** the root steps (dashboard SETUP § 6, fixer SETUP §§ 2, 7, 8) and the phone's forged-header test.
+
 ### 2026-12-14 (late) — Memo ON from 12-18; phone tables stack; the Plan tab's 500
 
 - **Ruling (human, 2026-12-14):** the weekly memo is switched ON (`memo.enabled: true`) from the Friday 2026-12-18 weekly. The default in code stays off; the shipped config is on.

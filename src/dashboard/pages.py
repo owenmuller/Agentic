@@ -1392,6 +1392,41 @@ def more(src: views.Sources, q: dict, now: datetime) -> str:
     return layout("/more", "More", card("The other tabs", f"<ul class='more'>{items}</ul>", "more"), feed, now)
 
 
+# -- Who am I (the identity probe, step 5a) ---------------------------------------------------
+
+def _values(values: tuple) -> str:
+    return " | ".join(values) if values else "none"
+
+
+def whoami(src: views.Sources, who: Any, now: datetime) -> str:
+    """What the web sees of this request's Tailscale identity
+    (``dashboard.identity.Identity``): every value received, escaped, and
+    whether it would pass the owner check the buttons will use."""
+    ok, why = who.check()
+    via = ("the Unix socket (only Tailscale can open it)" if who.transport == "socket"
+           else "the localhost port (not trusted)")
+    verdict = (f'<p><span class="badge {"b-good" if ok else "b-bad"}">{"owner" if ok else "not trusted"}</span> '
+               f'{e(why)}</p>')
+    facts = (f'<dl class="facts"><dt>Reached the web through</dt><dd>{e(via)}</dd>'
+             f'<dt>Login header ({len(who.logins)})</dt><dd>{e(_values(who.logins))}</dd>'
+             f'<dt>Name header ({len(who.names)})</dt><dd>{e(_values(who.names))}</dd>'
+             f'<dt>Pinned owner</dt><dd>{e(who.owner or "not set")}</dd></dl>')
+    test = ("<p>Send this page a request carrying your own <code>Tailscale-User-Login</code> header, set to "
+            "<code>forged@example.com</code>. It passes when this page still shows one login, yours, and the "
+            "forged value nowhere. For a shortcut, <code>/whoami?format=text</code> answers in plain text.</p>")
+    body = card("Who the dashboard sees", verdict + facts, "whoami") + card("The forged-header test", test,
+                                                                           "whoami_test")
+    return layout("/whoami", "Who am I", body, src.feed(), now)
+
+
+def whoami_text(who: Any) -> str:
+    ok, why = who.check()
+    return (f"verdict: {'OWNER' if ok else 'NOT TRUSTED'}\nwhy: {why}\ntransport: {who.transport}\n"
+            f"login values ({len(who.logins)}): {_values(who.logins)}\n"
+            f"name values ({len(who.names)}): {_values(who.names)}\n"
+            f"pinned owner: {who.owner or 'not set'}\n")
+
+
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
     "/": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/case": case, "/returns": returns,
     "/momentum": momentum, "/learning": learning, "/health": health, "/more": more,

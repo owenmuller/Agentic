@@ -32,10 +32,23 @@ early.
 
 The log (``actions.jsonl``) is what the dashboard's feed reads for the
 Digest's "fixed itself" notes; ``state.json`` holds what was acted on.
+
+The authenticator (step 5a, ruling 2026-12-10 item 9): high-risk buttons will
+need a 6-digit code (RFC 6238: SHA-1, 30 seconds). The secret is the fixer's
+alone, ``/etc/agentic-fixer/totp.key`` (0400 fixer, in a 0700 directory),
+written once by the human's ``totp_enroll.sh``; the web never reads it, so a
+compromised web process cannot forge a high-risk action. ``fixer.py
+totp-check CODE`` (run as ``fixer``) checks a code against it and records
+nothing; the code a request uses will be spent (step 5c).
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
+import re
+import struct
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -144,7 +157,59 @@ def run_once(now: datetime, state_dir: Path = STATE_DIR, systemctl: Systemctl = 
     return rows
 
 
+# -- the authenticator (RFC 6238) --------------------------------------------------------------
+
+TOTP_KEY = Path("/etc/agentic-fixer/totp.key")
+TOTP_STEP, TOTP_DIGITS = 30, 6
+
+
+def _key(secret_b32: str) -> bytes:
+    s = re.sub(r"\s", "", secret_b32).upper()
+    return base64.b32decode(s + "=" * (-len(s) % 8))
+
+
+def totp_at(secret_b32: str, counter: int, digits: int = TOTP_DIGITS) -> str:
+    mac = hmac.new(_key(secret_b32), struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = mac[-1] & 0x0F
+    number = (struct.unpack(">I", mac[offset:offset + 4])[0] & 0x7FFFFFFF) % 10 ** digits
+    return f"{number:0{digits}d}"
+
+
+def totp_match(secret_b32: str, code: str, at: float, used: Sequence[int] = (), window: int = 1) -> Optional[int]:
+    """The time step ``code`` belongs to (this one, or ``window`` either
+    side for a phone's clock), or None. A step in ``used`` never matches
+    again: a code is good once."""
+    if not re.fullmatch(rf"\d{{{TOTP_DIGITS}}}", code or ""):
+        return None
+    now = int(at // TOTP_STEP)
+    for counter in (now, now - window, now + window) if window else (now,):
+        if counter not in used and hmac.compare_digest(totp_at(secret_b32, counter), code):
+            return counter
+    return None
+
+
+def read_totp_key(path: Path = TOTP_KEY) -> Optional[str]:
+    try:
+        text = path.read_text(encoding="ascii").strip()
+    except OSError:
+        return None
+    return text or None
+
+
+def totp_check(code: str, at: float, path: Path = TOTP_KEY) -> tuple[int, str]:
+    secret = read_totp_key(path)
+    if secret is None:
+        return 2, f"no authenticator key readable at {path}"
+    if totp_match(secret, code, at) is None:
+        return 1, "wrong code (or more than 30 seconds off): try the next one"
+    return 0, "ok: the code matches"
+
+
 def main(argv: Sequence[str]) -> int:
+    if argv and argv[0] == "totp-check":
+        code, text = totp_check(argv[1] if len(argv) > 1 else "", datetime.now(timezone.utc).timestamp())
+        print(text)
+        return code
     for row in run_once(datetime.now(timezone.utc)):
         print(row["text"])
     return 0

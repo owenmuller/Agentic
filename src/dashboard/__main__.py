@@ -1,4 +1,4 @@
-"""python -m dashboard serve [--host 127.0.0.1] [--port 8050] [--root DIR] [--feed FILE]
+"""python -m dashboard serve [--unix /run/dashboard/web.sock | --host 127.0.0.1 --port 8050] [--root DIR] [--feed FILE]
 python -m dashboard feed [--dir DIR]
 
 ``serve`` is the read-only web process (its own user and unit, no keys);
@@ -25,7 +25,8 @@ def main(argv: list[str]) -> int:
 
         root = Path(_arg(args, "--root", str(Path(__file__).resolve().parents[2])))
         feed = Path(_arg(args, "--feed", str(Path.home() / "dashboard-feed" / "feed.json")))
-        web.serve(root, feed, _arg(args, "--host", "127.0.0.1"), int(_arg(args, "--port", "8050")))
+        web.serve(root, feed, _arg(args, "--host", "127.0.0.1"), int(_arg(args, "--port", "8050")),
+                  unix=_arg(args, "--unix", "") or None)
         return 0
     import datahealth
     from execution.alerts import data_sink
