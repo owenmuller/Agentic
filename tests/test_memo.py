@@ -278,12 +278,12 @@ def test_a_failed_call_still_writes_the_figures(facts, tmp_path):
     assert "## The figures (computed by code)" in md.read_text(encoding="utf-8")
 
 
-def test_the_memo_is_off_by_default_and_as_shipped():
+def test_the_memo_is_off_by_default_and_on_as_shipped():
     from orchestrator.config import MemoConfig, OrchestratorConfig
 
     assert MemoConfig().enabled is False
     shipped = OrchestratorConfig.load().memo
-    assert shipped.enabled is False and shipped.tier == "class_3" and shipped.max_searches == 3
+    assert shipped.enabled is True and shipped.tier == "class_3" and shipped.max_searches == 3
 
 
 def test_the_system_prompt_forbids_dollars_returns_and_new_figures():

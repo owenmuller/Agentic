@@ -120,7 +120,7 @@ def site(tmp_path):
                                              "direction": "down", "instrument": "put", "stop_pct": "2.0",
                                              "target_pct": "4.5", "confidence": 62, "reasoning": "continuation"}],
         "refused": [], "cost_usd": "0.33"}), encoding="utf-8")
-    (prep / f"watch-{DAYS[-1]}.jsonl").write_text(json.dumps({"at": _stamp(DAYS[-1], 11), "flags": [], "gaps": []}) + "\n")
+    (prep / f"watch-{DAYS[-1]}.jsonl").write_text(json.dumps({"at": _stamp(DAYS[-1], 11), "flags": [["S3", "SPY moved 1.2 ATR overnight"]], "gaps": []}) + "\n")
     feed = _feed(root)
     feed_path = tmp_path / "dashboard-feed" / "feed.json"
     feed_path.parent.mkdir()
@@ -1201,3 +1201,30 @@ def test_the_news_a_pass_saw_is_escaped_cited_first_and_linked_only_over_http():
     assert '<a href="https://news.example/fed" rel="noopener noreferrer nofollow"' in html
     assert "javascript:" not in html.split("&lt;script&gt;")[0] and 'href="javascript' not in html
     assert "<script>" not in html and "cited" in html
+
+
+def test_the_plan_page_shows_the_watch_flags_as_the_watch_writes_them(server):
+    # the watch writes each flag as a [scenario id, why] pair; on 2026-12-14 the
+    # Plan tab answered 500 on the first night with a flag
+    status, html = _get(server, "/plan")
+    assert status == 200 and "S3: SPY moved 1.2 ATR overnight" in html
+
+
+def test_a_wide_table_stacks_on_a_phone_and_a_narrow_one_does_not():
+    # at a true 390 px the kill-switch table's last column ran off the card
+    # (2026-12-14); a table of four columns or more stacks a row a block
+    wide = pages.table(["Switch", "State", "Equity", "Trips <b>at</b>"], [["<b>AI</b>", "clear", "$1", "$2"]],
+                       frozenset({2, 3}))
+    assert '<table class="stack">' in wide
+    assert 'data-label="Equity"' in wide and 'data-label="Trips at"' in wide
+    narrow = pages.table(["Symbol", "Why"], [["SPY", "x"]])
+    assert "stack" not in narrow and 'data-label="Why"' in narrow
+    empty = pages.table(["A", "B", "C", "D"], [])
+    assert 'colspan="4"' in empty and "data-label" not in empty
+    assert "table.stack thead{display:none}" in pages.CSS and "@media (max-width:700px){table.stack" in pages.CSS
+
+
+def test_the_home_kill_switch_table_stacks_on_a_phone(server):
+    status, html = _get(server, "/home")
+    assert status == 200
+    assert '<table class="stack">' in html and 'data-label="Trips at"' in html

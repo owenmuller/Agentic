@@ -523,9 +523,10 @@ learning:
 # of its own account's value, computed by code; the pinned class_3 model
 # (claude-sonnet-4-6, 3 searches) writes the paragraphs. For the human only:
 # never an input to a prompt, a plan or sizing. Written by the Friday weekly
-# into data/memo/; OFF until its golden replay and live round trip pass.
+# into data/memo/. ON from the Friday 2026-12-18 weekly (human ruling
+# 2026-12-14), after its golden replay and live round trip passed.
 memo:
-  enabled: false
+  enabled: true
   tier: class_3
   max_searches: 3
   search_tool: web_search_20250305

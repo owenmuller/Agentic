@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
-from html import escape
+from html import escape, unescape
 from typing import Any, Callable, Optional
 
 from dashboard import digest as dg
@@ -73,6 +73,15 @@ box-shadow:var(--shadow)}
 th,td{padding:5px 8px;border-bottom:1px solid var(--grid);text-align:left;vertical-align:top}
 th{color:var(--ink-2);font-weight:600;white-space:nowrap}table.num td{font-variant-numeric:tabular-nums}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (max-width:700px){table.stack thead{display:none}
+table.stack,table.stack tbody,table.stack tr,table.stack td{display:block;width:auto}
+table.stack tr{border-bottom:1px solid var(--grid);padding:8px 0}table.stack tr:last-child{border-bottom:0}
+table.stack td{border:0;padding:2px 0;text-align:right;white-space:normal;overflow-wrap:anywhere}
+table.stack td::before{content:attr(data-label);float:left;color:var(--ink-2);text-align:left;margin-right:12px}
+table.stack td:first-child{text-align:left;font-weight:600;padding-bottom:4px}
+table.stack td:first-child::before,table.stack td[colspan]::before{content:none}
+table.stack td:first-child .muted{font-weight:400}
+table.stack td[data-label="SPY"]{padding-left:14px;font-size:12px;color:var(--ink-2)}table.stack td .meter{margin-left:auto;max-width:50%}}
 .up{color:var(--good-ink)}.down{color:var(--bad-ink)}
 .badge{display:inline-block;padding:1px 7px;border-radius:9px;font-size:12px;border:1px solid var(--ring);white-space:nowrap}
 .b-good{border-color:var(--good);color:var(--good-ink)}.b-bad{border-color:var(--critical);color:var(--bad-ink)}
@@ -250,14 +259,26 @@ def rr(value: Optional[float]) -> str:
     return f'<span class="{"up" if value > 0 else "down"}">{value:+.2f}R</span>'
 
 
+STACK_FROM = 4          # columns: a table this wide stacks into one block a row on a phone
+
+
 def table(head: list[str], rows: list[list[str]], numeric: frozenset = frozenset()) -> str:
-    """Cells are HTML already (escaped by the caller)."""
+    """Cells are HTML already (escaped by the caller).
+
+    A table of ``STACK_FROM`` columns or more carries class ``stack``: on a
+    phone (at most 700 px) each row becomes a block, its first cell the
+    heading and every other cell a line with its column's name beside it
+    (``data-label``), so nothing runs off the card's right edge."""
     th = "".join(f'<th class="{"n" if i in numeric else ""}">{h}</th>' for i, h in enumerate(head))
-    body = "".join("<tr>" + "".join(f'<td class="{"n" if i in numeric else ""}">{c}</td>' for i, c in enumerate(r))
+    labels = [e(unescape(re.sub(r"<[^>]*>", "", str(h)))) for h in head]
+    body = "".join("<tr>" + "".join(f'<td class="{"n" if i in numeric else ""}"'
+                                     f'{f" data-label={chr(34)}{labels[i]}{chr(34)}" if i < len(labels) else ""}>{c}</td>'
+                                     for i, c in enumerate(r))
                    + "</tr>" for r in rows)
     if not rows:
         body = f'<tr><td colspan="{len(head)}" class="muted">none</td></tr>'
-    return f'<div class="scroll"><table><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
+    cls = ' class="stack"' if len(head) >= STACK_FROM else ""
+    return f'<div class="scroll"><table{cls}><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
 def qmark(key: str) -> str:
@@ -570,6 +591,16 @@ def _w(value: Optional[float]) -> str:
     return '<span class="muted">n/a</span>' if value is None else f"{value:.1%}"
 
 
+def _flag_text(flag: Any) -> str:
+    """An overnight-watch flag: the watch writes ``[scenario id, why]``
+    pairs (``planner_prep.WatchResult.flags``); a dict or a string reads too."""
+    if isinstance(flag, (list, tuple)):
+        return ": ".join(str(x) for x in flag)
+    if isinstance(flag, dict):
+        return str(flag.get("why") or flag)
+    return str(flag)
+
+
 def news_list(news: list) -> str:
     """The search results a pass saw, the ones its text cited first. Only an
     http(s) address becomes a link; titles are external text, escaped."""
@@ -722,7 +753,7 @@ def plan(src: views.Sources, q: dict, now: datetime) -> str:
             flags = views._obj(w.get("flags")) or []
             gaps = views._obj(w.get("gaps")) or []
             rows.append([e(_et(w.get("at", ""))),
-                         "<br>".join(e(f if isinstance(f, str) else f.get("why") or f) for f in flags) or "<span class='muted'>none</span>",
+                         "<br>".join(e(_flag_text(f)) for f in flags) or "<span class='muted'>none</span>",
                          e(", ".join(str(g) for g in gaps)) or "<span class='muted'>none</span>"])
         out.append(card("Overnight watch", table(["When (ET)", "Flags", "Gaps"], rows), "plan_watch"))
     for p in pd.passes:

@@ -4167,6 +4167,16 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-14 (late) — Memo ON from 12-18; phone tables stack; the Plan tab's 500
+
+- **Ruling (human, 2026-12-14):** the weekly memo is switched ON (`memo.enabled: true`) from the Friday 2026-12-18 weekly. The default in code stays off; the shipped config is on.
+- **Phone width (human request: "I only use the phone; check every tab at 390px"):**
+  - The earlier phone screenshots were not 390 px. Headless Edge cannot make a window narrower than about 492 px, so they were 492 px layouts cropped. The real check loads each page in a 390 px iframe and reads its scroll width (`scratchpad/measure.ps1 -Shots`).
+  - At a true 390 px, all 15 views fit the screen (scroll width 390): Digest, Guide, Experiments, Home, Report card, Plan, Trades (and its ideas and main-book views), a case page, Returns, Momentum, Learning, Health, More.
+  - The fault the human saw: wide tables scrolled sideways inside their cards, and on Home the kill-switch table's last column (the distance bar) sat past the card's right edge.
+  - Fix: a table of 4 or more columns stacks on a phone (`pages.table`, class `stack`), one block a row, its first cell the heading, each other cell a line with its column's name. Narrower tables are unchanged. The desktop is unchanged.
+- **Bug found by the same check: the production Plan tab answered 500.** The overnight watch writes each flag as an `[id, why]` pair; the page called `.get` on it. Fixed (`pages._flag_text`); the test fixture now uses the watch's real shape.
+
 ### 2026-12-14 (night) — Ruling: the main-book judged thesis check is deferred; the weekly memo started
 
 - **Ruling (human, 2026-12-14):** the main-book judged thesis check is DEFERRED until a judged position can open again. It is not built. The main book's case folders wait with it (they were to come with the checks).
