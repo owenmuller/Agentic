@@ -1,0 +1,42 @@
+# The investigator (self-healing Tier 2, step 6a; human rulings 2026-12-10,
+# items 7-13): diagnose red Digest items, read-only. %i is "run" (the timer
+# and the request watcher), "selftest" or "replay" (the human, at install).
+# Its own user, its own key (read by systemd as root from a 0600 file), the
+# network to the Claude API only, the whole file system read-only but its
+# state folder. Install: ops/investigator/SETUP.md (the human runs every step).
+[Unit]
+Description=Agentic investigator (%i): diagnose red Digest items, read-only
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=investigator
+Group=investigator
+SupplementaryGroups=agentic systemd-journal
+EnvironmentFile=/etc/agentic-investigator/anthropic.env
+ExecStart=/home/agentic/Agentic/.venv/bin/python -I /home/agentic/Agentic/ops/investigator/investigate.py %i
+UMask=0027
+TimeoutStartSec=15min
+ReadWritePaths=/var/lib/agentic-investigator
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+InaccessiblePaths=-/home/agentic/Agentic/.env -/home/agentic/.config -/home/agentic/.ssh
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# the Claude API's published ranges (investigate.API_RANGES, tested) and the local DNS stub
+IPAddressDeny=any
+IPAddressAllow=localhost 160.79.104.0/23 2607:6bc0::/48
+MemoryMax=512M

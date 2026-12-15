@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from dashboard import actions, pages, views, web
+from dashboard import actions, investigations, pages, views, web
 from dashboard import digest as dg
 from test_dashboard import DAYS, ROOT, site  # noqa: F401 - the shared fixture
 
@@ -125,6 +125,7 @@ def env(site, monkeypatch):  # noqa: F811
     for name in ("lab.yaml", "risk_limits.yaml"):
         shutil.copy(ROOT / "config" / name, config / name)
     monkeypatch.setattr(actions, "CONFIG", config)
+    monkeypatch.setattr(investigations, "REPORTS", folder / "reports")
     sock = folder / "web.sock"
     srv = web.make_unix_server(sources, sock, owner_file=owner, key_file=key, origin_file=origin, queue=queue)
     threading.Thread(target=srv.serve_forever, daemon=True).start()

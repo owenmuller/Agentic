@@ -56,6 +56,15 @@ quiet window), or writes the approved order to ``approved/<id>.json`` and
 starts ``agentic-action@<id>.service`` (the executor, as ``agentic``, runs
 the existing halt/resume command). Every decision is a line in
 ``audit.jsonl`` (never the code); the request file is then deleted.
+
+Investigate and Reply (step 6a, both low risk): the parameter is an Inbox
+item's incident key (the same pattern as ``dashboard.investigations.KEY_RE``),
+and the note rides in ``reason`` (optional for Investigate, required for
+Reply, 3-600 printable characters). Nothing runs here: the fixer writes
+``{id, kind, incident, note, login, at}`` to
+``/var/lib/agentic-investigator/requests/<id>.json`` (0640) and logs "sent".
+The investigator (``ops/investigator/``, its own user and its own API key)
+reads it and writes a report; it changes nothing.
 """
 from __future__ import annotations
 
@@ -248,7 +257,26 @@ ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "halt": ("high", "account", ACCOUNTS),
     "resume": ("high", "account", ACCOUNTS),
     "tighten": ("high", "limit", tuple(LIMITS)),
+    # step 6a: hand one red Inbox item (or a reply to its report) to the investigator
+    "investigate": ("low", "incident", ()),
+    "reply": ("low", "incident", ()),
 }
+#: an incident key: equal to dashboard.investigations.KEY_RE (tested)
+INCIDENT = re.compile(r"^(unit|gap|urgent|kill|action):[a-z0-9@._-]{1,80}:\d{4}-\d{2}-\d{2}$")
+#: actions whose note rides in ``reason``: is it required? (dashboard.actions.NOTE_ACTIONS)
+NOTE_ACTIONS = {"investigate": False, "reply": True}
+NOTE_MIN, NOTE_MAX = 3, 600
+#: where an accepted investigate/reply goes: the investigator's own reading list
+INVESTIGATOR_REQUESTS = Path("/var/lib/agentic-investigator/requests")
+
+
+def note_ok(text: object, required: bool) -> bool:
+    if not isinstance(text, str):
+        return False
+    t = text.strip()
+    if not t:
+        return not required
+    return NOTE_MIN <= len(t) <= NOTE_MAX and all(c.isprintable() or c in "\n\r\t" for c in t)
 
 
 def value_ok(limit: str, value: object) -> bool:
@@ -308,6 +336,7 @@ class QueuePaths:
     key: Path = QUEUE_KEY
     owner: Path = OWNER_FILE
     totp: Path = TOTP_KEY
+    investigator: Path = INVESTIGATOR_REQUESTS
 
 
 def _check(request: object, name: str, now: float, key: Optional[bytes], owner: Optional[str]) -> tuple[str, str]:
@@ -336,7 +365,10 @@ def _check(request: object, name: str, now: float, key: Optional[bytes], owner: 
         raise Refused("the action is not on the allowlist")
     _, pname, allowed = spec
     names = {pname, "value"} if action == "tighten" else {pname}
-    if set(params) != names or params[pname] not in allowed:
+    if action in NOTE_ACTIONS:
+        if set(params) != names or not isinstance(params[pname], str) or not INCIDENT.match(params[pname]):
+            raise Refused("not an Inbox item the investigator can take")
+    elif set(params) != names or params[pname] not in allowed:
         raise Refused(f"the {pname} is not on the allowlist")
     if action == "tighten" and not value_ok(params[pname], params["value"]):
         raise Refused("the new value is not a tightening the phone may make")
@@ -438,6 +470,20 @@ def process_queue(now: datetime, paths: Optional[QueuePaths] = None, systemctl: 
                 if code != 0:
                     raise Refused(f"the executor could not be started: {out.strip()[:200]}")
                 log(request["id"], action, target, "started", f"approved; running {action} {target}: {reason}", login)
+            elif action in NOTE_ACTIONS:
+                note = request["reason"].strip()
+                if not note_ok(note, NOTE_ACTIONS[action]):
+                    raise Refused("the message is missing or malformed")
+                handoff = {"id": request["id"], "kind": action, "incident": target, "note": note, "login": login,
+                           "at": stamp}
+                try:
+                    temp = p.investigator / f".{request['id']}.tmp"
+                    temp.write_text(json.dumps(handoff, sort_keys=True), encoding="utf-8")
+                    os.chmod(temp, 0o640)
+                    temp.replace(p.investigator / f"{request['id']}.json")
+                except OSError as error:
+                    raise Refused(f"the investigator's request folder is not writable ({type(error).__name__})")
+                log(request["id"], action, target, "sent", "passed to the investigator", login)
             else:
                 s = show(target, systemctl)
                 if s is None or s.active != "failed":

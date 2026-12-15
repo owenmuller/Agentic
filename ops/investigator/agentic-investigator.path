@@ -1,0 +1,11 @@
+# The investigator answers an "Investigate" or "Reply" from the dashboard at
+# once: the fixer writes the checked request into requests/ (step 6a).
+[Unit]
+Description=Agentic investigator: watch for requests from the dashboard
+
+[Path]
+PathChanged=/var/lib/agentic-investigator/requests
+Unit=agentic-investigator@run.service
+
+[Install]
+WantedBy=paths.target

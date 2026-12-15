@@ -1,0 +1,11 @@
+# The investigator looks at the Digest every 15 minutes (step 6a). It calls
+# the model only for an item red for 20 minutes or more, at most 6 a day.
+[Unit]
+Description=Agentic investigator: look at the Digest's red items every 15 minutes
+
+[Timer]
+OnCalendar=*:07/15
+Unit=agentic-investigator@run.service
+
+[Install]
+WantedBy=timers.target

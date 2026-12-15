@@ -27,6 +27,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional
 
+from dashboard import investigations
+
 QUEUE = Path("/var/lib/dashboard-queue/requests")
 KEY_FILE = Path("/etc/agentic-dashboard/queue.key")
 ORIGIN_FILE = Path("/etc/agentic-dashboard/origin")
@@ -111,7 +113,14 @@ ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "halt": ("high", "account", tuple(ACCOUNTS)),
     "resume": ("high", "account", tuple(ACCOUNTS)),
     "tighten": ("high", "limit", tuple(LIMITS)),
+    # step 6a: ask the investigator about one red Inbox item, or answer its report. The
+    # incident is any key of the right shape (investigations.KEY_RE), not a fixed list:
+    # neither action changes anything but the investigator's reading list.
+    "investigate": ("low", "incident", ()),
+    "reply": ("low", "incident", ()),
 }
+#: actions that carry a note in the request's ``reason`` field: is the note required?
+NOTE_ACTIONS = {"investigate": False, "reply": True}
 
 
 def high_risk(action: str) -> bool:
@@ -150,6 +159,8 @@ def validate(action: str, params: dict) -> Optional[str]:
     names = param_names(action)
     if set(params) != set(names):
         return f"this action takes exactly {', '.join(names)}"
+    if action in NOTE_ACTIONS:
+        return None if investigations.KEY_RE.match(params[name]) else "not an Inbox item the investigator can take"
     if params[name] not in allowed:
         return f"{params[name]!r} is not an allowed {name}"
     if action == "tighten":

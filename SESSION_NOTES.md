@@ -4167,6 +4167,28 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-15 (01:00 ET) — Step 6a: the investigator (diagnose only), built and waiting on its install
+
+- **What it does:**
+  - Every red Inbox item gets an "Investigate" link. A press goes through the fixer, which checks it like any low-risk action and hands it to the investigator; nothing runs in the web or the fixer.
+  - Failed units, data gaps and production fault cards that stay red for 20 minutes are investigated without a press, at most 6 a day.
+  - The model reads logs, the journal, unit status, the code and `git log`/`git show` through seven read-only tools. It writes one report: a summary, cause kind, confidence, evidence (file and line, or journal lines), the fix it would suggest and whether a human must act.
+  - Reports are on `/investigation`, and the Inbox item links its diagnosis. "Reply" adds the human's note, and the next run starts from the prior report.
+- **Bounds:**
+  - Its own Unix user (`investigator`, groups agentic and systemd-journal) and its own API key, in a root-only file read by systemd.
+  - Network to the Claude API only (`IPAddressAllow`). The file system is read-only except its own folder.
+  - $1 a run, $5 a day (ET), 20 tool turns, a $0.15 reserve before each call.
+  - Key files are refused by name and by folder (`.env`, `.config`, `.ssh`, `*.key`, OAuth). Every tool result is redacted. Any sentence naming the live-trading switch is withheld (Constraint #4).
+  - It changes nothing. 6b (fix branches with the suite run) and 6c (phone deploy) are not built.
+- **Readings, flagged for the human:**
+  1. The Messages API with a manual loop, not the Agent SDK (the design's choice). The loop is about 100 lines; the SDK would bring its own tools, which must then be fenced.
+  2. `IPAddressAllow` in the unit instead of an nftables rule: the same effect, with nothing to install outside the unit.
+  3. It reads the deployed tree, which `agentic` can write. A compromised `agentic` could change what the investigator runs; it already runs every trading program, so nothing new is exposed.
+  4. The pinned class_3 model, `claude-sonnet-4-6`, with no thinking and a forced report call.
+  5. A `replay` mode investigates the newest real production fault card, at any age. It is the live round trip at install, on the investigator's own key. I did not run the investigator on the production key: the session's safety check refused it, correctly.
+- **Found while building:** `orchestrator.log.1` holds Discord webhook URLs with their tokens, from before the log redaction (2026-10-14). The investigator redacts them, but the human may want to rotate the webhooks and scrub the old log.
+- **Waiting on the human:** `ops/investigator/SETUP.md` (the key, the user, the folders, the units, the self-test, the replay, switch-on) and the fixer re-install with the new hash.
+
 ### 2026-12-15 (00:00-01:00 ET) — Buttons verified; the ladder's peak restored; risk limits from the phone (5d)
 
 - **5b-5c verified by the human:**

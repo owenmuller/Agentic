@@ -15,7 +15,7 @@ from html import escape, unescape
 from typing import Any, Callable, Optional
 
 from dashboard import digest as dg
-from dashboard import actions, explain, svg, views
+from dashboard import actions, explain, investigations, svg, views
 
 NAV = (("/", "Digest"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
        ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"), ("/returns", "Returns"),
@@ -119,9 +119,10 @@ box-shadow:var(--shadow)}
 .inbox .item{border-left:4px solid var(--critical);padding:2px 0 2px 10px;margin:10px 0 0}
 .inbox .item a{color:var(--ink);text-decoration:none;font-weight:600}.inbox .clear{margin:6px 0 0;font-size:15px}
 .inbox .item a.act{font-weight:400;color:var(--link);white-space:nowrap;margin-left:6px}
+.inbox .item .diag{font-size:14px;margin:3px 0 0;color:var(--muted)}.inbox .item .diag a{font-weight:400;color:var(--link)}
 .highrisk{border:2px solid var(--critical)}.highrisk h2{color:var(--bad-ink)}
 form.act label{display:block;margin:12px 0 0;font-size:14px;color:var(--ink-2)}
-form.act input{display:block;width:100%;box-sizing:border-box;margin-top:4px;font:inherit;font-size:17px;padding:9px;
+form.act input,form.act textarea{display:block;width:100%;box-sizing:border-box;margin-top:4px;font:inherit;font-size:17px;padding:9px;
 border-radius:9px;border:1px solid var(--axis);background:var(--surface-1);color:var(--ink)}
 button.go{margin-top:14px;font:inherit;font-size:17px;font-weight:600;padding:11px 18px;border-radius:10px;border:0;
 background:var(--ink);color:var(--surface-1);cursor:pointer}button.go.danger{background:var(--critical);color:#fff}
@@ -403,6 +404,22 @@ def _section(title: str, href: str, link: str, body: str, help_key: str) -> str:
             f'{body}</section>')
 
 
+def _inbox_item(i: dg.Item, found: dict, waiting: set) -> str:
+    """A red item, its action, and (step 6a) the investigator's diagnosis,
+    "Investigating", or the link that asks for one."""
+    out = (f'<div class="item"><a href="{i.href}">{e(i.text)}</a>'
+           + (f' <a class="act" href="{e(i.action)}">{e(i.action_label)}</a>' if i.action else ""))
+    report = found.get(i.key) if i.key else None
+    if i.key and i.key in waiting:
+        out += "<div class='diag'>Investigating: the diagnosis appears here within a few minutes.</div>"
+    elif report is not None:
+        out += (f"<div class='diag'>Diagnosis: <a href='/investigation?id={e(report.get('id'))}'>"
+                f"{e(report.get('summary') or 'read the report')}</a></div>")
+    elif i.key:
+        out += f' <a class="act" href="/action?do=investigate&amp;incident={e(i.key)}">Investigate</a>'
+    return out + "</div>"
+
+
 def digest(src: views.Sources, q: dict, now: datetime) -> str:
     feed = src.feed()
     today = now.astimezone(views.NY).date()
@@ -410,15 +427,15 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
     # 1. the inbox: red only for what the human must act on (kill switches, production #urgent cards,
     #    failed units, production data gaps); grey notes beneath; "All clear" when empty
     st = dg.status(feed, now)
+    reports = investigations.read_reports(now=now)
+    found, waiting = investigations.latest(reports), investigations.pending(actions.read_audit(), reports, now)
     notes = ("<p class='note'>" + " &middot; ".join(f'<a href="{i.href}">{e(i.text)}</a>' for i in st.notes) + "</p>"
              if st.notes else "")
     if st.red:
         n = sum(i.count for i in st.red)
         out.append(f'<section class="status inbox bad"><h2 class="head">Inbox &middot; {n} thing{"s" if n != 1 else ""} '
                    f'need{"s" if n == 1 else ""} you</h2>{qmark("digest_status")}'
-                   + "".join(f'<div class="item"><a href="{i.href}">{e(i.text)}</a>'
-                             + (f' <a class="act" href="{e(i.action)}">{e(i.action_label)}</a>' if i.action else "")
-                             + "</div>" for i in st.red)
+                   + "".join(_inbox_item(i, found, waiting) for i in st.red)
                    + f"{notes}</section>")
     else:
         out.append('<section class="status inbox ok"><h2 class="head">&#10003; All clear</h2>'
@@ -1497,6 +1514,8 @@ def action_preview(src: views.Sources, action: str, params: dict, form: Optional
             f'<form method="post" action="/action/confirm" class="act">{hidden}'
             '<button type="submit" class="go">Approve the restart</button></form>' + expiry), "action_restart")
         return layout("/action", "Action", body, feed, now)
+    if action in actions.NOTE_ACTIONS:
+        return _investigate_preview(src, feed, action, value, hidden, expiry, now)
     if action == "tighten":
         spec = actions.LIMITS[value]
         current = actions.current_pct(value)
@@ -1533,6 +1552,82 @@ def action_preview(src: views.Sources, action: str, params: dict, form: Optional
     body = (f'<section class="card highrisk"><h2>HIGH RISK: {verb.lower()} {e(account)}</h2>'
             f'{qmark("action_high_risk")}{panel}</section>')
     return layout("/action", "Action", body, feed, now)
+
+
+def _investigate_preview(src: views.Sources, feed: dict, action: str, incident: str, hidden: str, expiry: str,
+                         now: datetime) -> str:
+    """Ask the investigator (step 6a): read-only, low risk, no code. A reply
+    needs a message; an investigation may carry a note."""
+    item = next((i for i in dg.status(feed, now).red if i.key == incident), None)
+    report = investigations.latest(investigations.read_reports(now=now)).get(incident)
+    what = item.text if item else "This item is no longer on the Digest; the investigator will say so."
+    reply = action == "reply"
+    does = ("The investigator reads its report again with your message and writes a new one. "
+            if reply else
+            "The investigator, a separate program with its own key, reads the logs, the journal and the code, "
+            "and writes a diagnosis under this item. ")
+    body = card("Reply to the investigator" if reply else "Investigate", (
+        f"<dl class='facts'><dt>Item</dt><dd>{e(what)}</dd>"
+        + (f"<dt>Its report</dt><dd><a href='/investigation?id={e(report.get('id'))}'>"
+           f"{e(report.get('summary') or 'read it')}</a></dd>" if reply and report else "")
+        + f"<dt>What it does</dt><dd>{e(does)}It changes nothing: it cannot write a file, run a program or reach "
+        "anything but the Claude API. One investigation costs about $0.20-1.00 of its own key's $5 a day.</dd></dl>"
+        f'<form method="post" action="/action/confirm" class="act">{hidden}'
+        f'<label>{"Your message" if reply else "A note for the investigator (optional)"}'
+        f'<textarea name="reason" rows="4" maxlength="{investigations.NOTE_MAX}"'
+        f'{" required" if reply else ""}></textarea></label>'
+        f'<button type="submit" class="go">{"Send the reply" if reply else "Investigate"}</button></form>' + expiry),
+        "action_reply" if reply else "action_investigate")
+    return layout("/action", "Action", body, feed, now)
+
+
+_CONFIDENCE = {"high": "b-good", "medium": "b-warn", "low": "b-na"}
+_FIX = {"none": "Nothing to do", "restart": "Restart the program", "wait": "Wait: it should clear by itself",
+        "human_step": "A step for you", "code_change": "A code change (review on the laptop)"}
+
+
+def investigation(src: views.Sources, q: dict, now: datetime) -> str:
+    """One report of the investigator (``?id=``), or the recent ones. Its text
+    is the model's, from logs that hold outside content: escaped, never
+    acted on."""
+    feed = src.feed()
+    report = investigations.read_report(q.get("id", ""))
+    if report is None:
+        rows = [[e(_et(str(r.get("finished_at", "")))),
+                 f"<a href='/investigation?id={e(r.get('id'))}'>{e(r.get('title') or r.get('incident'))}</a>",
+                 e(r.get("summary") or r.get("status")), e(f"${float(r.get('cost_usd') or 0):.2f}")]
+                for r in investigations.read_reports(now=now)[:40]]
+        body = card("Investigations, last 14 days", table(["When", "Item", "Diagnosis", "Cost"], rows),
+                    "investigation_list")
+        return layout("/investigation", "Investigations", body, feed, now)
+    fix = report.get("recommended_fix") or {}
+    files = [str(f) for f in fix.get("files") or []]
+    evidence = "".join(f"<p class='small'><b>{e(x.get('source'))}</b></p><pre>{e(x.get('quote'))}</pre>"
+                       for x in (report.get("evidence") or [])[:8] if isinstance(x, dict))
+    status = str(report.get("status") or "")
+    facts = (
+        f"<dl class='facts'><dt>Item</dt><dd>{e(report.get('title') or report.get('incident'))}</dd>"
+        f"<dt>When</dt><dd>{e(_et(str(report.get('finished_at', ''))))}</dd>"
+        + (f"<dt>Your message</dt><dd>{e(report.get('reply'))}</dd>" if report.get("reply") else "")
+        + (f"<dt>Status</dt><dd><span class='badge b-bad'>{e(status)}</span> {e(report.get('error'))}</dd>"
+           if status != "done" else "")
+        + f"<dt>In one line</dt><dd>{e(report.get('summary'))}</dd>"
+        f"<dt>What happened</dt><dd>{e(report.get('what_happened'))}</dd>"
+        f"<dt>Diagnosis</dt><dd>{e(report.get('diagnosis'))}</dd>"
+        f"<dt>Confidence</dt><dd><span class='badge {_CONFIDENCE.get(str(report.get('confidence')), 'b-na')}'>"
+        f"{e(report.get('confidence'))}</span> ({e(' '.join(str(report.get('cause_kind') or '').split('_')))})</dd>"
+        f"<dt>Recommended</dt><dd><b>{e(_FIX.get(str(fix.get('kind')), fix.get('kind')))}</b>. {e(fix.get('detail'))}"
+        + (f"<br><span class='muted'>Files: {e(', '.join(files))}</span>" if files else "") + "</dd>"
+        f"<dt>Cost</dt><dd>${float(report.get('cost_usd') or 0):.2f} ({e(report.get('model'))}, "
+        f"{e(report.get('tool_calls'))} reads)</dd></dl>")
+    prior = report.get("prior_id")
+    links = ((f"<p><a href='/investigation?id={e(prior)}'>The report this answers</a></p>" if prior else "")
+             + (f"<p><a href='/action?do=reply&amp;incident={e(report.get('incident'))}'>"
+                "Reply to the investigator</a></p>"
+                if investigations.KEY_RE.match(str(report.get("incident", ""))) else ""))
+    body = (card("The investigator's report", facts + links, "investigation_report")
+            + (card("Evidence it read", evidence, "investigation_evidence") if evidence else ""))
+    return layout("/investigation", "Investigation", body, feed, now)
 
 
 def _high_risk_inputs(hidden: str, account: str, button: str) -> str:
@@ -1602,7 +1697,8 @@ def _et(stamp: str) -> str:
         return stamp
 
 
-_OUTCOME = {"refused": "b-bad", "restarted": "b-good", "started": "b-good", "done": "b-good", "failed": "b-bad"}
+_OUTCOME = {"refused": "b-bad", "restarted": "b-good", "started": "b-good", "sent": "b-good", "done": "b-good",
+            "failed": "b-bad"}
 
 
 def actions_page(src: views.Sources, q: dict, now: datetime) -> str:
@@ -1670,7 +1766,8 @@ def controls(src: views.Sources, q: dict, now: datetime) -> str:
                            f"{e(current)}%" if current is not None else "unreadable",
                            f'<a href="/action?do=tighten&amp;limit={lid}">Tighten</a>'])
     limits = card("Risk limits (tighten only)", table(["Limit", "Now", "Act"], limit_rows), "controls_limits")
-    log = "<p><a href='/actions'>Every request and what happened</a></p>"
+    log = ("<p><a href='/actions'>Every request and what happened</a> &middot; "
+           "<a href='/investigation'>The investigator's reports</a></p>")
     return layout("/controls", "Controls", accounts + limits + units + log, feed, now)
 
 
@@ -1712,7 +1809,7 @@ def whoami_text(who: Any) -> str:
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
     "/": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/case": case, "/returns": returns,
     "/momentum": momentum, "/learning": learning, "/health": health, "/more": more, "/controls": controls,
-    "/actions": actions_page,
+    "/actions": actions_page, "/investigation": investigation,
 }
 
 

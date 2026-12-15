@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, urlsplit
 
-from dashboard import actions, identity, pages, views
+from dashboard import actions, identity, investigations, pages, views
 
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 #: the live-update probe: when the feed was written, and the red count
@@ -63,6 +63,8 @@ PARAMS = {
     "account": re.compile(r"^[a-z-]{1,20}$"),
     "limit": re.compile(r"^[a-z-]{1,20}\.[a-z_]{1,30}$"),
     "value": re.compile(r"^\d{1,2}(\.\d{1,2})?$"),
+    # step 6a: one red Inbox item, for the investigator
+    "incident": investigations.KEY_RE,
 }
 #: the time a page is rendered at (tests pin it)
 CLOCK = lambda: datetime.now(timezone.utc)  # noqa: E731
@@ -286,6 +288,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._deny(400, f"Give a reason of {actions.REASON_MIN} to {actions.REASON_MAX} characters.")
             if not actions.CODE_RE.match(code.strip()):
                 return self._deny(400, "Enter the 6-digit code from your authenticator.")
+        elif action in actions.NOTE_ACTIONS:
+            # step 6a: the note (a reply is required) rides in the request's reason field
+            typed = code = ""
+            if not investigations.note_ok(reason, actions.NOTE_ACTIONS[action]):
+                return self._deny(400, f"Write {investigations.NOTE_MIN} to {investigations.NOTE_MAX} characters"
+                                  + (" for the investigator." if actions.NOTE_ACTIONS[action] else
+                                     ", or leave the note empty."))
+            reason = reason.strip()
         else:
             typed = reason = code = ""
         request = actions.build_request(key, action=action, params=params, login=who.logins[0],

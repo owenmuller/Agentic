@@ -260,6 +260,28 @@ HELP: dict[str, str] = {
         "One request's whole trail: queued, the fixer's decision, and for a high-risk action the command's own "
         "output. A command can still refuse after the fixer accepts it, for example a resume while the account's "
         "program is running. Good looks like a green decision followed by the command's own confirmation."),
+    "action_investigate": (
+        "Asks the investigator about this one item: a separate program with its own Claude key, capped at $5 a "
+        "day, that can only read logs, the system journal and the code. Its diagnosis appears under the item on "
+        "the Digest, and it cannot change a file, run a program, trade or reach anything but the Claude API. Good "
+        "looks like a diagnosis you can check against the evidence it quotes."),
+    "action_reply": (
+        "Sends the investigator a message about its report: a correction, a question, or something it could not "
+        "see. It reads its report again with your message and writes a new one, and nothing else changes. Good "
+        "looks like a revised diagnosis that takes your point into account."),
+    "investigation_report": (
+        "The investigator's diagnosis of one red item: what happened, the likely cause, how sure it is, and what "
+        "it recommends. It only reads, so a restart is still your button and a code change is reviewed on the "
+        "laptop; its text comes from logs that can hold outside content, so it is shown, never acted on. Good "
+        "looks like a cause you can confirm from the evidence below."),
+    "investigation_evidence": (
+        "The lines the investigator quoted from logs, the journal or the code to support its diagnosis, with where "
+        "each came from, secret-shaped text (webhook tokens, keys) blanked before the model saw it. Good looks "
+        "like evidence that shows the cause, not just the symptom."),
+    "investigation_list": (
+        "Every diagnosis the investigator wrote in the last 14 days, newest first, with what each cost. It looks "
+        "by itself at failed programs, data gaps and fault cards red for 20 minutes (at most 6 a day), and at "
+        "anything you ask about. Good looks like few rows, each one a real problem it explained."),
     "action_restart": (
         "Restarts one background program that has failed, through the fixer, which may restart only the programs "
         "on its list and never a trading program. Nothing else changes. Good looks like the program running "

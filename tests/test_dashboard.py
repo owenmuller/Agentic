@@ -31,7 +31,7 @@ import pytest
 import datasafety
 from dashboard import feed as feed_mod
 from dashboard import digest as dg
-from dashboard import actions
+from dashboard import actions, investigations
 from dashboard import identity as identity_mod
 from dashboard import pages, svg, views, web
 from lab import goals
@@ -115,6 +115,7 @@ def _no_system_queue(tmp_path, monkeypatch):
     monkeypatch.setattr(actions, "AUDIT", tmp_path / "fixer" / "audit.jsonl")
     monkeypatch.setattr(actions, "RESULTS", tmp_path / "results")
     monkeypatch.setattr(actions, "QUEUE", tmp_path / "queue")
+    monkeypatch.setattr(investigations, "REPORTS", tmp_path / "reports")
 
 
 @pytest.fixture
@@ -260,7 +261,8 @@ def test_head_is_answered_without_a_body(server):
 
 def test_only_the_pages_exist_and_one_post_route():
     assert set(pages.PAGES) == {"/", "/guide", "/experiments", "/home", "/report-card", "/plan", "/trades", "/case",
-                                "/returns", "/momentum", "/learning", "/health", "/more", "/controls", "/actions"}
+                                "/returns", "/momentum", "/learning", "/health", "/more", "/controls", "/actions",
+                                "/investigation"}
     for name in ("do_PUT", "do_PATCH", "do_DELETE", "do_OPTIONS", "do_TRACE", "do_CONNECT"):
         assert getattr(web.Handler, name) is web.Handler._refuse
     assert (web.PREVIEW, web.CONFIRM) == ("/action", "/action/confirm")

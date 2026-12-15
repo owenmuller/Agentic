@@ -1,0 +1,126 @@
+"""The investigator's reports, read-only for the dashboard (step 6a; human
+rulings 2026-12-10, items 7-13).
+
+The investigator (``ops/investigator/investigate.py``, its own Unix user and
+its own API key) reads logs, the journal and the code, and writes ONE JSON
+report a diagnosis into ``REPORTS``. It changes nothing. The web reads the
+reports here and shows each under its red Inbox item; an Inbox item with
+no report gets an "Investigate" link, a report gets "Reply". Both are
+low-risk actions through the action queue (the fixer re-checks them and
+hands them to the investigator's request folder).
+
+An incident's key names one red Inbox item for one day:
+``<kind>:<name>:<YYYY-MM-DD>``, where kind is unit, gap, urgent, kill or
+action, and the date is the item's own (a card's ET date, or today's).
+Stdlib only: the investigator imports this module from the deployed tree.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterable, Optional
+
+REPORTS = Path("/var/lib/agentic-investigator/reports")
+KINDS = ("unit", "gap", "urgent", "kill", "action")
+#: investigated without being asked (the others only by the human's button)
+AUTO_KINDS = ("unit", "gap", "urgent")
+KEY_RE = re.compile(r"^(unit|gap|urgent|kill|action):[a-z0-9@._-]{1,80}:\d{4}-\d{2}-\d{2}$")
+ID_RE = re.compile(r"^[0-9a-f]{32}$")
+#: a reply (or an optional note on "Investigate"), in characters
+NOTE_MIN, NOTE_MAX = 3, 600
+#: a request the investigator has not answered within this long is no longer "investigating"
+PENDING_HOURS = 2
+
+
+def slug(text: str) -> str:
+    out = re.sub(r"[^a-z0-9@._-]+", "-", str(text).lower()).strip("-")
+    return (out or "x")[:80]
+
+
+def key(kind: str, name: str, day: date) -> str:
+    if kind not in KINDS:
+        raise ValueError(f"not an incident kind: {kind}")
+    return f"{kind}:{slug(name)}:{day.isoformat()}"
+
+
+def title_key(kind: str, title: str, day: date) -> str:
+    """A key for an item named by free text (an #urgent card's title)."""
+    return key(kind, hashlib.sha1(str(title).encode("utf-8")).hexdigest()[:12], day)
+
+
+def note_ok(text: str, required: bool) -> bool:
+    """A reply is required (3-600 printable characters, newlines allowed); a
+    note on "Investigate" may be empty."""
+    t = (text or "").strip()
+    if not t:
+        return not required
+    return NOTE_MIN <= len(t) <= NOTE_MAX and all(c.isprintable() or c in "\n\r\t" for c in t)
+
+
+def _at(stamp: object) -> Optional[datetime]:
+    try:
+        out = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return None
+    return out if out.tzinfo else out.replace(tzinfo=timezone.utc)
+
+
+def read_reports(folder: Optional[Path] = None, days: int = 14, now: Optional[datetime] = None) -> list[dict]:
+    """Reports finished in the last ``days``, newest first (an unreadable
+    folder: none yet)."""
+    since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    out = []
+    try:
+        paths = sorted((folder or REPORTS).glob("*.json"))
+    except OSError:
+        return []
+    for path in paths:
+        if not ID_RE.match(path.stem):
+            continue
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(report, dict) or report.get("id") != path.stem:
+            continue
+        at = _at(report.get("finished_at"))
+        if at is None or at < since:
+            continue
+        out.append(report)
+    out.sort(key=lambda r: str(r.get("finished_at")), reverse=True)
+    return out
+
+
+def read_report(report_id: str, folder: Optional[Path] = None) -> Optional[dict]:
+    if not ID_RE.match(report_id or ""):
+        return None
+    try:
+        report = json.loads(((folder or REPORTS) / f"{report_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return report if isinstance(report, dict) and report.get("id") == report_id else None
+
+
+def latest(reports: Iterable[dict]) -> dict[str, dict]:
+    """incident key -> its newest report (``reports`` newest first)."""
+    out: dict[str, dict] = {}
+    for r in reports:
+        out.setdefault(str(r.get("incident", "")), r)
+    return out
+
+
+def pending(audit: Iterable, reports: Iterable[dict], now: datetime) -> set[str]:
+    """Incident keys with an Investigate or Reply request the fixer passed on
+    (audit outcome ``sent``) in the last PENDING_HOURS and no report for it yet."""
+    answered = {str(r.get("request_id", "")) for r in reports}
+    since = now - timedelta(hours=PENDING_HOURS)
+    out = set()
+    for a in audit:
+        if getattr(a, "action", "") in ("investigate", "reply") and getattr(a, "outcome", "") == "sent":
+            at = _at(getattr(a, "at", ""))
+            if at is not None and at > since and getattr(a, "id", "") not in answered:
+                out.add(str(getattr(a, "target", "")))
+    return out

@@ -11,11 +11,11 @@ lesson text).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
-from dashboard import actions, views
+from dashboard import actions, investigations, views
 
 #: a switch is NEAR once the equity has used three quarters of its room:
 #: within a quarter of the switch's own span of the level where it trips
@@ -34,6 +34,10 @@ class Item:
     #: an action's preview (step 5b): a GET that renders what would happen
     action: str = ""
     action_label: str = ""
+    #: the incident's key (step 6a: ``investigations.key``), for its diagnosis and the Investigate link
+    key: str = ""
+    #: the records behind the item, for the investigator (never rendered)
+    facts: tuple = field(default=(), compare=False)
 
 
 _R = re.compile(r"([+\-−]?\d+(?:\.\d+)?)\s?R\b")
@@ -155,10 +159,14 @@ def _switch(label: str) -> tuple[str, str]:
     return "kill", "kill switch"
 
 
-def _kill_items(kill: list[dict]) -> list[Item]:
+def _kill_items(kill: list[dict], day: Optional[date] = None) -> list[Item]:
     found: dict[tuple, tuple[int, Item]] = {}
 
     def keep(key: tuple, severity: int, item: Item) -> None:
+        if day is not None:
+            item = Item(item.text, item.href, item.count, item.action, item.action_label,
+                        key=investigations.key("kill", f"{key[0]}-{key[1]}", day),
+                        facts=tuple(x for x in kill if _who(str(x.get("label", ""))) == key[0]))
         if key not in found or severity > found[key][0]:
             found[key] = (severity, item)
 
@@ -214,7 +222,8 @@ def status(feed: dict, now: datetime) -> Status:
     a grey note naming it. Any other missing quote is red. The
     other grey notes: cards from hand runs and scheduled one-off checks (the
     scratch ledger), failed deliveries, and a stale or failed feed."""
-    red: list[Item] = list(_kill_items(feed.get("kill") or []))
+    today = now.astimezone(views.NY).date()
+    red: list[Item] = list(_kill_items(feed.get("kill") or [], today))
     notes: list[Item] = []
     since = now - timedelta(hours=24)
     recent = [a for a in feed.get("alerts") or [] if (_at(a.get("at")) or since) > since]
@@ -226,7 +235,11 @@ def status(feed: dict, now: datetime) -> Status:
             urgent.setdefault(str(a.get("title") or a.get("type") or "card"), a)
     for title, a in list(urgent.items())[:URGENT_SHOWN]:
         when = _at(a.get("at"))
-        red.append(Item(f"#urgent at {when.astimezone(views.NY):%H:%M} ET: {title}", "/health?channel=urgent"))
+        same = tuple(x for x in production if _urgent(x) and not data_gap(x)
+                     and str(x.get("title") or x.get("type") or "card") == title)
+        red.append(Item(f"#urgent at {when.astimezone(views.NY):%H:%M} ET: {title}", "/health?channel=urgent",
+                        key=investigations.title_key("urgent", title, when.astimezone(views.NY).date()),
+                        facts=same))
     if len(urgent) > URGENT_SHOWN:
         extra = len(urgent) - URGENT_SHOWN
         red.append(Item(f"{_plural(extra, 'more #urgent card')} in the last 24 hours.", "/health?channel=urgent",
@@ -246,8 +259,10 @@ def status(feed: dict, now: datetime) -> Status:
                 cards_, latest = fixed.get(name, ([], done))
                 fixed[name] = ([*cards_, a], max(latest, done, key=lambda r: str(r.get("at"))))
     for source, cards in gaps.items():
+        first = min((_at(c.get("at")) or now for c in cards)).astimezone(views.NY).date()
         red.append(Item(f"Data gap ({source}): {cards[0].get('title')}"
-                        + (f" ({len(cards)} cards)" if len(cards) > 1 else ""), "/health?channel=data"))
+                        + (f" ({len(cards)} cards)" if len(cards) > 1 else ""), "/health?channel=data",
+                        key=investigations.key("gap", source, first), facts=tuple(cards)))
     for scope in ("system", "user"):
         for u in (feed.get("units") or {}).get(scope) or []:
             if u.get("LoadState") == "not-found":
@@ -258,7 +273,8 @@ def status(feed: dict, now: datetime) -> Status:
                 can = scope == "system" and unit in actions.UNITS and u.get("ActiveState") == "failed"
                 red.append(Item(f"{unit} failed ({u.get('Result') or u.get('ActiveState')})", "/health",
                                 action=f"/action?do=restart&unit={unit}" if can else "",
-                                action_label="Approve a restart" if can else ""))
+                                action_label="Approve a restart" if can else "",
+                                key=investigations.key("unit", unit, today), facts=({**u, "scope": scope},)))
     # dashboard actions (steps 5b-5c): a refused HIGH-RISK request is red (who tried, and why it
     # failed: a wrong code, an expired form); every request the fixer took is a grey note
     for a in feed.get("actions") or []:
@@ -268,7 +284,9 @@ def status(feed: dict, now: datetime) -> Status:
         what = f"{a.get('action')} {a.get('target')}"
         if a.get("outcome") == "refused" and actions.high_risk(str(a.get("action"))):
             red.append(Item(f"A dashboard request to {what} was refused at {when.astimezone(views.NY):%H:%M} ET: "
-                            f"{a.get('why')}", "/actions"))
+                            f"{a.get('why')}", "/actions",
+                            key=investigations.key("action", str(a.get("id") or what)[:16],
+                                                   when.astimezone(views.NY).date()), facts=(a,)))
         elif a.get("outcome") in ("restarted", "started"):
             notes.append(Item(f"dashboard: {what} {a.get('outcome')} at {when.astimezone(views.NY):%H:%M} ET",
                               "/actions"))
