@@ -147,6 +147,7 @@ class PrepCycle:
             self.ledger.append("prep_pass", step="evening", for_session=session.isoformat(), model=result.model,
                                cost_usd=str(result.cost_usd), searches=result.searches,
                                scenarios=len(valid), refused=len(refused), reported=result.structured is not None,
+                               news=list(getattr(result, "sources", ()) or ()),
                                **({"cases_arm": cases_arm, "past_cases": cases_ids} if cases_arm else {}))
         if result.structured is None:
             self._report(SOURCE, f"the evening pass returned no draft ({result.stop_reason})")

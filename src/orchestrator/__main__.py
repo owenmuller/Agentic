@@ -1118,6 +1118,11 @@ def weekly() -> int:
         alerter.card(f"learning-weekly-{checks.clock().date()}", learning)
     elif learning is not None:
         print(learning.detail)
+    memo_card = _memo_card(checks)
+    if alerter.enabled and memo_card is not None:
+        alerter.card(f"memo-weekly-{checks.clock().date()}", memo_card)
+    elif memo_card is not None:
+        print(memo_card.detail)
     if alerter.enabled:
         sent = alerter.card(f"weekly-{checks.clock().date()}", _weekly_card(text, checks.clock().date(), checks.gate))
         alerter.close()
@@ -2831,6 +2836,117 @@ def alerts_ledger() -> int:
     return 0
 
 
+def _memo_as_of(args: list[str]) -> datetime:
+    """``--as-of YYYY-MM-DD`` is that day's 17:00 ET (the weekly's time); else now."""
+    if "--as-of" in args:
+        day = date.fromisoformat(args[args.index("--as-of") + 1])
+        return datetime.combine(day, datetime.min.time().replace(hour=17), _NY).astimezone(timezone.utc)
+    return datetime.now(timezone.utc)
+
+
+def _memo_parts():
+    import datasafety
+    from orchestrator import memo as memo_mod
+    from orchestrator.config import OrchestratorConfig
+
+    config = OrchestratorConfig.load().memo
+    data = default_data_dir()
+    return config, data, memo_mod.live_sources(data, datasafety.lab_data_root()), memo_mod
+
+
+def _memo_card(checks):
+    """The Friday portfolio memo (human ruling 2026-12-10, design 1.6), or
+    None while it is off. Written into the production data directory's
+    ``memo/``; a failure is a data card, never a lost weekly."""
+    from orchestrator import memo as memo_mod
+    from orchestrator.config import OrchestratorConfig
+
+    config = OrchestratorConfig.load().memo
+    if not config.enabled:
+        return None
+    try:
+        import datasafety
+
+        data = checks.audit.path.parent
+        src = memo_mod.live_sources(data, datasafety.lab_data_root())
+        facts, written, graded, _ = memo_mod.run(checks.clock(), config, src, data / config.directory,
+                                                 client=memo_mod.client_for(config))
+        for problem in facts.problems:
+            datahealth.report("weekly memo", problem)
+        return memo_mod.card(facts, written, graded)
+    except Exception as error:  # noqa: BLE001 - the memo never sinks the weekly
+        datahealth.report("weekly memo", f"the memo was not written ({type(error).__name__}: {str(error)[:160]})")
+        return None
+
+
+def memo() -> int:
+    """The Friday portfolio memo by hand (human ruling 2026-12-10, design 1.6):
+
+        python -m orchestrator memo [--as-of YYYY-MM-DD] [--no-call]
+
+    Outside a production unit it reads the scratch snapshot of production
+    data and the lab ledgers as files, and writes the scratch data
+    directory's ``memo/``. It never sends a card; the weekly does."""
+    logging.basicConfig(level=logging.WARNING)
+    args = sys.argv[2:]
+    load_environment()
+    config, data, src, memo_mod = _memo_parts()
+    client = None if "--no-call" in args else memo_mod.client_for(config)
+    facts, written, graded, (md, js) = memo_mod.run(_memo_as_of(args), config, src, data / config.directory,
+                                                    client=client)
+    print(f"[memo] module {memo_mod.__file__}")
+    print(md.read_text(encoding="utf-8"))
+    print(f"grade: {'PASS' if graded['ok'] else 'FAIL'} {'; '.join(graded['problems'])}")
+    print(f"model {written.model or '-'}, spend {written.cost_usd if written.cost_usd is not None else 0:.4f} USD, "
+          f"transcript {written.transcript_hash or '-'}")
+    print(f"wrote {md} and {js}")
+    return 0 if graded["ok"] or client is None else 1
+
+
+def memo_golden() -> int:
+    """The memo's structural golden on real Fridays (design 1.6):
+
+        python -m orchestrator memo-golden [--fridays D,D,D] [--runs N]
+
+    Default: the last three Fridays before today. Each run is graded: every
+    section written, 2-3 things to watch, every AI-trader and live holding
+    and each main-book sleeve named, no money figure, no figure code did not
+    supply. Files go to the scratch data directory's ``memo-golden/``."""
+    logging.basicConfig(level=logging.WARNING)
+    args = sys.argv[2:]
+    load_environment()
+    config, data, src, memo_mod = _memo_parts()
+    if "--fridays" in args:
+        fridays = [date.fromisoformat(d) for d in args[args.index("--fridays") + 1].split(",")]
+    else:
+        day = datetime.now(_NY).date() - timedelta(days=1)
+        fridays = []
+        while len(fridays) < 3:
+            if day.weekday() == 4:
+                fridays.append(day)
+            day -= timedelta(days=1)
+        fridays.reverse()
+    runs = int(args[args.index("--runs") + 1]) if "--runs" in args else 1
+    client = memo_mod.client_for(config)
+    print(f"[memo-golden] module {memo_mod.__file__}")
+    passed = total = 0
+    spend = 0.0
+    for friday in fridays:
+        as_of = datetime.combine(friday, datetime.min.time().replace(hour=17), _NY).astimezone(timezone.utc)
+        for n in range(1, runs + 1):
+            out = data / "memo-golden" / f"{friday}-{n}"
+            facts, written, graded, (md, _) = memo_mod.run(as_of, config, src, out, client=client)
+            total += 1
+            passed += bool(graded["ok"])
+            spend += written.cost_usd or 0.0
+            counts = ", ".join(f"{a.name} {len(a.holdings)}" for a in facts.accounts)
+            print(f"{friday} run {n}: {'PASS' if graded['ok'] else 'FAIL'} ({counts}; "
+                  f"{len(written.watch)} to watch){'' if graded['ok'] else ': ' + '; '.join(graded['problems'])}")
+            print(f"    {md}")
+    print(f"memo-golden: {passed}/{total} passed, spend {spend:.4f} USD")
+    return 0 if passed == total else 1
+
+
 _NY = ZoneInfo("America/New_York")
 #: Commands a human runs that write production by declaration: the emergency
 #: halt and resume, and the playbook's promote and demote (ruling 2026-11-04).
@@ -2930,6 +3046,10 @@ def main() -> int:
         return learn_promote()
     if command == "learn-hypotheses-golden":
         return learn_hypotheses_golden()
+    if command == "memo":
+        return memo()
+    if command == "memo-golden":
+        return memo_golden()
     print(
         f"unknown command {command!r}: expected check, health, run, attribution, "
         f"weekly, replay, golden, halt, resume, stress, overreaction, "

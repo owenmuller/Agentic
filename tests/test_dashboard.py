@@ -1189,3 +1189,15 @@ def test_the_feed_joins_main_book_post_mortems_to_their_decision_records(tmp_pat
     [case] = feed_mod.main_cases([entry, decline], audit)
     assert case["symbol"] == "CELH" and case["source"] == "form4_insiders" and case["opened"] == "2026-09-16"
     assert case["lesson"].startswith("Buy insider") and case["excess"] == 124.2
+
+
+def test_the_news_a_pass_saw_is_escaped_cited_first_and_linked_only_over_http():
+    from dashboard import pages
+
+    html = pages.news_list([
+        {"title": "<script>x</script>", "url": "javascript:alert(1)", "cited": False},
+        {"title": "Fed holds", "url": "https://news.example/fed", "page_age": "1 hour ago", "cited": True}])
+    assert html.index("Fed holds") < html.index("&lt;script&gt;")
+    assert '<a href="https://news.example/fed" rel="noopener noreferrer nofollow"' in html
+    assert "javascript:" not in html.split("&lt;script&gt;")[0] and 'href="javascript' not in html
+    assert "<script>" not in html and "cited" in html

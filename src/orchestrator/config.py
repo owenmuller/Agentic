@@ -705,6 +705,33 @@ class LearningConfig(BaseModel):
     cache_dir: str = "~/agentic-cache/learning"
 
 
+class MemoConfig(BaseModel):
+    """The Friday portfolio memo (human ruling 2026-12-10, design 1.6): code
+    computes every holding as a percentage of its account's value, the model
+    writes about them. For the human only: never an input to a prompt, a plan
+    or sizing (``orchestrator/memo.py``)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: Off until its golden replay and live round trip pass and a reviewed
+    #: commit switches it on; the weekly then writes it every Friday.
+    enabled: bool = False
+    #: The production research client's class_3 tier (pinned claude-sonnet-4-6)
+    #: with its search budget raised, as the momentum veto's reviewer runs.
+    tier: str = "class_3"
+    max_searches: int = Field(default=3, ge=0, le=5)
+    search_tool: str = "web_search_20250305"
+    timeout_seconds: int = Field(default=300, ge=30, le=900)
+    #: One run's hard cap: a pass starts only below it (design: ~$0.15 a week).
+    cap_usd: Decimal = Field(default=Decimal("0.50"), gt=0, le=Decimal("2"))
+    #: Sessions of daily returns behind each beta to SPY; fewer than
+    #: ``beta_min_sessions`` and the beta is n/a, never guessed.
+    beta_sessions: int = Field(default=60, ge=20, le=250)
+    beta_min_sessions: int = Field(default=40, ge=10, le=250)
+    #: Under the data directory: <week>.md for the human, <week>.json for the feed.
+    directory: str = "memo"
+
+
 class MomentumPrepConfig(BaseModel):
     """The momentum book's monthly prep job (human ruling 2026-10-13):
     ``python -m orchestrator momentum-prep``, run by its own unit. It builds
@@ -840,6 +867,8 @@ class OrchestratorConfig(BaseModel):
     add_decisions: AddDecisionsConfig = Field(default_factory=AddDecisionsConfig)
     #: The learning loop's journal (human rulings 2026-10-14 and 2026-11-04).
     learning: LearningConfig = Field(default_factory=LearningConfig)
+    #: The Friday portfolio memo (human ruling 2026-12-10, design 1.6).
+    memo: MemoConfig = Field(default_factory=MemoConfig)
 
     @classmethod
     def load(cls, path: Optional[Path] = None) -> "OrchestratorConfig":

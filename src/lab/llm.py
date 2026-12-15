@@ -39,17 +39,67 @@ class PassResult:
     cost_usd: Decimal
     transcript_hash: str
     stop_reason: Optional[str]
+    #: the search results the pass saw, each marked when the model's own text
+    #: cited it (step 4, design 1.1: "the news the model cited"); data only
+    sources: tuple = ()
+
+
+#: At most this many results are recorded a pass; a title is cut to TITLE_CHARS.
+MAX_SOURCES, TITLE_CHARS = 40, 200
+
+
+def _field(block: Any, name: str) -> Any:
+    return block.get(name) if isinstance(block, dict) else getattr(block, name, None)
+
+
+def sources_of(transcript: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every web-search result in a search phase's transcript, in order and
+    once per URL: its title, URL and page age, and ``cited`` when one of the
+    model's text blocks cites that URL. Read from the response; nothing is
+    sent. The titles are external content: recorded as data, never rendered
+    into a prompt (Constraint #5)."""
+    found: dict[str, dict[str, Any]] = {}
+    cited: set[str] = set()
+    for message in transcript:
+        if message.get("role") != "assistant" or isinstance(message.get("content"), str):
+            continue
+        for block in message.get("content") or []:
+            kind = _field(block, "type")
+            if kind == "web_search_tool_result":
+                results = _field(block, "content")
+                for result in results if isinstance(results, list) else []:
+                    url = _field(result, "url")
+                    if url and url not in found and len(found) < MAX_SOURCES:
+                        found[url] = {"title": str(_field(result, "title") or "")[:TITLE_CHARS], "url": str(url),
+                                      "page_age": _field(result, "page_age")}
+            elif kind == "text":
+                for citation in _field(block, "citations") or []:
+                    url = _field(citation, "url")
+                    if url:
+                        cited.add(str(url))
+    return [dict(item, cited=item["url"] in cited) for item in found.values()]
 
 
 class _CountingClient(AnthropicResearchClient):
-    """The production client, plus a count of web searches per call."""
+    """The production client, plus a count of web searches per call and the
+    results its search phase returned (the request itself is unchanged)."""
 
     searches = 0
+    sources: list = []
 
     def _track_usage(self, response: Any, usage: dict[str, int]) -> None:  # type: ignore[override]
         AnthropicResearchClient._track_usage(response, usage)
         server = getattr(getattr(response, "usage", None), "server_tool_use", None)
         self.searches += int(getattr(server, "web_search_requests", 0) or 0)
+
+    def _gather_evidence(self, system: str, messages: list[dict[str, Any]], resolved: Any,  # type: ignore[override]
+                         usage: dict[str, int]) -> list[dict[str, Any]]:
+        transcript = AnthropicResearchClient._gather_evidence(self, system, messages, resolved, usage)
+        try:
+            self.sources = sources_of(transcript)
+        except Exception:  # noqa: BLE001 - a record of the news never costs a pass
+            self.sources = []
+        return transcript
 
 
 class LabLLM:
@@ -96,6 +146,7 @@ class LabLLM:
 
     def scan(self, *, system: str, user: str, tool: dict[str, Any]) -> PassResult:
         self._client.searches = 0
+        self._client.sources = []
         result = self._client.research(system=system, user=user, tool=tool, tier=self.TIER)
         searches = self._client.searches
         tokens = result.est_cost_usd
@@ -115,4 +166,5 @@ class LabLLM:
             cost_usd=tokens + self._fee * searches,
             transcript_hash=result.transcript_hash,
             stop_reason=result.stop_reason,
+            sources=tuple(self._client.sources),
         )

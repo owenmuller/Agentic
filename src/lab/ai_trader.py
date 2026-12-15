@@ -811,6 +811,7 @@ class AiTrader:
                 token_cost_usd=result.token_cost_usd, searches=result.searches,
                 input_tokens=result.input_tokens, output_tokens=result.output_tokens,
                 transcript_hash=result.transcript_hash, reported=result.structured is not None,
+                news=list(getattr(result, "sources", ()) or ()),
                 market_view=structured.get("market_view"), no_trade_reason=structured.get("no_trade_reason"),
                 ideas=ideas,
                 # which brief this pass saw (ruling 2026-10-15): the learning

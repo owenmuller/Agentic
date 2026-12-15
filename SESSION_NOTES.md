@@ -4167,6 +4167,26 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-14 (night) — Ruling: the main-book judged thesis check is deferred; the weekly memo started
+
+- **Ruling (human, 2026-12-14):** the main-book judged thesis check is DEFERRED until a judged position can open again. It is not built. The main book's case folders wait with it (they were to come with the checks).
+  - Why: all 77 open main-book positions are rules-based, and the judged sources have been measurement-only since 10-14 (see the 12-11 entry).
+  - Recorded in CLAUDE.md § Trade Library, item 4.
+- **Step 4, what is left:** the weekly memo, then the cited-news recording, then the step-4 report.
+- **Fixer setup:** the human is running the steps from `ops/fixer/SETUP.md` and will paste each output, the two refusal tests included.
+- **Weekly memo, BUILT, OFF** (`memo.enabled: false`; details in CLAUDE.md § Trade Library, item 6).
+  - Survey: the audit log's net fills by sleeve match the main broker account exactly (47 positions, no mismatch), so production and the golden share one path. Open main-book positions: momentum 15, mechanical 30, SPY, SGOV (77 lots in 47 names).
+  - First run (12-11): the grade flagged "S&P 500" (an index name: now allowed).
+  - Golden, first pass 2/3: 12-04 failed on "100% cash" (the facts' "100.0%") and "betas above 3.0" (AMAT's 3.00). Figures are now compared by value; fresh golden 3/3, $0.58.
+  - What the memos say: the main book is about 89% invested and 83% beta-weighted, with no bearish offset; its biggest single risk, each week, is a broad sell-off through SPY (29%) and the high-beta momentum and mechanical names (ENTG, HPE, BE, INTC, NVDA, AMAT). The AI trader's books are small and near flat in beta.
+  - Known weakness: searched facts can be wrong (12-11: "Tuesday 16 December"; Dec 16 is a Wednesday).
+  - Screenshot: the Home card with the 12-11 golden memo, scratch server (`memo-home-desktop.png`, `memo-home-phone.png`).
+- **Cited news, BUILT and live from the next session** (details in CLAUDE.md § Trade Library, case files).
+  - Every searching AI-trader pass records the results its search phase returned and which ones its text cited. The lab's client subclass reads them from the search transcript before elision, so the request is byte-for-byte the same and the main book's client is untouched.
+  - Live round trip (`planner-golden --live`): PASS, 19 results, 6 cited, $0.26.
+  - The no-search replay in the same command: 2/3, then 2/3 again on a re-run, failing different cases on the known habits (a fund outside the universe, GLD's own trend). Prompts unchanged; the replay never searches, so the news code is not in its path.
+  - On the case page: "News the pass saw", cited first; a title is escaped, and only an http(s) address becomes a link.
+
 ### 2026-12-11 (night) — Past cases A/B ON from 12-14; the first thesis checks
 
 - **Ruling (human, 2026-12-11):** the past cases go to `mode: ab` from the 2026-12-14 session. A new config field `past_cases.start` makes the date explicit: no arm is drawn before it.

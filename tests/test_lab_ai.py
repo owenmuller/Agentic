@@ -495,6 +495,89 @@ def test_the_wrapper_meters_tokens_and_searches():
     assert result.cost_usd == tokens + D("0.03")
 
 
+def _search_block(*results):
+    return SimpleNamespace(type="web_search_tool_result", tool_use_id="t1",
+                           content=[SimpleNamespace(type="web_search_result", url=u, title=t, page_age=a,
+                                                    encrypted_content="x") for u, t, a in results])
+
+
+def test_the_news_a_pass_saw_is_read_from_its_search_phase_and_marked_when_cited():
+    from lab.llm import MAX_SOURCES, TITLE_CHARS, sources_of
+
+    cite = SimpleNamespace(type="web_search_result_location", url="https://b.example/2", title="B",
+                           cited_text="...", encrypted_index="x")
+    transcript = [
+        {"role": "user", "content": "u"},
+        {"role": "assistant", "content": [
+            SimpleNamespace(type="server_tool_use", id="t1", name="web_search", input={"query": "q"}),
+            _search_block(("https://a.example/1", "A" * 300, "2 hours ago"), ("https://b.example/2", "B", None)),
+            SimpleNamespace(type="text", text="B says so.", citations=[cite])]},
+        {"role": "assistant", "content": [
+            {"type": "web_search_tool_result", "content": [{"url": "https://a.example/1", "title": "again"},
+                                                           {"url": "https://c.example/3", "title": "C"}]},
+            # a search error carries an object, not a list: no results
+            SimpleNamespace(type="web_search_tool_result", content=SimpleNamespace(error_code="max_uses_exceeded"))]},
+    ]
+    news = sources_of(transcript)
+    assert [n["url"] for n in news] == ["https://a.example/1", "https://b.example/2", "https://c.example/3"]
+    assert [n["cited"] for n in news] == [False, True, False]
+    assert len(news[0]["title"]) == TITLE_CHARS and news[0]["page_age"] == "2 hours ago"
+    many = [{"role": "assistant", "content": [_search_block(*[(f"https://x/{i}", "t", None) for i in range(60)])]}]
+    assert len(sources_of(many)) == MAX_SOURCES
+
+
+def test_the_wrapper_records_the_news_without_changing_the_request():
+    from lab.llm import LabLLM
+
+    class Usage:
+        input_tokens, output_tokens = 1000, 100
+        cache_creation_input_tokens = cache_read_input_tokens = 0
+        server_tool_use = SimpleNamespace(web_search_requests=1)
+
+    class Messages:
+        def __init__(self):
+            self.requests = []
+
+        def create(self, **request):
+            self.requests.append(request)
+            if request.get("tool_choice"):
+                block = SimpleNamespace(type="tool_use", name="submit_trade_ideas", input={"market_view": "m", "ideas": []})
+                return SimpleNamespace(content=[block], stop_reason="tool_use", model=request["model"], usage=Usage())
+            return SimpleNamespace(content=[_search_block(("https://a.example/1", "A", None))], stop_reason="end_turn",
+                                   model=request["model"], usage=Usage())
+
+    fake = SimpleNamespace(messages=Messages())
+    llm = LabLLM(CFG, client=fake)
+    result = llm.scan(system="s", user="u", tool=TOOL)
+    assert result.sources == ({"title": "A", "url": "https://a.example/1", "page_age": None, "cited": False},)
+    search, report = fake.messages.requests
+    # the report phase still sees the results elided (the production request shape)
+    assert not any(getattr(b, "type", None) == "web_search_tool_result" or
+                   (isinstance(b, dict) and b.get("type") == "web_search_tool_result")
+                   for m in report["messages"] if isinstance(m.get("content"), list) for b in m["content"])
+    # a second pass starts with no news of its own
+    fake.messages.create = lambda **r: SimpleNamespace(
+        content=[SimpleNamespace(type="tool_use", name="submit_trade_ideas", input={"market_view": "m", "ideas": []})]
+        if r.get("tool_choice") else [SimpleNamespace(type="text", text="none", citations=None)],
+        stop_reason="tool_use" if r.get("tool_choice") else "end_turn", model=r["model"], usage=Usage())
+    assert llm.scan(system="s", user="u", tool=TOOL).sources == ()
+
+
+def test_the_scan_pass_records_its_news(lab_env):
+    class NewsLLM(FakeLLM):
+        def scan(self, **kwargs):
+            from dataclasses import replace
+
+            return replace(super().scan(**kwargs), sources=({"title": "T", "url": "https://n/1", "page_age": None,
+                                                             "cited": True},))
+
+    world = World()
+    trader = trader_for(world, lab_env, NewsLLM([]))
+    trader.tick(et(12, "09:46"))
+    assert trader.account.ledger.events(["llm_pass"])[0]["news"] == [
+        {"title": "T", "url": "https://n/1", "page_age": None, "cited": True}]
+
+
 def test_a_failed_pass_is_a_fault_not_a_trade(lab_env):
     class Broken(FakeLLM):
         def scan(self, **kwargs):

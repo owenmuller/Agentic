@@ -520,6 +520,17 @@ def momentum_section(feed: dict) -> None:
                         "since": {line["day"]: line.get("since") or {} for line in lines if line.get("day")}}
 
 
+def memo_section(feed: dict, data: Optional[Path] = None) -> None:
+    """The Friday portfolio memo (design 1.6), read as a file: the latest
+    week's JSON the weekly wrote into the production data directory. None
+    before the first one."""
+    data = data or datasafety.production_data_dir()
+    if data is None:
+        raise RuntimeError("no production data directory")
+    files = sorted((data / "memo").glob("*-W*.json"))
+    feed["memo"] = json.loads(files[-1].read_text(encoding="utf-8")) if files else None
+
+
 def scoreboard_events(account: str) -> list[dict]:
     from lab import scoreboard_run
 
@@ -684,6 +695,7 @@ def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None, sen
                        ("alerts", lambda: alerts_section(feed)), ("selfheal", lambda: selfheal_section(feed)),
                        ("units", lambda: units_section(feed)),
                        ("experiments", lambda: experiments_section(feed, today)),
+                       ("memo", lambda: memo_section(feed)),
                        ("letter", lambda: letter_section(feed, directory, now, send=send))):
         try:
             step()

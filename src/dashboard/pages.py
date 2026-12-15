@@ -562,7 +562,73 @@ def home(src: views.Sources, q: dict, now: datetime) -> str:
           '<span class="badge b-good">yes</span>' if a.get("delivered") else f'<span class="badge b-bad">FAILED</span> {e(a.get("reason"))}']
          for a in urgent]) + '<p class="small muted">There is no acknowledgement in the card system, so "open" here '
         'means every #urgent card (and every failed delivery) of the last 72 hours.</p>', "home_urgent")
-    return layout("/home", "Home", accounts + kill + today_card + alerts, feed, now)
+    return layout("/home", "Home", accounts + kill + today_card + memo_card(feed.get("memo")) + alerts, feed, now)
+
+
+def _w(value: Optional[float]) -> str:
+    """A share of an account's value, unsigned unless negative (a weight is not a return)."""
+    return '<span class="muted">n/a</span>' if value is None else f"{value:.1%}"
+
+
+def news_list(news: list) -> str:
+    """The search results a pass saw, the ones its text cited first. Only an
+    http(s) address becomes a link; titles are external text, escaped."""
+    items = sorted((n for n in news if isinstance(n, dict)), key=lambda n: not n.get("cited"))
+    rows = []
+    for n in items:
+        url = str(n.get("url") or "")
+        title = e(n.get("title") or url)
+        link = (f'<a href="{e(url)}" rel="noopener noreferrer nofollow" target="_blank">{title}</a>'
+                if re.match(r"^https?://", url) else title)
+        badge = ' <span class="badge">cited</span>' if n.get("cited") else ""
+        age = f' <span class="small muted">{e(n.get("page_age"))}</span>' if n.get("page_age") else ""
+        rows.append(f"<li>{link}{badge}{age}</li>")
+    return "<ul>" + "".join(rows) + "</ul>"
+
+
+_MEMO_TITLES =(("holdings", "The holdings"), ("relations", "How they relate"), ("exposure", "Exposure"),
+                ("biggest_risk", "The biggest single risk"))
+
+
+def memo_card(m: Optional[dict]) -> str:
+    """The Friday portfolio memo (design 1.6): the model's paragraphs, the
+    things to watch, each account's exposure and, folded, every holding.
+    Percentages of each account's own value; no dollars."""
+    if not m:
+        return card("Weekly portfolio memo", "<p class='muted'>No memo yet: the Friday weekly writes one once it is "
+                                             "switched on.</p>", "home_memo")
+    body = [f"<p class='small muted'>Week ending {e(m.get('day'))}. Every figure is a percentage of its own "
+            f"account's value, computed by code.</p>"]
+    sections = m.get("sections") or {}
+    if m.get("fault") and not any(sections.values()):
+        body.append(f"<p class='muted'>The written part is missing ({e(m.get('fault'))}); the figures are complete.</p>")
+    for key, title in _MEMO_TITLES:
+        if sections.get(key):
+            body.append(f"<h3>{e(title)}</h3><p>{e(sections[key])}</p>")
+    if m.get("watch"):
+        body.append("<h3>What would change the view</h3><ul>" + "".join(
+            f"<li><b>{e(w.get('observable'))}</b> {e(w.get('why'))}</li>" for w in m["watch"]) + "</ul>")
+    grade = m.get("grade") or {}
+    if grade and not grade.get("ok", True):
+        body.append(f"<p class='small'><span class='badge b-warn'>check</span> {e('; '.join(grade.get('problems') or []))}</p>")
+    rows = []
+    for a in m.get("accounts") or []:
+        x = a.get("exposure") or {}
+        rows.append([f"<b>{e(a.get('name'))}</b>", e(x.get("holdings")), _w(x.get("invested")),
+                     _w(x.get("net")), _w(x.get("gross_leverage_adjusted")),
+                     _w(x.get("beta_weighted"))])
+    body.append(table(["Account", "Holdings", "Invested", "Net", "Leverage-adjusted", "Beta-weighted"], rows,
+                      frozenset(range(1, 6))))
+    for a in m.get("accounts") or []:
+        hs = a.get("holdings") or []
+        if not hs:
+            continue
+        body.append(f"<details><summary>{e(a.get('name'))}: every holding</summary>" + table(
+            ["Holding", "Group", "Instrument", "Direction", "Weight", "Sector", "Beta"],
+            [[f"<b>{e(h.get('symbol'))}</b>", e(h.get("group")), e(h.get("instrument")), e(h.get("direction")),
+              _w(h.get("weight")), e(h.get("sector")),
+              "n/a" if h.get("beta") is None else e(f"{h['beta']:.2f}")] for h in hs], frozenset({4, 6})) + "</details>")
+    return card("Weekly portfolio memo", "".join(body), "home_memo")
 
 
 def _et(stamp: str) -> str:
@@ -975,7 +1041,10 @@ def case(src: views.Sources, q: dict, now: datetime) -> str:
             prop.get("moved_since_close"), (int, float)) else None),
         ("Search transcript", (pre.get("plan_pass") or scan).get("transcript_hash"))])
     out.append(card("Before the trade" if plan else "The idea and its refusal", before, "case_before"))
-    fills = [x for x in parts if x.get("part") == "fill"]
+    news = (pre.get("plan_pass") or scan).get("news") or []
+    if news:
+        out.append(card("News the pass saw", news_list(news), "case_news"))
+    fills =[x for x in parts if x.get("part") == "fill"]
     if fills:
         out.append(card("Fills", table(["When (ET)", "Side", "Why", "Quantity", "Price"], [
             [e(_et(str(x.get("at") or ""))), e(x["data"].get("side")), e(x["data"].get("reason")),

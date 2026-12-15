@@ -517,3 +517,20 @@ learning:
   # one run's ceilings: the first run is the backfill (~290 cases, ~$1.20)
   max_entries_per_run: 800
   max_spend_per_run_usd: 4.00
+
+# The Friday portfolio memo (human ruling 2026-12-10, design 1.6): every
+# holding of the main book, the AI trader and the live mirror as a percentage
+# of its own account's value, computed by code; the pinned class_3 model
+# (claude-sonnet-4-6, 3 searches) writes the paragraphs. For the human only:
+# never an input to a prompt, a plan or sizing. Written by the Friday weekly
+# into data/memo/; OFF until its golden replay and live round trip pass.
+memo:
+  enabled: false
+  tier: class_3
+  max_searches: 3
+  search_tool: web_search_20250305
+  timeout_seconds: 300
+  cap_usd: 0.50
+  beta_sessions: 60
+  beta_min_sessions: 40
+  directory: memo

@@ -124,7 +124,8 @@ def pre_trade(plan: dict, paper: Sequence[dict]) -> dict:
                 p = passes[-1]
                 out["plan_pass"] = {"at": p.get("at"), "scan": p.get("scan"), "regime": _obj(p.get("regime")),
                                     "regime_inputs": _obj(p.get("regime_inputs")),
-                                    "transcript_hash": p.get("transcript_hash"), "model": p.get("model")}
+                                    "transcript_hash": p.get("transcript_hash"), "model": p.get("model"),
+                                    "news": p.get("news")}
         out["premium_check"] = [_clean(e) for e in paper
                                 if e.get("event") == "option_affordability" and str(e.get("tid")) == str(tid)]
     else:
@@ -133,7 +134,7 @@ def pre_trade(plan: dict, paper: Sequence[dict]) -> dict:
             p = passes[-1]
             out["scan_pass"] = {"at": p.get("at"), "scan": p.get("scan"), "market_view": p.get("market_view"),
                                 "brief_arm": p.get("brief_arm"), "transcript_hash": p.get("transcript_hash"),
-                                "model": p.get("model"), "idea": _idea_from_pass(p, symbol)}
+                                "model": p.get("model"), "idea": _idea_from_pass(p, symbol), "news": p.get("news")}
     contexts = _same_day_scan((e for e in paper if e.get("event") == "context_pass"), day, plan.get("scan"))
     for c in reversed(contexts):
         decision = (_obj(c.get("decisions")) or {}).get(symbol) if isinstance(_obj(c.get("decisions")), dict) else None

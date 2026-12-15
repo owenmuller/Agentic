@@ -69,6 +69,11 @@ HELP: dict[str, str] = {
     "home_urgent": (
         "Every urgent alert and every failed alert delivery of the last 72 hours. Urgent alerts go to #urgent and "
         "mean something may need you. Good looks like an empty table."),
+    "home_memo": (
+        "A weekly note on what the three accounts hold, written on Friday evenings: code computes every figure as a "
+        "percentage of its own account's value (no dollars, no returns), and the model writes the paragraphs from "
+        "them after up to 3 web searches. It is for you only, and no trading decision ever reads it. Good looks "
+        "like no surprises: you can see where the money sits and what would hurt it most."),
     # -- Report card --
     "report_goals": (
         "The goals scorecard for one window: each goal met, missed, or not judged (n/a) when there is nothing to "
@@ -117,6 +122,10 @@ HELP: dict[str, str] = {
         "What the AI trader had when it acted, as recorded at the time: the thesis, the plan's stop and target, "
         "the market call, the intraday context and the news clock. Nothing here is filled in later. Good looks "
         "like a thesis with a named reason and a plan whose target is at least twice its stop."),
+    "case_news": (
+        "The web search results the AI's pass read before this idea, with the ones its own text cited marked "
+        "'cited'; recorded from 2026-12-15 (earlier passes kept only a fingerprint of their searches). Good looks "
+        "like cited sources that are recent and actually about the thesis's catalyst."),
     "case_fills": (
         "Each order that filled, with its price and quantity. Good looks like fills close to the plan's entry and "
         "exit levels."),

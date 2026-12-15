@@ -486,8 +486,11 @@ def live_plan(ai: Any, data: PlannerData, llm: Any, now: datetime, stocks: list[
     market = planner.Market(trend=reg.get("trend"), risk=reg.get("risk"), trends=trends,
                             defensive=frozenset(cfg.defensive),
                             inverse=lambda s: (ai.leverage_factors.get(s.upper()) or 1) < 0)
+    news = list(getattr(result, "sources", ()) or ())
     lines = [f"model {result.model}, {result.searches} search(es), ${float(result.cost_usd):.3f}; regime "
-             f"{reg.get('trend')}/{reg.get('risk')}: {str(reg.get('reasoning'))[:300]}"]
+             f"{reg.get('trend')}/{reg.get('risk')}: {str(reg.get('reasoning'))[:300]}",
+             f"news recorded: {len(news)} result(s), {sum(1 for n in news if n.get('cited'))} cited"
+             + "".join(f"\n    {'*' if n.get('cited') else '-'} {n.get('title')} <{n.get('url')}>" for n in news[:6])]
     ok = result.structured is not None and reg.get("trend") in planner.TRENDS and reg.get("risk") in planner.RISKS
     armed: list[Trigger] = []
     items = plan.get("watchlist") or []
