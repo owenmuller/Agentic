@@ -4182,7 +4182,9 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
   - Rehearsal on the droplet: the whole suite in an empty environment with a throwaway HOME, 768M: about 6 minutes, green.
   - Gated on the suite folder: before SETUP § 9a, no fix is attempted.
 - **Readings, flagged:** the agent's code runs only in the suite unit (the design said pytest in the clone); one pass, no test-and-retry; the 16:30-08:00 weekday window; $1.50 and 2 a day; the laptop-review additions (`ops/`, `config/lab.yaml`, the dashboard's actions, web and identity, `pyproject.toml`); CLAUDE.md and SESSION_NOTES never writable by it.
-- **Waiting on the human:** delete the two journal archives; SETUP § 9 (9a-9g). Then 6c (approve and deploy).
+- **Install (human):** journals deleted (0 tokens left); 9a-9d passed (polkit: only `start investigator-suite@<40 hex>` allowed; suite selftest 16/16).
+  - **9e failed one check, my defect:** `~/agentic.git` "not readable". Permissions and the sandbox were fine. Git runs `git-upload-pack` as a child to read a repository by path and strips `-c` config from its environment, so `safe.directory=*` never reached it, and it refused a repository owned by `agentic` as "dubious ownership". The fix's clone and fetch had the same defect. Fixed by giving the child its own setting (`--upload-pack "git -c 'safe.directory=*' upload-pack"`). A regression test uses git's `GIT_TEST_ASSUME_DIFFERENT_OWNER` to reproduce the server (the plain read refused, the selftest's read, the clone and a fetch passing). The tests had missed it because one user owned every test repository.
+- **Waiting on the human:** 9e again, 9f, 9g. Then 6c (approve and deploy).
 
 ### 2026-12-15 (01:00 ET) — Step 6a: the investigator (diagnose only), built and waiting on its install
 

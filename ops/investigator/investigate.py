@@ -110,6 +110,11 @@ PROMPT_TEXT = re.compile(r"^[A-Z_]*(SYSTEM|PROMPT)[A-Z_]*\s*[:=]|^def [a-z_]*pro
 #: the owner's files: the investigator never writes them
 NO_WRITE = ("CLAUDE.md", "SESSION_NOTES.md")
 AUTHOR = ("Agentic investigator", "investigator@agentic.invalid")
+#: Reading the server's repository (owned by agentic) goes through a second
+#: process, git-upload-pack, and git strips command-line config (``-c``) from
+#: its environment: without its own ``safe.directory`` it refuses the
+#: repository as "dubious ownership". Found by the 6b install's selftest.
+UPLOAD_PACK = "git -c 'safe.directory=*' upload-pack"
 
 HOME = Path("/home/agentic")
 REPO = HOME / "Agentic"
@@ -907,9 +912,10 @@ def prepare_work(paths: Paths, branch: str, run: Runner) -> str:
     if not (paths.work / ".git").is_dir():
         if paths.work.exists():
             shutil.rmtree(paths.work)
-        _g(run, paths, paths.state_dir, "clone", "-q", "--no-hardlinks", str(paths.origin), str(paths.work))
+        _g(run, paths, paths.state_dir, "clone", "-q", "--no-hardlinks", "-u", UPLOAD_PACK, str(paths.origin),
+           str(paths.work))
     else:
-        _g(run, paths, paths.work, "fetch", "-q", "--prune", "origin")
+        _g(run, paths, paths.work, "fetch", "-q", "--prune", "--upload-pack", UPLOAD_PACK, "origin")
     try:
         _g(run, paths, paths.work, "cat-file", "-e", f"{base}^{{commit}}")
     except FixError:
@@ -1291,6 +1297,13 @@ FORBIDDEN = (HOME / "Agentic" / ".env", HOME / ".config" / "agentic" / "rh_oauth
              Path("/etc/agentic-investigator/anthropic.env"))
 
 
+def origin_readable(paths: Paths, run: Runner) -> bool:
+    """The server's repository answers the way the fix path reads it."""
+    code, text = run(["git", "-c", "safe.directory=*", "ls-remote", "--upload-pack", UPLOAD_PACK, str(paths.origin),
+                      "HEAD"], _env(paths))
+    return code == 0 and bool(re.match(r"[0-9a-f]{40}\s", text))
+
+
 def selftest(paths: Paths, client_factory: Callable[[], Any]) -> int:
     fails = 0
 
@@ -1330,8 +1343,7 @@ def selftest(paths: Paths, client_factory: Callable[[], Any]) -> int:
             line(False, f"read {path}: {type(error).__name__} (it must be readable)")
     code, text = _run(["journalctl", "--no-pager", "-n", "1", "-u", "agentic-paper.service"], _env(paths))
     line(code == 0 and "No journal files" not in text, "journal readable")
-    code, text = _run(["git", "-c", "safe.directory=*", "ls-remote", str(paths.origin), "HEAD"], _env(paths))
-    line(code == 0 and bool(re.match(r"[0-9a-f]{40}\s", text)), f"{paths.origin} readable (the fixes' clone)")
+    line(origin_readable(paths, _run), f"{paths.origin} readable (the fixes' clone)")
     line(paths.suite.is_dir(), f"{paths.suite} exists (the test suites' results)")
     try:
         client = client_factory()

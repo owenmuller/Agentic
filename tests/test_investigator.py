@@ -475,6 +475,22 @@ def _edits(*extra):
                               "why": "add() subtracted.", "tests": "tests/test_add_zero.py", "risks": "None."}, "d"))])
 
 
+def _other_owner(cmd, env):
+    """git as on the server, where agentic owns the repository and the
+    investigator reads it (git's own switch for a different owner)."""
+    return inv._run_long(cmd, {**env, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"})
+
+
+def test_the_servers_repository_is_read_as_another_users(fixpaths):
+    # the switch reproduces the server: a plain read is refused
+    code, text = _other_owner(["git", "-c", "safe.directory=*", "ls-remote", str(fixpaths.origin), "HEAD"],
+                              inv._env(fixpaths))
+    assert code != 0 and "dubious ownership" in text
+    assert inv.origin_readable(fixpaths, _other_owner)
+    base = inv.prepare_work(fixpaths, "fix/aaaaaaaaaaaa", _other_owner)     # the clone
+    assert inv.prepare_work(fixpaths, "fix/bbbbbbbbbbbb", _other_owner) == base   # and a fetch
+
+
 def test_writes_stay_in_the_work_tree_and_off_the_owners_files(fixpaths):
     inv.prepare_work(fixpaths, "fix/aaaaaaaaaaaa", inv._run_long)
     work = fixpaths.in_work()
