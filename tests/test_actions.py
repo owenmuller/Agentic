@@ -1,0 +1,673 @@
+"""The action inbox, steps 5b-5c (human rulings 2026-12-10, items 7-9).
+
+The path under test, end to end through the real Unix-socket server:
+
+    preview (GET, renders only) -> confirm (the one POST: one signed request
+    file, nothing executed) -> the fixer (re-checks everything, the code
+    included, then restarts a failed unit or starts the executor) -> the
+    executor (re-checks the fixer's order, runs the human's own command once).
+
+Every refusal leaves the queue empty or the request undone.
+"""
+from __future__ import annotations
+
+import base64
+import http.client
+import importlib.util
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlencode
+
+import pytest
+
+from dashboard import actions, pages, views, web
+from dashboard import digest as dg
+from test_dashboard import DAYS, ROOT, site  # noqa: F401 - the shared fixture
+
+OWNER = "owner@example.com"
+ORIGIN = "https://agentic.example.ts.net"
+LOGIN = "Tailscale-User-Login"
+RFC_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+NOW = datetime(DAYS[-1].year, DAYS[-1].month, DAYS[-1].day, 19, 0, tzinfo=timezone.utc)
+
+
+def _load(name: str, path: Path):
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+fixer = _load("fixer", ROOT / "ops" / "fixer" / "fixer.py")
+execute = _load("execute_action", ROOT / "ops" / "fixer" / "execute.py")
+
+
+def code_at(when: datetime) -> str:
+    return fixer.totp_at(RFC_SECRET, int(when.timestamp()) // fixer.TOTP_STEP)
+
+
+class Ctl:
+    """A fake systemctl: unit states, and every call recorded."""
+
+    def __init__(self, failed: tuple[str, ...] = ()):
+        self.failed = set(failed)
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args):
+        args = list(args)
+        if args[0] == "show":
+            unit = args[1]
+            state = "failed" if unit in self.failed else "active"
+            return 0, f"LoadState=loaded\nActiveState={state}\nResult={'exit-code' if state == 'failed' else 'success'}\n" \
+                      "StateChangeTimestampMonotonic=1\n"
+        self.calls.append(args)
+        return 0, ""
+
+
+@dataclass
+class Env:
+    folder: Path
+    sock: str
+    key: Path
+    origin: Path
+    owner: Path
+    queue: Path
+    state: Path
+    results: Path
+    totp: Path
+    sources: views.Sources
+
+    @property
+    def paths(self):
+        return fixer.QueuePaths(state_dir=self.state, queue=self.queue, key=self.key, owner=self.owner,
+                                totp=self.totp)
+
+    def key_bytes(self) -> bytes:
+        return actions.read_key(self.key)
+
+
+@pytest.fixture
+def env(site, monkeypatch):  # noqa: F811
+    sources, _ = site
+    monkeypatch.setattr(web, "CLOCK", lambda: NOW)
+    folder = Path(tempfile.mkdtemp(prefix="act", dir="/tmp"))        # a socket path stays under 108 bytes
+    key = folder / "queue.key"
+    key.write_bytes(base64.b64encode(os.urandom(48)) + b"\n")
+    origin = folder / "origin"
+    origin.write_text(ORIGIN + "\n")
+    owner = folder / "owner"
+    owner.write_text(OWNER + "\n")
+    queue = folder / "queue"
+    queue.mkdir()
+    state = folder / "state"
+    results = folder / "results"
+    totp = folder / "totp.key"
+    totp.write_text(RFC_SECRET + "\n")
+    monkeypatch.setattr(actions, "AUDIT", state / "audit.jsonl")
+    monkeypatch.setattr(actions, "RESULTS", results)
+    monkeypatch.setattr(actions, "QUEUE", queue)
+    sock = folder / "web.sock"
+    srv = web.make_unix_server(sources, sock, owner_file=owner, key_file=key, origin_file=origin, queue=queue)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield Env(folder, str(sock), key, origin, owner, queue, state, results, totp, sources)
+    srv.shutdown()
+    srv.server_close()
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def call(sock: str, method: str, path: str, headers=(), body: bytes | None = None):
+    class Conn(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(20)
+            self.sock.connect(sock)
+
+    conn = Conn("dashboard")
+    conn.putrequest(method, path)
+    for name, value in headers:
+        conn.putheader(name, value)
+    if body is not None:
+        conn.putheader("Content-Length", str(len(body)))
+    conn.endheaders(body)
+    response = conn.getresponse()
+    text = response.read().decode("utf-8")
+    out = (response.status, {k.lower(): v for k, v in response.getheaders()}, text)
+    conn.close()
+    return out
+
+
+def preview(env: Env, query: str, login: str = OWNER):
+    status, headers, html = call(env.sock, "GET", f"/action?{query}", [(LOGIN, login)] if login else [])
+    session = re.search(r"dash_session=([0-9a-f]{32})", headers.get("set-cookie", ""))
+    fields = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', html))
+    return status, headers, html, session.group(1) if session else None, fields
+
+
+def confirm(env: Env, session, fields: dict, *, origin=ORIGIN, login=OWNER, extra_headers=()):
+    body = urlencode(fields).encode("ascii")
+    headers = [("Content-Type", "application/x-www-form-urlencoded")]
+    if login:
+        headers.append((LOGIN, login))
+    if origin:
+        headers.append(("Origin", origin))
+    if session:
+        headers.append(("Cookie", f"dash_session={session}"))
+    headers.extend(extra_headers)
+    return call(env.sock, "POST", "/action/confirm", headers, body)
+
+
+def halt_form(env: Env, account: str = "ladder", when: datetime = NOW):
+    status, _, _, session, fields = preview(env, f"do=halt&account={account}")
+    assert status == 200 and session and set(fields) == {"csrf", "do", "account", "expires", "token"}
+    return session, dict(fields, typed=account, reason="phone test", code=code_at(when))
+
+
+def queued(env: Env) -> list[Path]:
+    return sorted(env.queue.iterdir())
+
+
+# -- the preview ---------------------------------------------------------------------------------
+
+def test_the_preview_renders_the_form_and_changes_nothing(env):
+    status, headers, html, session, fields = preview(env, "do=halt&account=ladder")
+    assert status == 200 and "HIGH RISK: halt ladder" in html and "Leverage ladder (paper)" in html
+    assert 'autocomplete="one-time-code"' in html and 'inputmode="numeric"' in html and "Type <b>ladder</b>" in html
+    cookie = headers["set-cookie"]
+    assert session and "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie
+    assert fields["do"] == "halt" and fields["account"] == "ladder"
+    assert int(fields["expires"]) == int(NOW.timestamp()) + 300
+    assert headers["referrer-policy"] == "same-origin" and "form-action 'self'" in headers["content-security-policy"]
+    assert queued(env) == []
+
+
+def test_a_restart_preview_shows_the_units_state(env):
+    status, _, html, _, fields = preview(env, "do=restart&unit=agentic-weekly.service")
+    assert status == 200 and "Restart agentic-weekly.service" in html and "Approve the restart" in html
+    assert fields["unit"] == "agentic-weekly.service"
+    assert "authenticator" not in html
+
+
+@pytest.mark.parametrize("query,why", [
+    ("do=halt&account=ladder", "someone other than the pinned owner"),
+    ("do=launch&account=ladder", "not on the allowlist"),
+    ("do=halt&account=everything", "is not an allowed account"),
+    ("do=restart&unit=agentic-paper.service", "is not an allowed unit"),
+    ("do=restart&unit=agentic-lab-live-mirror.service", "is not an allowed unit"),
+])
+def test_a_preview_that_cannot_be_asked_for_has_no_form(env, query, why):
+    status, _, html, _, fields = preview(env, query, login="someone@example.com" if "pinned" in why else OWNER)
+    assert status == 403 and why in html.replace("&#x27;", "'") and "<form" not in html and fields == {}
+
+
+def test_a_preview_without_the_key_says_so(env):
+    env.key.unlink()
+    status, _, html, _, _ = preview(env, "do=halt&account=ladder")
+    assert status == 403 and "queue.key" in html and "<form" not in html
+
+
+def test_the_localhost_port_never_offers_a_form_or_accepts_one(site):  # noqa: F811
+    sources, _ = site
+    srv, _thread = web.serve_in_thread(sources)
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    import urllib.error
+    import urllib.request
+
+    try:
+        request = urllib.request.Request(base + "/action?do=halt&account=ladder", headers={LOGIN: OWNER})
+        with pytest.raises(urllib.error.HTTPError) as got:
+            urllib.request.urlopen(request, timeout=20)
+        assert got.value.code == 403 and "<form" not in got.value.read().decode()
+        post = urllib.request.Request(base + "/action/confirm", data=b"do=halt&account=ladder", method="POST",
+                                      headers={LOGIN: OWNER, "Origin": ORIGIN,
+                                               "Content-Type": "application/x-www-form-urlencoded"})
+        with pytest.raises(urllib.error.HTTPError) as got:
+            urllib.request.urlopen(post, timeout=20)
+        assert got.value.code == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# -- the whole path --------------------------------------------------------------------------------
+
+def test_halt_from_the_phone_end_to_end(env):
+    session, fields = halt_form(env)
+    status, headers, _ = confirm(env, session, fields)
+    assert status == 303
+    rid = re.fullmatch(r"/actions\?id=([0-9a-f]{32})", headers["location"]).group(1)
+    [path] = queued(env)
+    assert path.name == f"{rid}.json" and (path.stat().st_mode & 0o777) == 0o640
+    request = json.loads(path.read_text())
+    assert request["login"] == OWNER and request["params"] == {"account": "ladder"} and request["typed"] == "ladder"
+
+    ctl = Ctl()
+    [row] = fixer.process_queue(NOW + timedelta(seconds=3), env.paths, ctl)
+    assert row["outcome"] == "started" and row["target"] == "ladder" and row["login"] == OWNER
+    assert ctl.calls == [["start", "--no-block", f"agentic-action@{rid}.service"]]
+    assert queued(env) == []
+    audit = (env.state / "audit.jsonl").read_text()
+    assert '"code"' not in audit and fields["code"] not in json.loads(audit.splitlines()[0])["why"]
+    order = json.loads((env.state / "approved" / f"{rid}.json").read_text())
+    assert order == {"id": rid, "action": "halt", "account": "ladder", "login": OWNER, "reason": "phone test",
+                     "approved_at": order["approved_at"]}
+
+    ran, alerts = [], []
+
+    def runner(argv, **kw):
+        ran.append((argv, kw["env"].get("AGENTIC_OPERATOR")))
+        return subprocess.CompletedProcess(argv, 0, "halted", "")
+
+    result = execute.run(rid, approved=env.state / "approved", results=env.results, runner=runner,
+                         alert=lambda *a: alerts.append(a), fixer_uid=os.getuid())
+    assert result["exit"] == 0 and len(alerts) == 1 and "halt ladder done" in alerts[0][1]
+    assert ran == [([sys.executable, "-m", "lab", "halt", "ladder", "--reason",
+                     f"{OWNER} via the dashboard: phone test"], None)]
+    saved = (env.results / f"{rid}.json").read_text()
+    again = execute.run(rid, approved=env.state / "approved", results=env.results, runner=runner,
+                        alert=lambda *a: alerts.append(a), fixer_uid=os.getuid())
+    assert again["exit"] == 2 and "already run" in again["output"] and len(ran) == 1
+    assert (env.results / f"{rid}.json").read_text() == saved
+
+    status, _, html = call(env.sock, "GET", f"/actions?id={rid}", [(LOGIN, OWNER)])
+    assert status == 200 and "started" in html and "ran" in html and "halted" in html
+
+
+def test_a_replayed_request_file_is_refused(env):
+    session, fields = halt_form(env)
+    assert confirm(env, session, fields)[0] == 303
+    [path] = queued(env)
+    copy = path.read_bytes()
+    ctl = Ctl()
+    fixer.process_queue(NOW, env.paths, ctl)
+    path.write_bytes(copy)
+    [row] = fixer.process_queue(NOW + timedelta(seconds=5), env.paths, ctl)
+    assert row["outcome"] == "refused" and "replayed" in row["why"] and len(ctl.calls) == 1
+
+
+def test_a_restart_needs_no_code_and_only_runs_on_a_failed_unit(env):
+    _, _, _, session, fields = preview(env, "do=restart&unit=agentic-weekly.service")
+    assert confirm(env, session, fields)[0] == 303
+    ctl = Ctl()
+    [row] = fixer.process_queue(NOW, env.paths, ctl)
+    assert row["outcome"] == "refused" and "not failed now" in row["why"] and ctl.calls == []
+    assert confirm(env, session, fields)[0] == 303                    # the same form, a fresh request
+    ctl = Ctl(failed=("agentic-weekly.service",))
+    [row] = fixer.process_queue(NOW, env.paths, ctl)
+    assert row["outcome"] == "restarted" and ctl.calls == [["restart", "--no-block", "agentic-weekly.service"]]
+
+
+def test_the_prep_unit_is_never_restarted_in_its_quiet_window(env):
+    ten_et = datetime(NOW.year, NOW.month, NOW.day, 15, 0, tzinfo=timezone.utc)       # 10:00 ET in December
+    _queue(env, action="restart", params={"unit": "agentic-lab-ai-prep.service"}, typed="", reason="", code="",
+           now=ten_et)
+    ctl = Ctl(failed=("agentic-lab-ai-prep.service",))
+    [row] = fixer.process_queue(ten_et, env.paths, ctl)
+    assert row["outcome"] == "refused" and "09:20-16:05" in row["why"] and ctl.calls == []
+
+
+# -- the confirmation's refusals: nothing queued ----------------------------------------------------
+
+@pytest.mark.parametrize("change,status,why", [
+    ({"origin": None}, 403, "did not come from the dashboard"),
+    ({"origin": "https://evil.example.com"}, 403, "did not come from the dashboard"),
+    ({"origin": "null"}, 403, "did not come from the dashboard"),
+    ({"session": None}, 403, "another session"),
+    ({"session": "0" * 32}, 403, "another session"),
+    ({"login": None}, 403, "carries no Tailscale login"),
+    ({"login": "someone@example.com"}, 403, "someone other than the pinned owner"),
+    ({"csrf": "0" * 64}, 403, "another session"),
+    ({"token": "0" * 64}, 403, "not issued for this action"),
+    ({"do": "resume"}, 403, "not issued for this action"),
+    ({"account": "live-mirror", "typed": "live-mirror"}, 403, "not issued for this action"),
+    ({"expires": None}, 400, "could not be read"),
+    ({"typed": "Ladder"}, 400, "Type the account name exactly"),
+    ({"reason": ""}, 400, "Give a reason"),
+    ({"reason": "x" * 201}, 400, "Give a reason"),
+    ({"code": ""}, 400, "6-digit code"),
+    ({"code": "12345a"}, 400, "6-digit code"),
+    ({"do": "launch"}, 400, "not on the allowlist"),
+])
+def test_a_confirmation_that_fails_any_check_queues_nothing(env, change, status, why):
+    session, fields = halt_form(env)
+    kw = {k: change.pop(k) for k in ("origin", "session", "login") if k in change}
+    if "session" in kw:
+        session = kw.pop("session")
+    for name, value in change.items():
+        if value is None:
+            fields.pop(name, None)
+        else:
+            fields[name] = value
+    got, _, html = confirm(env, session, fields, **kw)
+    assert got == status and why in html.replace("&#x27;", "'"), html
+    assert queued(env) == []
+
+
+def test_an_expired_preview_queues_nothing(env, monkeypatch):
+    session, fields = halt_form(env)
+    monkeypatch.setattr(web, "CLOCK", lambda: NOW + timedelta(seconds=301))
+    got, _, html = confirm(env, session, fields)
+    assert got == 403 and "expired" in html and queued(env) == []
+
+
+def test_a_form_too_large_or_of_another_type_is_not_read(env):
+    session, fields = halt_form(env)
+    fields["reason"] = "x" * 9000
+    assert confirm(env, session, fields)[0] == 400
+    session, fields = halt_form(env)
+    body = json.dumps(fields).encode()
+    got = call(env.sock, "POST", "/action/confirm", [("Content-Type", "application/json"), (LOGIN, OWNER),
+                                                      ("Origin", ORIGIN), ("Cookie", f"dash_session={session}")],
+               body)
+    assert got[0] == 400 and queued(env) == []
+
+
+def test_without_the_pinned_origin_nothing_is_accepted(env):
+    session, fields = halt_form(env)
+    env.origin.unlink()
+    got, _, html = confirm(env, session, fields)
+    assert got == 403 and "not pinned" in html and queued(env) == []
+
+
+# -- the fixer's own checks -------------------------------------------------------------------------
+
+def _queue(env: Env, *, action="halt", params=None, login=OWNER, code=None, typed=None, reason="phone test",
+           now=NOW, tamper=None) -> dict:
+    params = params or {"account": "ladder"}
+    request = actions.build_request(env.key_bytes(), action=action, params=params, login=login,
+                                    now=now.timestamp(), typed=typed if typed is not None else params.get("account", ""),
+                                    reason=reason, code=code if code is not None else code_at(now))
+    if tamper:
+        tamper(request)
+    actions.write_request(request, env.queue)
+    return request
+
+
+def _state(env: Env) -> dict:
+    return json.loads((env.state / "queue_state.json").read_text())
+
+
+@pytest.mark.parametrize("kw,why", [
+    ({"login": "someone@example.com"}, "not the pinned owner"),
+    ({"typed": "ladderx"}, "account name typed does not match"),
+    ({"reason": "  "}, "reason is missing"),
+    ({"params": {"account": "everything"}}, "not on the allowlist"),
+    ({"action": "launch"}, "not on the allowlist"),
+    ({"tamper": lambda r: r["params"].update(account="live-mirror")}, "signature does not match"),
+    ({"tamper": lambda r: r.update(sig="0" * 64)}, "signature does not match"),
+])
+def test_the_fixer_refuses_what_the_web_should_never_have_queued(env, kw, why):
+    _queue(env, **kw)
+    ctl = Ctl()
+    [row] = fixer.process_queue(NOW, env.paths, ctl)
+    assert row["outcome"] == "refused" and why in row["why"] and ctl.calls == []
+    assert not (env.state / "approved").exists() and queued(env) == []
+
+
+def test_an_expired_request_and_one_from_the_future_are_refused(env):
+    _queue(env, now=NOW - timedelta(seconds=301))
+    _queue(env, now=NOW + timedelta(seconds=120))
+    ctl = Ctl()
+    rows = fixer.process_queue(NOW, env.paths, ctl)
+    assert [r["outcome"] for r in rows] == ["refused", "refused"] and all("expired" in r["why"] for r in rows)
+    assert ctl.calls == []
+
+
+def test_a_wrong_code_is_counted_and_five_lock_high_risk_actions(env):
+    ctl = Ctl()
+    for i in range(5):
+        _queue(env, code="000000" if code_at(NOW) != "000000" else "111111")
+        [row] = fixer.process_queue(NOW + timedelta(seconds=i), env.paths, ctl)
+        assert row["outcome"] == "refused" and "wrong or already-used code" in row["why"]
+    assert len(_state(env)["code_fails"]) == 5
+    _queue(env)                                                       # the right code, now locked out
+    [row] = fixer.process_queue(NOW + timedelta(seconds=10), env.paths, ctl)
+    assert row["outcome"] == "refused" and "locked for 15 minutes" in row["why"] and ctl.calls == []
+    later = NOW + timedelta(seconds=920)
+    _queue(env, now=later)
+    [row] = fixer.process_queue(later, env.paths, ctl)
+    assert row["outcome"] == "started"
+
+
+def test_a_code_works_once(env):
+    ctl = Ctl()
+    _queue(env)
+    _queue(env)
+    rows = fixer.process_queue(NOW, env.paths, ctl)
+    assert sorted(r["outcome"] for r in rows) == ["refused", "started"] and len(ctl.calls) == 1
+    assert "already-used" in next(r["why"] for r in rows if r["outcome"] == "refused")
+
+
+def test_no_authenticator_key_no_high_risk_action(env):
+    env.totp.unlink()
+    _queue(env)
+    [row] = fixer.process_queue(NOW, env.paths, Ctl())
+    assert row["outcome"] == "refused" and "authenticator key is not readable" in row["why"]
+
+
+def test_the_state_is_saved_before_anything_acts(env):
+    _queue(env)
+    seen_at_start = []
+
+    class Recording(Ctl):
+        def __call__(self, args):
+            seen_at_start.append(_state(env))
+            return super().__call__(args)
+
+    fixer.process_queue(NOW, env.paths, Recording())
+    [state] = seen_at_start
+    assert len(state["seen"]) == 1 and len(state["used_steps"]) == 1
+
+
+def test_junk_in_the_queue_is_refused_and_removed_and_a_stale_temp_file_too(env):
+    (env.queue / "notes.txt").write_text("hello")
+    (env.queue / ("a" * 32 + ".json")).write_text("{not json")
+    other = _queue(env)
+    (env.queue / f"{other['id']}.json").rename(env.queue / ("b" * 32 + ".json"))
+    stale, fresh = env.queue / ".stale.tmp", env.queue / ".fresh.tmp"
+    stale.write_text("x")
+    fresh.write_text("x")
+    old = NOW.timestamp() - 120
+    os.utime(stale, (old, old))
+    os.utime(fresh, (NOW.timestamp(), NOW.timestamp()))
+    rows = fixer.process_queue(NOW, env.paths, Ctl())
+    whys = sorted(r["why"] for r in rows)
+    assert all(r["outcome"] == "refused" for r in rows) and len(rows) == 3
+    assert any("not JSON" in w for w in whys) and any("file name and the request id differ" in w for w in whys)
+    assert [p.name for p in queued(env)] == [".fresh.tmp"]
+
+
+def test_the_web_and_the_fixer_sign_alike_and_share_one_allowlist():
+    key = os.urandom(48)
+    request = {"id": "c" * 32, "action": "halt", "params": {"account": "ladder"}, "login": OWNER,
+               "created_at": 1, "expires_at": 301, "typed": "ladder", "reason": "é ü", "code": "123456"}
+    assert actions.sign_request(key, request) == fixer.request_signature(key, request)
+    assert actions.UNITS == fixer.UNITS
+    assert tuple(actions.ACCOUNTS) == fixer.ACCOUNTS == execute.ACCOUNTS
+    assert actions.ACTIONS == fixer.ACTIONS
+    assert {a for a, spec in actions.ACTIONS.items() if spec[0] == "high"} == set(execute.ACTIONS)
+    assert (actions.EXPIRY_SECONDS, actions.REASON_MIN, actions.REASON_MAX) == \
+           (fixer.EXPIRY_SECONDS, fixer.REASON_MIN, fixer.REASON_MAX)
+    assert actions.QUEUE == fixer.QUEUE_DIR and actions.KEY_FILE == fixer.QUEUE_KEY
+    assert actions.AUDIT.parent == fixer.STATE_DIR and execute.APPROVED == fixer.STATE_DIR / "approved"
+
+
+# -- the executor ----------------------------------------------------------------------------------
+
+def _order(folder: Path, rid: str = "d" * 32, **change) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    order = {"id": rid, "action": "halt", "account": "main", "login": OWNER, "reason": "phone test",
+             "approved_at": NOW.isoformat(), **change}
+    path = folder / f"{rid}.json"
+    path.write_text(json.dumps(order))
+    return path
+
+
+@pytest.mark.parametrize("change,why", [
+    ({"action": "launch"}, "not on the allowlist"),
+    ({"account": "everything"}, "not on the allowlist"),
+    ({"login": "x y"}, "login is malformed"),
+    ({"reason": "a\nb"}, "reason is malformed"),
+    ({"id": "e" * 32}, "id differs"),
+])
+def test_the_executor_rechecks_the_fixers_order(tmp_path, change, why):
+    _order(tmp_path / "approved", **change)
+    with pytest.raises(execute.Refused, match=why):
+        execute.load_order("d" * 32, tmp_path / "approved", fixer_uid=os.getuid())
+
+
+def test_the_executor_runs_only_an_order_the_fixer_wrote(tmp_path):
+    _order(tmp_path / "approved")
+    with pytest.raises(execute.Refused, match="not written by the fixer"):
+        execute.load_order("d" * 32, tmp_path / "approved", fixer_uid=os.getuid() + 1)
+    with pytest.raises(execute.Refused, match="not a request id"):
+        execute.load_order("../etc/passwd", tmp_path / "approved", fixer_uid=os.getuid())
+    result = execute.run("d" * 32, approved=tmp_path / "approved", results=tmp_path / "results",
+                         runner=lambda *a, **k: pytest.fail("must not run"), fixer_uid=os.getuid() + 1)
+    assert result["exit"] == 2 and "not written by the fixer" in result["output"]
+
+
+def test_the_executor_runs_the_humans_own_commands():
+    from orchestrator.halt import RESUME_PHRASE, acknowledgement_is_valid
+
+    assert execute.RESUME_PHRASE == RESUME_PHRASE
+    base = {"login": OWNER, "reason": " phone test "}
+    who = f"{OWNER} via the dashboard"
+    argv, extra = execute.command(dict(base, action="halt", account="main"), "py")
+    assert argv == ["py", "-m", "orchestrator", "halt", f"{who}: phone test"] and extra == {"AGENTIC_OPERATOR": who}
+    argv, extra = execute.command(dict(base, action="resume", account="main"), "py")
+    assert argv[:4] == ["py", "-m", "orchestrator", "resume"] and acknowledgement_is_valid(argv[4])
+    assert extra == {"AGENTIC_OPERATOR": who}
+    assert execute.command(dict(base, action="halt", account="live-mirror"), "py")[0] == \
+        ["py", "-m", "lab", "halt", "live-mirror", "--reason", f"{who}: phone test"]
+    assert execute.command(dict(base, action="resume", account="ai-trader"), "py")[0] == \
+        ["py", "-m", "lab", "resume", "ai-trader", "--ack", f"{who}: phone test"]
+
+
+def test_a_failed_command_is_recorded_and_carded(tmp_path):
+    _order(tmp_path / "approved", action="resume", account="live-mirror")
+    alerts = []
+    result = execute.run("d" * 32, approved=tmp_path / "approved", results=tmp_path / "results",
+                         runner=lambda argv, **kw: subprocess.CompletedProcess(argv, 2, "", "REFUSED: tripped"),
+                         alert=lambda *a: alerts.append(a), fixer_uid=os.getuid())
+    assert result["exit"] == 2 and "REFUSED: tripped" in result["output"]
+    assert "REFUSED or FAILED" in alerts[0][1]
+    assert json.loads((tmp_path / "results" / f"{'d' * 32}.json").read_text())["exit"] == 2
+
+
+# -- the units and the rule ------------------------------------------------------------------------
+
+def test_the_units_give_each_process_only_what_it_needs():
+    web_unit = (ROOT / "ops" / "dashboard" / "trading-dashboard.service").read_text()
+    writable = [l for l in web_unit.splitlines() if l.startswith("ReadWritePaths=")]
+    assert writable == ["ReadWritePaths=/var/lib/dashboard-queue/requests"]
+    assert "agentic-fixer" not in web_unit.replace("/etc/agentic-fixer", "")
+    queue_unit = (ROOT / "ops" / "fixer" / "agentic-fixer-queue.service").read_text()
+    assert "User=fixer" in queue_unit and "fixer.py queue" in queue_unit and "EnvironmentFile" not in queue_unit
+    assert "IPAddressDeny=any" in queue_unit and "ProtectHome=yes" in queue_unit
+    path_unit = (ROOT / "ops" / "fixer" / "agentic-fixer-queue.path").read_text()
+    assert "DirectoryNotEmpty=/var/lib/dashboard-queue/requests" in path_unit
+    action_unit = (ROOT / "ops" / "fixer" / "agentic-action@.service").read_text()
+    assert "User=agentic" in action_unit and "ops/fixer/execute.py %i" in action_unit
+    assert "Type=oneshot" in action_unit and "EnvironmentFile" not in action_unit
+    for unit in (queue_unit, path_unit, action_unit):
+        assert "PAPER_MODE" not in unit and "LIVE_TRADING" not in unit
+
+
+def test_the_pinned_address_is_the_one_the_web_reads():
+    spec = importlib.util.spec_from_file_location("pin_owner", ROOT / "ops" / "dashboard" / "pin_owner.py")
+    pin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pin)
+    assert pin.ORIGIN == actions.ORIGIN_FILE
+    assert pin.origin_of({"Self": {"DNSName": "agentic.tail1.ts.net."}}) == "https://agentic.tail1.ts.net"
+    for bad in ("", "agentic.example.com.", "a/b.ts.net"):
+        with pytest.raises(SystemExit):
+            pin.origin_of({"Self": {"DNSName": bad}})
+
+
+# -- what the human sees -----------------------------------------------------------------------------
+
+def _digest_feed(**extra) -> dict:
+    return {"written_at": NOW.isoformat(), "alerts": [], **extra}
+
+
+def test_the_digest_offers_a_restart_only_for_a_failed_unit_on_the_list():
+    units = {"system": [
+        {"Id": "agentic-weekly.service", "ActiveState": "failed", "Result": "exit-code"},
+        {"Id": "agentic-paper.service", "ActiveState": "failed", "Result": "exit-code"},
+    ], "user": [{"Id": "agentic-weekly.service", "ActiveState": "failed", "Result": "exit-code"}]}
+    st = dg.status(_digest_feed(units=units), NOW)
+    links = sorted((i.text.split(" ")[0], i.action) for i in st.red if "failed" in i.text)
+    # the system unit on the list gets the link; the trading unit and the user unit do not
+    assert links == [("agentic-paper.service", ""), ("agentic-weekly.service", ""),
+                     ("agentic-weekly.service", "/action?do=restart&unit=agentic-weekly.service")]
+
+
+def test_a_refused_high_risk_request_is_red_and_a_restart_grey():
+    rows = [{"at": (NOW - timedelta(hours=1)).isoformat(), "id": "f" * 32, "action": "halt", "target": "ladder",
+             "outcome": "refused", "why": "wrong or already-used code"},
+            {"at": (NOW - timedelta(hours=2)).isoformat(), "id": "a" * 32, "action": "restart",
+             "target": "agentic-weekly.service", "outcome": "restarted", "why": "ok"},
+            {"at": (NOW - timedelta(hours=3)).isoformat(), "id": "b" * 32, "action": "restart",
+             "target": "agentic-weekly.service", "outcome": "refused", "why": "not failed now"},
+            {"at": (NOW - timedelta(days=2)).isoformat(), "id": "c" * 32, "action": "resume", "target": "main",
+             "outcome": "refused", "why": "old"}]
+    st = dg.status(_digest_feed(actions=rows), NOW)
+    red = [i.text for i in st.red if "dashboard request" in i.text]
+    assert red == [f"A dashboard request to halt ladder was refused at "
+                   f"{(NOW - timedelta(hours=1)).astimezone(views.NY):%H:%M} ET: wrong or already-used code"]
+    assert any("dashboard: restart agentic-weekly.service restarted" in i.text for i in st.notes)
+
+
+def test_the_controls_and_the_request_trail_render_and_escape(env):
+    env.state.mkdir(exist_ok=True)
+    (env.state / "audit.jsonl").write_text(json.dumps(
+        {"at": NOW.isoformat(), "id": "a" * 32, "action": "halt", "target": "ladder", "outcome": "refused",
+         "why": "<script>alert(1)</script>", "login": OWNER}) + "\n")
+    status, _, html = call(env.sock, "GET", "/actions", [(LOGIN, OWNER)])
+    assert status == 200 and "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
+    status, _, html = call(env.sock, "GET", "/actions?id=" + "a" * 32, [(LOGIN, OWNER)])
+    assert status == 200 and "This request" in html
+    status, _, html = call(env.sock, "GET", "/controls", [(LOGIN, OWNER)])
+    assert status == 200
+    for account in actions.ACCOUNTS:
+        assert f"/action?do=halt&amp;account={account}" in html and f"/action?do=resume&amp;account={account}" in html
+    assert "/action?do=restart" not in html                          # nothing in the fixture's feed is failed
+
+
+def test_a_request_still_being_written_is_waited_for_and_an_abandoned_one_removed(env):
+    """The web writes a dot file and renames it at once. The fixer waits for
+    it (in production, time.sleep) and leaves the queue empty, so the path
+    unit cannot trigger again in a loop on a file nobody will rename."""
+    abandoned = env.queue / ".abandoned.tmp"
+    abandoned.write_text("x")
+    os.utime(abandoned, (NOW.timestamp(), NOW.timestamp()))
+    waits: list[float] = []
+    rows = fixer.process_queue(NOW, env.paths, Ctl(), wait=waits.append)
+    assert rows == [] and queued(env) == [] and 10 <= len(waits) <= fixer.WAIT_ROUNDS
+
+    request = actions.build_request(env.key_bytes(), action="halt", params={"account": "ladder"}, login=OWNER,
+                                    now=NOW.timestamp(), typed="ladder", reason="phone test", code=code_at(NOW))
+    writing = env.queue / f".{request['id']}.tmp"
+    writing.write_text(actions.canonical(request))
+    os.utime(writing, (NOW.timestamp(), NOW.timestamp()))
+    ctl = Ctl()
+
+    def finish(seconds):                                   # the web's rename lands while the fixer waits
+        if writing.exists():
+            writing.rename(env.queue / f"{request['id']}.json")
+
+    [row] = fixer.process_queue(NOW, env.paths, ctl, wait=finish)
+    assert row["outcome"] == "started" and queued(env) == []

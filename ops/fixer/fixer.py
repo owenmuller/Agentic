@@ -39,7 +39,23 @@ alone, ``/etc/agentic-fixer/totp.key`` (0400 fixer, in a 0700 directory),
 written once by the human's ``totp_enroll.sh``; the web never reads it, so a
 compromised web process cannot forge a high-risk action. ``fixer.py
 totp-check CODE`` (run as ``fixer``) checks a code against it and records
-nothing; the code a request uses will be spent (step 5c).
+nothing.
+
+The action queue (steps 5b-5c, ``fixer.py queue``, woken by
+``agentic-fixer-queue.path`` whenever the dashboard writes a request): the
+web executes nothing; this re-checks every request before anything happens:
+  - the signature (the queue key, ``/etc/agentic-dashboard/queue.key``);
+  - its id, never seen before (a request runs once), and its 5-minute expiry;
+  - the login, equal to the owner pinned in ``/etc/agentic-dashboard/owner``;
+  - the action and its one parameter, on the allowlist exactly;
+  - for a HIGH-RISK action (halt, resume): the account name typed, a reason,
+    and a one-time code from the authenticator, spent on use; 5 wrong codes
+    in 15 minutes lock high-risk actions for 15 minutes.
+Then it restarts an allowlisted unit that is still FAILED (outside its
+quiet window), or writes the approved order to ``approved/<id>.json`` and
+starts ``agentic-action@<id>.service`` (the executor, as ``agentic``, runs
+the existing halt/resume command). Every decision is a line in
+``audit.jsonl`` (never the code); the request file is then deleted.
 """
 from __future__ import annotations
 
@@ -47,10 +63,12 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import struct
 import subprocess
 import sys
+import time as _clock
 from dataclasses import dataclass
 from datetime import datetime, time, timezone
 from pathlib import Path
@@ -205,7 +223,257 @@ def totp_check(code: str, at: float, path: Path = TOTP_KEY) -> tuple[int, str]:
     return 0, "ok: the code matches"
 
 
+# -- the action queue (steps 5b-5c) ------------------------------------------------------------
+
+QUEUE_DIR = Path("/var/lib/dashboard-queue/requests")
+QUEUE_KEY = Path("/etc/agentic-dashboard/queue.key")
+OWNER_FILE = Path("/etc/agentic-dashboard/owner")
+#: equal to ``dashboard.actions`` (tested)
+ACCOUNTS: tuple[str, ...] = ("main", "ai-trader", "live-mirror", "ladder")
+ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "restart": ("low", "unit", UNITS),
+    "halt": ("high", "account", ACCOUNTS),
+    "resume": ("high", "account", ACCOUNTS),
+}
+EXECUTOR = "agentic-action@{id}.service"
+ID = re.compile(r"^[0-9a-f]{32}$")
+MAX_REQUEST_BYTES = 16384
+EXPIRY_SECONDS = 300
+CLOCK_SLACK = 60
+LOCKOUT_FAILS, LOCKOUT_SECONDS = 5, 900
+REASON_MIN, REASON_MAX = 3, 200
+#: a request is written as a dot file and renamed at once: one older than this was abandoned
+STALE_TEMP_SECONDS = 5
+WAIT_STEP, WAIT_ROUNDS = 0.5, 12
+
+
+def request_signature(key: bytes, request: dict) -> str:
+    """Equal to ``dashboard.actions.sign_request`` (tested): HMAC-SHA256 under
+    the key's ``request`` sub-key, over the request's canonical JSON without
+    ``sig``."""
+    sub = hmac.new(key, b"request", hashlib.sha256).digest()
+    body = json.dumps({k: v for k, v in request.items() if k != "sig"}, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=True)
+    return hmac.new(sub, body.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _read_bytes(path: Path) -> Optional[bytes]:
+    try:
+        data = path.read_bytes().strip()
+    except OSError:
+        return None
+    return data if len(data) >= 32 else None
+
+
+def _read_text(path: Path) -> Optional[str]:
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return text or None
+
+
+class Refused(Exception):
+    pass
+
+
+@dataclass
+class QueuePaths:
+    state_dir: Path = STATE_DIR
+    queue: Path = QUEUE_DIR
+    key: Path = QUEUE_KEY
+    owner: Path = OWNER_FILE
+    totp: Path = TOTP_KEY
+
+
+def _check(request: object, name: str, now: float, key: Optional[bytes], owner: Optional[str]) -> tuple[str, str]:
+    """Everything but the code: (action, target), or Refused(why)."""
+    if not isinstance(request, dict):
+        raise Refused("not a request")
+    rid = request.get("id")
+    if not isinstance(rid, str) or not ID.match(rid) or name != f"{rid}.json":
+        raise Refused("the file name and the request id differ")
+    if key is None:
+        raise Refused("the queue key is not readable")
+    if not hmac.compare_digest(str(request.get("sig", "")), request_signature(key, request)):
+        raise Refused("the signature does not match: not written by the dashboard")
+    created, expires = request.get("created_at"), request.get("expires_at")
+    if not isinstance(created, int) or not isinstance(expires, int) or expires - created != EXPIRY_SECONDS:
+        raise Refused("the request's times are malformed")
+    if now > expires or created > now + CLOCK_SLACK:
+        raise Refused("expired: a request is good for 5 minutes")
+    if owner is None:
+        raise Refused("no owner is pinned")
+    if request.get("login") != owner:
+        raise Refused("not the pinned owner's login")
+    action, params = request.get("action"), request.get("params")
+    spec = ACTIONS.get(action) if isinstance(action, str) else None
+    if spec is None or not isinstance(params, dict):
+        raise Refused("the action is not on the allowlist")
+    _, pname, allowed = spec
+    if set(params) != {pname} or params[pname] not in allowed:
+        raise Refused(f"the {pname} is not on the allowlist")
+    for field in ("typed", "reason", "code"):
+        if not isinstance(request.get(field), str):
+            raise Refused("the request's fields are malformed")
+    return action, params[pname]
+
+
+def process_queue(now: datetime, paths: Optional[QueuePaths] = None, systemctl: Systemctl = _systemctl,
+                  wait: Optional[Callable[[float], object]] = None) -> list[dict]:
+    """Decide every request in the queue and leave it empty. Returns the audit
+    rows written. ``wait`` (``time.sleep`` in production) lets a request still
+    being written finish."""
+    p = paths or QueuePaths()
+    state_path = p.state_dir / "queue_state.json"
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    seen: dict = state.setdefault("seen", {})
+    used: list = state.setdefault("used_steps", [])
+    fails: list = state.setdefault("code_fails", [])
+    at = now.timestamp()
+    stamp = now.isoformat(timespec="seconds")
+    key, owner = _read_bytes(p.key), _read_text(p.owner)
+    rows: list[dict] = []
+    approved_dir = p.state_dir / "approved"
+
+    def log(rid: str, action: str, target: str, outcome: str, why: str, login: str = "") -> None:
+        row = {"at": stamp, "id": rid, "action": action, "target": target, "outcome": outcome, "why": why,
+               "login": login}
+        rows.append(row)
+        p.state_dir.mkdir(parents=True, exist_ok=True)
+        with open(p.state_dir / "audit.jsonl", "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row) + "\n")
+
+    def save() -> None:
+        """The state on disk BEFORE anything acts: a crash between acting and
+        the end of the pass can never let the same request (or code) act twice."""
+        p.state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+        tmp.replace(state_path)
+
+    def decide(path: Path) -> None:
+        name = path.name
+        rid = name[:-5] if name.endswith(".json") else name
+        action = target = login = ""
+        try:
+            try:
+                raw = path.read_bytes()
+            except OSError as error:
+                raise Refused(f"unreadable ({type(error).__name__})")
+            if len(raw) > MAX_REQUEST_BYTES:
+                raise Refused("too large")
+            try:
+                request = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                raise Refused("not JSON")
+            if isinstance(request, dict) and isinstance(request.get("id"), str) and request["id"] in seen:
+                raise Refused("replayed: this request was already handled")
+            if isinstance(request, dict) and isinstance(request.get("id"), str) and ID.match(request["id"]):
+                seen[request["id"]] = int(at)              # saved before anything acts: never twice
+                save()
+            action, target = _check(request, name, at, key, owner)
+            login = str(request["login"])
+            if ACTIONS[action][0] == "high":
+                fails[:] = [t for t in fails if at - t < LOCKOUT_SECONDS]
+                if len(fails) >= LOCKOUT_FAILS:
+                    raise Refused("high-risk actions are locked for 15 minutes after 5 wrong codes")
+                if request["typed"].strip() != target:
+                    raise Refused("the account name typed does not match")
+                reason = request["reason"].strip()
+                if not (REASON_MIN <= len(reason) <= REASON_MAX and reason.isprintable()):
+                    raise Refused("the reason is missing or malformed")
+                secret = read_totp_key(p.totp)
+                if secret is None:
+                    raise Refused("the authenticator key is not readable")
+                step = totp_match(secret, request["code"], at, used=used)
+                if step is None:
+                    fails.append(at)
+                    save()
+                    raise Refused("wrong or already-used code")
+                used.append(step)
+                save()
+                approved_dir.mkdir(mode=0o755, exist_ok=True)
+                order = {"id": request["id"], "action": action, "account": target, "login": login,
+                         "reason": reason, "approved_at": stamp}
+                temp = approved_dir / f".{request['id']}.tmp"
+                temp.write_text(json.dumps(order, sort_keys=True), encoding="utf-8")
+                os.chmod(temp, 0o644)
+                temp.replace(approved_dir / f"{request['id']}.json")
+                code, out = systemctl(["start", "--no-block", EXECUTOR.format(id=request["id"])])
+                if code != 0:
+                    raise Refused(f"the executor could not be started: {out.strip()[:200]}")
+                log(request["id"], action, target, "started", f"approved; running {action} {target}: {reason}", login)
+            else:
+                s = show(target, systemctl)
+                if s is None or s.active != "failed":
+                    raise Refused(f"{target.removesuffix('.service')} is not failed now, so nothing to restart")
+                if _quiet(target, now.astimezone(NY)):
+                    raise Refused(f"{target.removesuffix('.service')} is never restarted 09:20-16:05 ET")
+                code, out = systemctl(["restart", "--no-block", target])
+                if code != 0:
+                    raise Refused(f"restarting was refused: {out.strip()[:200]}")
+                log(request["id"], action, target, "restarted", f"restarted on the owner's approval ({s.result})",
+                    login)
+        except Refused as why:
+            log(rid if ID.match(rid) else "", action, target, "refused", str(why), login)
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+    def scan() -> list[Path]:
+        """The requests in the queue. A dot file is a request the web is
+        still writing (it renames it at once): it is waited for, and one older
+        than STALE_TEMP_SECONDS was abandoned and is deleted, so the directory
+        is left empty and the path unit does not trigger again in a loop."""
+        nonlocal at
+        for _ in range(WAIT_ROUNDS + 1):
+            try:
+                entries = sorted(p.queue.iterdir())
+            except OSError:
+                return []
+            fresh = False
+            for path in [e for e in entries if e.name.startswith(".")]:
+                try:
+                    if at - path.stat().st_mtime > STALE_TEMP_SECONDS:
+                        path.unlink()
+                    else:
+                        fresh = True
+                except OSError:
+                    pass
+            found = [e for e in entries if not e.name.startswith(".")]
+            if found or not fresh or wait is None:
+                return found
+            wait(WAIT_STEP)
+            at += WAIT_STEP
+        return []
+
+    handled: set[str] = set()
+    while True:
+        entries = [e for e in scan() if e.name not in handled]
+        if not entries:
+            break
+        for path in entries:
+            handled.add(path.name)
+            decide(path)
+
+    # keep the state small: ids for 2 days, code steps for an hour
+    for rid in [r for r, t in seen.items() if at - t > 2 * 86400]:
+        del seen[rid]
+    used[:] = [s for s in used if s >= int(at // TOTP_STEP) - 120]
+    save()
+    return rows
+
+
 def main(argv: Sequence[str]) -> int:
+    if argv and argv[0] == "queue":
+        for row in process_queue(datetime.now(timezone.utc), wait=_clock.sleep):
+            print(f"{row['outcome']}: {row['action']} {row['target']}: {row['why']}")
+        return 0
     if argv and argv[0] == "totp-check":
         code, text = totp_check(argv[1] if len(argv) > 1 else "", datetime.now(timezone.utc).timestamp())
         print(text)

@@ -4167,6 +4167,42 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-14 (night, last) — 5a verified; steps 5b-5c: the buttons, built
+
+- **5a, verified by the human and from the agentic account:**
+  - The forged-header test PASSED from the phone (Shortcuts): one login value, the owner's; `forged@example.com` nowhere.
+  - The authenticator is enrolled, and a live code matched.
+  - `agentic` cannot open `/run/dashboard/web.sock`: `ls`, `curl --unix-socket` and a Python connect were all refused.
+  - Nothing listens on 8050. `tailscale serve status` shows only the unix proxy.
+- **5b-5c, what was built** (CLAUDE.md § Trade Library, item 9; install: fixer SETUP § 9):
+  - **The web side (`dashboard/actions.py`, `web.py`).**
+    - The preview is a GET that renders only.
+    - The one POST, `/action/confirm`, checks: identity, the pinned Origin, CSRF, the allowlist, the preview token, the 5 minutes, and for halt and resume the typed name, the reason and the code's shape.
+    - It writes ONE signed file into the queue and nothing else. The AST fence lets only `actions.write_request` write.
+    - Pages: Controls, Actions.
+    - The Digest gives an "Approve a restart" link on a failed allowlisted unit, and shows a refused high-risk request red.
+  - **The fixer's queue mode.**
+    - It re-checks everything; only the fixer can verify the code.
+    - The state is saved before anything acts.
+    - A wrong code is counted; 5 in 15 minutes lock halt and resume.
+    - Each decision is one audit line, never the code.
+    - The queue is left empty: an in-flight dot file is waited for and one abandoned 5 s is deleted, so the path unit cannot loop. Found while writing the runbook: with the old 60 s stale rule, an abandoned file would have re-triggered the path unit past systemd's trigger limit.
+  - **The executor (`ops/fixer/execute.py`, `agentic-action@<id>`).**
+    - It re-checks the fixer's order (the file owner must be `fixer`).
+    - It runs the human's own halt or resume command once, writes the result and sends #urgent.
+- **A defect found by the tests, fixed:** when the phone closed the connection after a 303, the empty-body write raised BrokenPipe. The handler then sent a 500 saying "nothing was queued", although the request WAS queued.
+  - An empty body is no longer written.
+  - A closed connection is left alone.
+  - A 500 now says to check `/actions`.
+- **Readings, flagged:**
+  - The preview is a GET (the design said a POST): it renders and changes nothing, and the POST is what is guarded.
+  - The actions offered are restart, halt and resume on main, ai-trader, live-mirror and ladder.
+  - Reply waits for step 6.
+  - Risk-limit tightening is not built: ruling 10 (tighten-only from the phone) and ruling 12 (no phone deploy for risk limits) need one reading from the human.
+  - The mechanical breaker has no button.
+- **Tests:** `tests/test_actions.py` (new) covers the whole path through the real socket server (preview → confirm → fixer → executor), every refusal at each stage, replay, a code used once, the lockout, junk in the queue, the shared allowlist and signature, the units and the polkit rule.
+- **Waiting on the human:** fixer SETUP § 9 (9a-9i), then the phone tests 9j: a wrong code, then a real halt and resume of the ladder.
+
 ### 2026-12-14 (night, later) — Fixer verified; step 5a: the socket, the owner, the authenticator
 
 - **Fixer setup, verified from the agentic account:** user `fixer` (uid 997, gid 987); the installed script is byte-identical to the repo (sha256 63c9c558...); the timer is enabled and fires every 5 minutes as `fixer`; a pass by hand succeeded; `state.json` lists the six allowed units, none acted on; no `actions.jsonl` yet (nothing has failed). The polkit rules folder is not readable from agentic: the refusal tests (4a, 4b exit 1) and the allowed test (4c, exit 0) are the human's outputs. The web unit restarted with the Plan fix: Plan answers 200.

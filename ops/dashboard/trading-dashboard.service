@@ -34,6 +34,9 @@ ProtectSystem=strict
 ProtectHome=tmpfs
 BindReadOnlyPaths=/home/agentic/Agentic/src /home/agentic/Agentic/.venv /home/agentic/Agentic/config /home/agentic/Agentic/data-lab /home/agentic/dashboard-feed
 InaccessiblePaths=-/home/agentic/Agentic/.env -/home/agentic/.config/agentic
+# the ONE writable path (steps 5b-5c): the action queue, dashboard:fixer 2770;
+# the web writes signed request files there and executes nothing
+ReadWritePaths=/var/lib/dashboard-queue/requests
 PrivateTmp=true
 PrivateDevices=true
 # -- privileges and kernel

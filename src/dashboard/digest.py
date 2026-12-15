@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
-from dashboard import views
+from dashboard import actions, views
 
 #: a switch is NEAR once the equity has used three quarters of its room:
 #: within a quarter of the switch's own span of the level where it trips
@@ -31,6 +31,9 @@ class Item:
     text: str
     href: str
     count: int = 1
+    #: an action's preview (step 5b): a GET that renders what would happen
+    action: str = ""
+    action_label: str = ""
 
 
 _R = re.compile(r"([+\-−]?\d+(?:\.\d+)?)\s?R\b")
@@ -169,13 +172,15 @@ def _kill_items(kill: list[dict]) -> list[Item]:
         span = float(k.get("span") or DEFAULT_SPAN)
         if k.get("halted"):
             keep((who, "halt"), 3, Item(f"{who} is halted by hand: it opens nothing until a human resumes it.",
-                                        "/home"))
+                                        "/home", action="/controls", action_label="Controls"))
         if k.get("tripped") or (dist is not None and dist <= 0):
             text = (f"{who} hit its daily loss limit: no new trades today." if category == "daily" else
                     f"The main book's {name} tripped: that sleeve buys nothing until a human resets it."
                     if category == "breaker" else
                     f"{who}'s {name} has tripped: no new trades until a human resets it.")
-            keep((who, category), 2, Item(text, "/home"))
+            resettable = category not in ("daily", "breaker")   # the daily limit clears itself; no breaker button
+            keep((who, category), 2, Item(text, "/home", action="/controls" if resettable else "",
+                                          action_label="Controls" if resettable else ""))
         elif dist is not None and dist <= span * NEAR_SHARE:
             keep((who, category), 1, Item(f"{who} is close to its {name}: {dist:.1%} above the level where it "
                                           "stops opening trades.", "/home"))
@@ -248,7 +253,25 @@ def status(feed: dict, now: datetime) -> Status:
             if u.get("LoadState") == "not-found":
                 continue
             if u.get("ActiveState") == "failed" or u.get("Result") not in ("success", "", None):
-                red.append(Item(f"{u.get('Id')} failed ({u.get('Result') or u.get('ActiveState')})", "/health"))
+                unit = str(u.get("Id") or "")
+                # Approve (step 5b): only a FAILED system unit on the fixer's allowlist
+                can = scope == "system" and unit in actions.UNITS and u.get("ActiveState") == "failed"
+                red.append(Item(f"{unit} failed ({u.get('Result') or u.get('ActiveState')})", "/health",
+                                action=f"/action?do=restart&unit={unit}" if can else "",
+                                action_label="Approve a restart" if can else ""))
+    # dashboard actions (steps 5b-5c): a refused HIGH-RISK request is red (who tried, and why it
+    # failed: a wrong code, an expired form); every request the fixer took is a grey note
+    for a in feed.get("actions") or []:
+        when = _at(a.get("at"))
+        if when is None or when <= since:
+            continue
+        what = f"{a.get('action')} {a.get('target')}"
+        if a.get("outcome") == "refused" and actions.high_risk(str(a.get("action"))):
+            red.append(Item(f"A dashboard request to {what} was refused at {when.astimezone(views.NY):%H:%M} ET: "
+                            f"{a.get('why')}", "/actions"))
+        elif a.get("outcome") in ("restarted", "started"):
+            notes.append(Item(f"dashboard: {what} {a.get('outcome')} at {when.astimezone(views.NY):%H:%M} ET",
+                              "/actions"))
     # grey notes
     for name, (cards, done) in sorted(fixed.items(), key=lambda kv: str(kv[1][1].get("at")), reverse=True):
         when = _at(done.get("at"))

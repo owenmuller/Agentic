@@ -14,11 +14,11 @@ from html import escape, unescape
 from typing import Any, Callable, Optional
 
 from dashboard import digest as dg
-from dashboard import explain, svg, views
+from dashboard import actions, explain, svg, views
 
 NAV = (("/", "Digest"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
        ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"), ("/returns", "Returns"),
-       ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"))
+       ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"), ("/controls", "Controls"))
 REFRESH_SECONDS = 180
 
 #: secret shapes no page may carry, whatever a ledger holds (the web knows no
@@ -117,6 +117,13 @@ box-shadow:var(--shadow)}
 .status.ok .head{color:var(--good-ink)}.status.bad .head{color:var(--bad-ink)}
 .inbox .item{border-left:4px solid var(--critical);padding:2px 0 2px 10px;margin:10px 0 0}
 .inbox .item a{color:var(--ink);text-decoration:none;font-weight:600}.inbox .clear{margin:6px 0 0;font-size:15px}
+.inbox .item a.act{font-weight:400;color:var(--link);white-space:nowrap;margin-left:6px}
+.highrisk{border:2px solid var(--critical)}.highrisk h2{color:var(--bad-ink)}
+form.act label{display:block;margin:12px 0 0;font-size:14px;color:var(--ink-2)}
+form.act input{display:block;width:100%;box-sizing:border-box;margin-top:4px;font:inherit;font-size:17px;padding:9px;
+border-radius:9px;border:1px solid var(--axis);background:var(--surface-1);color:var(--ink)}
+button.go{margin-top:14px;font:inherit;font-size:17px;font-weight:600;padding:11px 18px;border-radius:10px;border:0;
+background:var(--ink);color:var(--surface-1);cursor:pointer}button.go.danger{background:var(--critical);color:#fff}
 .dtiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.dtile.wide{grid-column:1/-1}
 .dtile{display:block;text-decoration:none;color:inherit;min-width:0}.dtile .lbl{color:var(--ink-2);font-size:14px}
 .dtile .big{font-size:30px;font-weight:700;line-height:1.2;font-variant-numeric:tabular-nums}
@@ -357,7 +364,8 @@ def layout(path: str, title: str, body: str, feed: dict, now: datetime) -> str:
             f'<div id="ptr" aria-hidden="true"></div>'
             f'<header><div class="top"><h1>{e(title)}</h1>{note}</div><nav class="tabs">{links}</nav></header><main>'
             f'{failed}{body}'
-            f'<p class="small muted">Read-only. Nothing on this site places, halts, resumes or edits anything.</p>'
+            f'<p class="small muted">Buttons only queue a request: the fixer checks it, and the existing commands '
+            f'run it. Nothing here places an order.</p>'
             f'</main><nav class="bottom" aria-label="Main">{bottom}</nav><script>{SCRIPT}</script></body></html>')
     return scrub(html)
 
@@ -407,7 +415,9 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
         n = sum(i.count for i in st.red)
         out.append(f'<section class="status inbox bad"><h2 class="head">Inbox &middot; {n} thing{"s" if n != 1 else ""} '
                    f'need{"s" if n == 1 else ""} you</h2>{qmark("digest_status")}'
-                   + "".join(f'<div class="item"><a href="{i.href}">{e(i.text)}</a></div>' for i in st.red)
+                   + "".join(f'<div class="item"><a href="{i.href}">{e(i.text)}</a>'
+                             + (f' <a class="act" href="{e(i.action)}">{e(i.action_label)}</a>' if i.action else "")
+                             + "</div>" for i in st.red)
                    + f"{notes}</section>")
     else:
         out.append('<section class="status inbox ok"><h2 class="head">&#10003; All clear</h2>'
@@ -1392,6 +1402,202 @@ def more(src: views.Sources, q: dict, now: datetime) -> str:
     return layout("/more", "More", card("The other tabs", f"<ul class='more'>{items}</ul>", "more"), feed, now)
 
 
+# -- Actions (steps 5b-5c): the preview, the refusal, what happened, the controls -------------
+
+#: a kill-switch row's label prefix -> the account a button acts on
+KILL_ACCOUNT = (("AUTONOMOUS AI TRADER", "ai-trader"), ("LEVERAGE LADDER", "ladder"), ("Live mirror", "live-mirror"),
+                ("Main book: kill switch", "main"))
+#: (action, account or "lab") -> (what it does, what could go wrong)
+WHAT = {
+    ("halt", "main"): (
+        "Trips the main book's kill switch and cancels every open order at the broker. The main book opens nothing "
+        "until a human resumes it; risk-reducing sells stay allowed.",
+        "Every working order is cancelled, exits included: the momentum rebalance and any stop or time exit wait "
+        "until the session places them again."),
+    ("resume", "main"): (
+        "Clears the halt and resets the main book's kill switch; its high-water mark re-bases to today's equity.",
+        "It is refused while a session is live. Once reset, the main book opens trades again, and the 12% switch "
+        "measures from the new high-water mark."),
+    ("halt", "lab"): (
+        "Writes the account's halt marker: at its next tick it trips its kill switch and opens nothing until a "
+        "human resumes it.", ""),
+    ("resume", "lab"): (
+        "Clears the halt marker and resets the account's kill switch; its high-water mark re-bases to its last "
+        "snapshot equity.",
+        "It is refused while the account's program is running (the live mirror: only while its kill switch is "
+        "tripped); then wait for the session to end. Once reset, the 12% switch measures from the new "
+        "high-water mark."),
+}
+HALT_RISK = {
+    "ai-trader": "The AI trader opens nothing; what it holds keeps its stops and exits.",
+    "live-mirror": "The live account (real money) copies no new entries; its exits keep running.",
+    "ladder": "The ladder then neither buys nor sells, so it drifts from its benchmark weights.",
+}
+
+
+def account_states(feed: dict) -> dict[str, dict]:
+    """Each account's switch state from the feed's kill rows."""
+    out: dict[str, dict] = {}
+    for k in feed.get("kill") or []:
+        label = str(k.get("label", ""))
+        account = next((a for prefix, a in KILL_ACCOUNT if label.startswith(prefix)), None)
+        if account is None:
+            continue
+        s = out.setdefault(account, {"halted": False, "tripped": False, "rows": []})
+        s["halted"] = s["halted"] or bool(k.get("halted"))
+        s["tripped"] = s["tripped"] or bool(k.get("tripped"))
+        s["rows"].append(k)
+    return out
+
+
+def _state_words(s: Optional[dict]) -> str:
+    if not s:
+        return "not in the dashboard's data"
+    if s["halted"]:
+        return "halted by hand"
+    return "kill switch tripped" if s["tripped"] else "clear"
+
+
+def _state_badge(s: Optional[dict]) -> str:
+    words = _state_words(s)
+    cls = "b-good" if words == "clear" else "b-na" if not s else "b-bad"
+    return f'<span class="badge {cls}">{e(words)}</span>'
+
+
+def _unit_row(feed: dict, unit: str) -> Optional[dict]:
+    for u in (feed.get("units") or {}).get("system") or []:
+        if u.get("Id") == unit:
+            return u
+    return None
+
+
+def action_preview(src: views.Sources, action: str, params: dict, form: Optional[dict], problem: Optional[str],
+                   now: datetime) -> str:
+    """What an action would do, with its confirm form (``form``: csrf,
+    expires, token) or, when it cannot be asked for, why not. Renders only."""
+    feed = src.feed()
+    if problem is not None:
+        body = card("Not available", f"<p>{e(problem)}</p><p class='muted'>Nothing was queued.</p>"
+                    "<p><a href='/controls'>Back to the controls</a></p>", "action_refused")
+        return layout("/action", "Action", body, feed, now)
+    name, value = next(iter(params.items()))
+    hidden = "".join(f'<input type="hidden" name="{k}" value="{e(v)}">'
+                     for k, v in (("csrf", form["csrf"]), ("do", action), (name, value),
+                                  ("expires", form["expires"]), ("token", form["token"])))
+    until = datetime.fromtimestamp(int(form["expires"]), timezone.utc).astimezone(views.NY)
+    expiry = f"<p class='small muted'>This page's form works until {until:%H:%M} ET (5 minutes).</p>"
+    if action == "restart":
+        u = _unit_row(feed, value) or {}
+        now_state = f"{u.get('ActiveState', 'unknown')} ({u.get('Result', 'unknown')})" if u else "unknown"
+        body = card(f"Restart {value}", (
+            f"<dl class='facts'><dt>What it does</dt><dd>The fixer restarts {e(value)} once, if it is still failed. "
+            "It never touches orders, brokers, limits, kill switches or the trading programs.</dd>"
+            f"<dt>Now</dt><dd>{e(now_state)}</dd><dt>After</dt><dd>starting again</dd></dl>"
+            f'<form method="post" action="/action/confirm" class="act">{hidden}'
+            '<button type="submit" class="go">Approve the restart</button></form>' + expiry), "action_restart")
+        return layout("/action", "Action", body, feed, now)
+    account = value
+    state = account_states(feed).get(account)
+    does, wrong = WHAT[(action, "main" if account == "main" else "lab")]
+    if action == "halt" and account != "main":
+        wrong = HALT_RISK[account]
+    after = "halted by hand (kill switch tripped)" if action == "halt" else "clear, high-water mark re-based"
+    verb = "Halt" if action == "halt" else "Resume"
+    panel = (
+        f"<dl class='facts'><dt>Account</dt><dd>{e(actions.ACCOUNTS[account])}</dd>"
+        f"<dt>What it does</dt><dd>{e(does)}</dd><dt>What could go wrong</dt><dd>{e(wrong)}</dd>"
+        f"<dt>Now</dt><dd>{_state_badge(state)}</dd><dt>After</dt><dd>{e(after)}</dd></dl>"
+        f'<form method="post" action="/action/confirm" class="act">{hidden}'
+        f'<label>Type <b>{e(account)}</b> to confirm<input name="typed" autocomplete="off" autocapitalize="none" '
+        'autocorrect="off" spellcheck="false" required></label>'
+        f'<label>Reason<input name="reason" minlength="{actions.REASON_MIN}" maxlength="{actions.REASON_MAX}" '
+        'autocomplete="off" required></label>'
+        '<label>Code from your authenticator<input name="code" inputmode="numeric" pattern="[0-9]{6}" '
+        'maxlength="6" autocomplete="one-time-code" required></label>'
+        f'<button type="submit" class="go danger">{verb} {e(account)}</button></form>' + expiry)
+    body = (f'<section class="card highrisk"><h2>HIGH RISK: {verb.lower()} {e(account)}</h2>'
+            f'{qmark("action_high_risk")}{panel}</section>')
+    return layout("/action", "Action", body, feed, now)
+
+
+def action_refused(src: views.Sources, why: str, now: datetime) -> str:
+    body = card("Not done", f"<p>{e(why)}</p><p class='muted'>Nothing was queued.</p>"
+                "<p><a href='/controls'>Back to the controls</a></p>", "action_refused")
+    return layout("/action", "Action", body, src.feed(), now)
+
+
+def _et(stamp: str) -> str:
+    try:
+        return datetime.fromisoformat(stamp).astimezone(views.NY).strftime("%m-%d %H:%M ET")
+    except ValueError:
+        return stamp
+
+
+_OUTCOME = {"refused": "b-bad", "restarted": "b-good", "started": "b-good", "done": "b-good", "failed": "b-bad"}
+
+
+def actions_page(src: views.Sources, q: dict, now: datetime) -> str:
+    """Every request the fixer decided, newest first, and one request's
+    whole trail (``?id=``): queued, the fixer's decision, the executor's
+    result."""
+    feed = src.feed()
+    entries = actions.read_audit()
+    pending = set(actions.queued())
+    out = []
+    rid = q.get("id", "")
+    if actions.ID_RE.match(rid):
+        mine = [a for a in entries if a.id == rid]
+        result = actions.read_result(rid)
+        lines = []
+        if rid in pending:
+            lines.append("<p>Queued: the fixer takes it within a few seconds. Refresh this page.</p>")
+        for a in reversed(mine):
+            lines.append(f"<p>{e(_et(a.at))}: <span class='badge {_OUTCOME.get(a.outcome, 'b-na')}'>"
+                         f"{e(a.outcome)}</span> {e(a.action)} {e(a.target)}. {e(a.why)}</p>")
+        if result is not None:
+            ok = result.get("exit") == 0
+            lines.append(f"<p>{e(_et(str(result.get('finished_at', ''))))}: the command "
+                         f"<span class='badge {'b-good' if ok else 'b-bad'}'>{'ran' if ok else 'refused or failed'}"
+                         f"</span> (exit {e(result.get('exit'))}).</p><pre>{e(result.get('output', ''))}</pre>")
+        elif any(a.outcome == "started" for a in mine):
+            lines.append("<p>The command is running. Refresh this page.</p>")
+        if not lines:
+            lines.append("<p class='muted'>No record of this request yet. Refresh in a few seconds.</p>")
+        out.append(card("This request", "".join(lines), "actions_request"))
+    rows = [[e(_et(a.at)), e(a.action), e(a.target),
+             f"<span class='badge {_OUTCOME.get(a.outcome, 'b-na')}'>{e(a.outcome)}</span>", e(a.why)]
+            for a in entries[:30]]
+    out.append(card("Requests and what the fixer decided",
+                    (f"<p>{len(pending)} waiting for the fixer.</p>" if pending else "")
+                    + table(["When", "Action", "Target", "Outcome", "Why"], rows), "actions_log"))
+    return layout("/actions", "Actions", "".join(out), feed, now)
+
+
+def controls(src: views.Sources, q: dict, now: datetime) -> str:
+    """Halt or resume an account (high risk: the code), restart a failed
+    program (the fixer's own list). Each link opens a preview first."""
+    feed = src.feed()
+    states = account_states(feed)
+    rows = []
+    for account, label in actions.ACCOUNTS.items():
+        s = states.get(account)
+        links = (f'<a href="/action?do=halt&amp;account={account}">Halt</a> &middot; '
+                 f'<a href="/action?do=resume&amp;account={account}">Resume</a>')
+        rows.append([f"{e(label)}<br><span class='muted'>{e(account)}</span>", _state_badge(s), links])
+    accounts = card("Accounts", table(["Account", "State", "Act"], rows), "controls_accounts")
+    unit_rows = []
+    for unit in actions.UNITS:
+        u = _unit_row(feed, unit)
+        failed = bool(u) and u.get("ActiveState") == "failed"
+        state = f"{u.get('ActiveState')} ({u.get('Result')})" if u else "not in the data"
+        act = (f'<a href="/action?do=restart&amp;unit={unit}">Restart</a>' if failed
+               else "<span class='muted'>only when failed</span>")
+        unit_rows.append([e(unit.removesuffix(".service")), e(state), act])
+    units = card("Programs the fixer may restart", table(["Program", "State", "Act"], unit_rows), "controls_units")
+    log = "<p><a href='/actions'>Every request and what happened</a></p>"
+    return layout("/controls", "Controls", accounts + units + log, feed, now)
+
+
 # -- Who am I (the identity probe, step 5a) ---------------------------------------------------
 
 def _values(values: tuple) -> str:
@@ -1429,7 +1635,8 @@ def whoami_text(who: Any) -> str:
 
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
     "/": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/case": case, "/returns": returns,
-    "/momentum": momentum, "/learning": learning, "/health": health, "/more": more,
+    "/momentum": momentum, "/learning": learning, "/health": health, "/more": more, "/controls": controls,
+    "/actions": actions_page,
 }
 
 

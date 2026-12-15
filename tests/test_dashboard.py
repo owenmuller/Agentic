@@ -1,8 +1,10 @@
-"""The read-only dashboard (human ruling 2026-12-09).
+"""The dashboard (human ruling 2026-12-09; the action inbox, rulings 2026-12-10, items 7-9).
 
-1. Strictly read-only: GET and HEAD only, every other method 405, no route
-   but the twelve pages and the read-only /api/digest probe, no file served by path; no module of the web process
-   opens a file for writing, and the data guard refuses its writes.
+1. Executes nothing: GET and HEAD serve the pages, the read-only probes and
+   the action preview; the one POST (/action/confirm) writes one request
+   file into the queue (tests/test_actions.py) and every other method is
+   405; no file is served by path; no other code of the web process opens a
+   file for writing or runs a program, and the data guard refuses its writes.
 2. Never serves a key, an .env value, a webhook URL or a token.
 3. Loopback only: the server refuses any other bind address.
 4. Golden: every number on Home matches the Friday scoreboard for the same
@@ -12,6 +14,7 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 import os
 import subprocess
@@ -28,6 +31,7 @@ import pytest
 import datasafety
 from dashboard import feed as feed_mod
 from dashboard import digest as dg
+from dashboard import actions
 from dashboard import identity as identity_mod
 from dashboard import pages, svg, views, web
 from lab import goals
@@ -36,7 +40,7 @@ from lab import scoreboard as board_mod
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py", "digest.py", "explain.py", "experiments.py", "letter.py",
-               "identity.py")
+               "identity.py", "actions.py")
 
 FAKE_WEBHOOK = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyzABCDEF0123456789"
 FAKE_ANTHROPIC = "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE"
@@ -102,6 +106,15 @@ def _paper_ledger() -> list[dict]:
 def _live_ledger() -> list[dict]:
     return [{"at": _stamp(DAYS[2], 14), "event": "mirroring_started"},
             {"at": _stamp(DAYS[30], 15), "event": "skip", "pid": "p1", "why": "copied 420 seconds late"}]
+
+
+@pytest.fixture(autouse=True)
+def _no_system_queue(tmp_path, monkeypatch):
+    """The action pages read the fixer's log, the executor's results and the
+    queue: in a test, empty folders, never the droplet's /var/lib."""
+    monkeypatch.setattr(actions, "AUDIT", tmp_path / "fixer" / "audit.jsonl")
+    monkeypatch.setattr(actions, "RESULTS", tmp_path / "results")
+    monkeypatch.setattr(actions, "QUEUE", tmp_path / "queue")
 
 
 @pytest.fixture
@@ -216,24 +229,25 @@ def server(site, monkeypatch):
     srv.server_close()
 
 
-# -- 1. read-only ----------------------------------------------------------------------------
+# -- 1. nothing executes from the web; one route writes one request ---------------------------
 
 @pytest.mark.parametrize("path", list(pages.PAGES))
 def test_every_page_renders(server, path):
     status, body = _get(server, path)
     assert status == 200, body
-    assert "<html" in body and "Read-only" in body
+    assert "<html" in body and "Buttons only queue a request" in body
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
-@pytest.mark.parametrize("path", ["/", "/trades", "/halt", "/resume", "/whoami"])
+@pytest.mark.parametrize("path", ["/", "/trades", "/halt", "/resume", "/whoami", "/action", "/controls"])
 def test_every_method_but_get_and_head_is_refused(server, method, path):
     status, _ = _get(server, path, method)
     assert status == 405
 
 
 @pytest.mark.parametrize("path", ["/halt", "/resume", "/api/orders", "/config", "/.env", "/../.env",
-                                  "/static/../../.env", "/feed.json", "/data-lab/ai-trader/ledger.jsonl", "//etc/passwd"])
+                                  "/static/../../.env", "/feed.json", "/data-lab/ai-trader/ledger.jsonl", "//etc/passwd",
+                                  "/action/confirm"])
 def test_nothing_but_the_pages_is_served(server, path):
     status, _ = _get(server, path)
     assert status == 404
@@ -244,31 +258,56 @@ def test_head_is_answered_without_a_body(server):
     assert status == 200 and body == ""
 
 
-def test_only_the_pages_exist_and_the_handler_has_no_write_method():
+def test_only_the_pages_exist_and_one_post_route():
     assert set(pages.PAGES) == {"/", "/guide", "/experiments", "/home", "/report-card", "/plan", "/trades", "/case",
-                                "/returns", "/momentum", "/learning", "/health", "/more"}
-    for name in ("do_POST", "do_PUT", "do_PATCH", "do_DELETE"):
+                                "/returns", "/momentum", "/learning", "/health", "/more", "/controls", "/actions"}
+    for name in ("do_PUT", "do_PATCH", "do_DELETE", "do_OPTIONS", "do_TRACE", "do_CONNECT"):
         assert getattr(web.Handler, name) is web.Handler._refuse
+    assert (web.PREVIEW, web.CONFIRM) == ("/action", "/action/confirm")
 
 
-def test_no_web_module_opens_a_file_for_writing_or_touches_a_broker():
+#: the lab modules that trade or run an account: never imported by the web
+LAB_ENGINES = ("lab.__main__", "lab.ai_trader", "lab.live_mirror", "lab.engine", "lab.planner_engine", "lab.prep_cycle",
+               "lab.ladder", "lab.exec_test")
+WRITE_CALLS = ("write_text", "write_bytes", "unlink", "rename", "replace", "mkdir", "rmdir", "remove", "touch",
+               "fchmod", "chmod", "makedirs", "submit_order", "place_order", "cancel_order", "system",
+               "popen", "Popen", "run", "call", "check_call", "check_output", "execv", "execve", "spawn")
+
+
+def test_the_web_writes_only_the_request_file_and_runs_nothing():
+    """The 2026-12-09 fence, narrowed by the 2026-12-10 ruling (item 7): the
+    one writing function is ``actions.write_request``, into the queue; no web
+    module runs a program, opens a file to write elsewhere or touches a broker."""
+    writer = None
     for name in WEB_MODULES:
         tree = ast.parse((SRC / "dashboard" / name).read_text(encoding="utf-8"))
+        allowed: set[int] = set()
+        for fn in ast.walk(tree):
+            if isinstance(fn, ast.FunctionDef) and name == "actions.py" and fn.name == "write_request":
+                writer = fn
+                allowed |= {id(n) for n in ast.walk(fn)}
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
+            if isinstance(node, ast.Call) and id(node) not in allowed:
                 func = node.func
                 called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-                assert called not in ("write_text", "write_bytes", "unlink", "rename", "replace", "mkdir",
-                                      "rmdir", "remove", "touch", "submit_order", "place_order", "cancel_order"), \
-                    f"{name} calls {called}"
+                assert called not in WRITE_CALLS, f"{name} calls {called}"
                 if called == "open":
                     modes = [a.value for a in node.args[1:2] if isinstance(a, ast.Constant)] + \
                             [k.value.value for k in node.keywords if k.arg == "mode" and isinstance(k.value, ast.Constant)]
                     assert modes and all(set(m) <= set("rbt") for m in modes), f"{name} opens a file to write"
             if isinstance(node, (ast.Import, ast.ImportFrom)):
-                names = [a.name for a in node.names] + [getattr(node, "module", "") or ""]
-                assert not any(n in ("AlpacaAdapter", "RobinhoodClient", "execution.alpaca", "execution.robinhood")
-                               or n.startswith("orchestrator") for n in names), f"{name} imports {names}"
+                module = getattr(node, "module", "") or ""
+                names = [a.name for a in node.names] + [module] + [f"{module}.{a.name}" for a in node.names]
+                assert not any(n in ("AlpacaAdapter", "RobinhoodClient", "execution.alpaca", "execution.robinhood",
+                                     "subprocess", "shutil", "pty")
+                               or n.startswith("orchestrator") or n in LAB_ENGINES
+                               for n in names), \
+                    f"{name} imports {names}"
+    assert writer is not None
+    source = inspect.getsource(actions.write_request)
+    assert "queue / f\"{request['id']}.json\"" in source and "os.O_EXCL" in source and "0o640" in source
+
+
 
 
 def test_the_dashboard_unit_is_not_production_and_the_guard_refuses_its_writes(tmp_path):
@@ -811,7 +850,7 @@ def test_the_phone_has_a_bottom_nav_with_the_red_count_and_more_holds_the_rest(s
     for href, label in pages.MORE:
         assert f'href="{href}"><b>{label}</b>' in more
     assert {label for _, label in pages.MORE} == {"Guide", "Home", "Report card", "Plan", "Returns", "Momentum",
-                                                  "Learning", "Health"}
+                                                  "Learning", "Health", "Controls"}
     # the desktop keeps every tab
     tabs = html.split('<nav class="tabs">', 1)[1].split("</nav>", 1)[0]
     assert all(f'href="{href}"' in tabs for href, _ in pages.NAV)

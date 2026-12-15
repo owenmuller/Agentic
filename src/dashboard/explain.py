@@ -235,6 +235,35 @@ HELP: dict[str, str] = {
     "guide_experiments": (
         "The three questions this whole system is asking. Every account and report exists to answer one of them. "
         "Good looks like knowing which question a number answers before reading it."),
+    "controls_accounts": (
+        "Halt stops an account opening anything; resume clears a halt or a tripped kill switch and re-bases its "
+        "high-water mark. Both are high risk: each asks for the account name, a reason and a code from your "
+        "authenticator, and runs the same command you would type on the server. Good looks like every account "
+        "clear, and this page rarely used."),
+    "controls_units": (
+        "The background programs the fixer may restart, and their state. It restarts a failed one once a day by "
+        "itself; after that a restart waits for your approval here. Good looks like every program active or "
+        "inactive with a clean result, and nothing to approve."),
+    "actions_log": (
+        "Every request a button sent, and what the fixer decided: taken, or refused with the reason. A refused "
+        "high-risk request also turns the Digest red, because it may not have been you. Good looks like only "
+        "requests you remember sending."),
+    "actions_request": (
+        "One request's whole trail: queued, the fixer's decision, and for a high-risk action the command's own "
+        "output. A command can still refuse after the fixer accepts it, for example a resume while the account's "
+        "program is running. Good looks like a green decision followed by the command's own confirmation."),
+    "action_restart": (
+        "Restarts one background program that has failed, through the fixer, which may restart only the programs "
+        "on its list and never a trading program. Nothing else changes. Good looks like the program running "
+        "again a minute later on the Health tab."),
+    "action_high_risk": (
+        "This changes whether an account may trade. The fixer checks the account name you type, your reason and "
+        "the 6-digit code from your authenticator before the server runs the same command a human would type; an "
+        "urgent card reports the result. Good looks like a deliberate press, with a reason you would be happy to "
+        "read later."),
+    "action_refused": (
+        "The request was not queued, so nothing happened. The reason says what to fix, usually opening the action "
+        "again because its form expired after 5 minutes. Good looks like no refusals you did not cause yourself."),
     "whoami": (
         "The Tailscale identity this request carried, exactly as the dashboard received it, and whether it is "
         "the owner pinned on the server. The buttons will act only for that owner, through Tailscale. Good looks "
@@ -286,6 +315,7 @@ TABS = (
     ("Momentum", "How is the momentum sleeve doing against SPMO and its own variants, and what does it hold?"),
     ("Learning", "What has the system learned from its own record, and what is being tested?"),
     ("Health", "Are all the programs running, and did every alert arrive?"),
+    ("Controls", "Halt or resume an account, or restart a failed program: each checked before it runs."),
 )
 
 #: the Guide tab, part (c): the glossary (term, one sentence, good looks like)

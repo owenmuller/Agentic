@@ -1,0 +1,12 @@
+# The dashboard's action queue (steps 5b-5c, human rulings 2026-12-10, items
+# 7-9): whenever the web writes a request, the fixer checks it at once.
+# Install: ops/fixer/SETUP.md (the human runs every step).
+[Unit]
+Description=Agentic fixer: watch the dashboard's action queue
+
+[Path]
+DirectoryNotEmpty=/var/lib/dashboard-queue/requests
+Unit=agentic-fixer-queue.service
+
+[Install]
+WantedBy=paths.target

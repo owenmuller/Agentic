@@ -374,7 +374,8 @@ def test_the_allowlist_holds_no_trading_unit_and_matches_the_polkit_rule():
         assert not re.search(r"ai-trader|live-mirror|agentic-paper|ladder|fixer", unit), unit
     rule = (ROOT / "ops" / "fixer" / "50-agentic-fixer.rules").read_text(encoding="utf-8")
     assert set(re.findall(r'"([\w.-]+\.service)"', rule)) == set(fixer.UNITS)
-    assert 'action.lookup("verb") == "restart"' in rule and "polkit.Result.NO" in rule
+    assert 'verb == "restart" && allowed.indexOf(unit) >= 0' in rule and "polkit.Result.NO" in rule
+    assert 'verb == "start" && /^agentic-action@[0-9a-f]{32}\\.service$/.test(unit)' in rule
     unit = (ROOT / "ops" / "fixer" / "agentic-fixer.service").read_text(encoding="utf-8")
     assert "User=fixer" in unit and "/usr/local/lib/agentic-fixer/fixer.py" in unit
     assert "PAPER_MODE" not in unit and "LIVE_TRADING" not in unit and "EnvironmentFile" not in unit
@@ -385,7 +386,7 @@ def test_the_fixer_is_stdlib_only():
     imported = {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | {
         a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert imported <= {"__future__", "json", "subprocess", "sys", "dataclasses", "datetime", "pathlib", "typing",
-                        "zoneinfo", "base64", "hashlib", "hmac", "re", "struct"}
+                        "zoneinfo", "base64", "hashlib", "hmac", "re", "struct", "os", "time"}
 
 
 # -- the authenticator (step 5a) ---------------------------------------------------------------

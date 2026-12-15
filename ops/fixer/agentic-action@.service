@@ -1,0 +1,27 @@
+# One approved high-risk dashboard action (step 5c), run once as `agentic`.
+# Started ONLY by the fixer (polkit 50-agentic-fixer.rules: `start` on
+# agentic-action@<32 hex>.service), after it has checked the request and the
+# one-time code. ops/fixer/execute.py re-checks the fixer's approved order and
+# runs the same `lab halt|resume` / `orchestrator halt|resume` command a human
+# would type, writes /var/lib/agentic-actions/<id>.json and sends an #urgent card.
+# NOT a production unit for the data guard (a template instance): the halt and
+# resume commands write as declared operator commands, as at a shell.
+[Unit]
+Description=Agentic dashboard action %i (approved by the fixer, run once)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=agentic
+Group=agentic
+WorkingDirectory=/home/agentic/Agentic
+Environment=PYTHONPATH=/home/agentic/Agentic/src
+Environment=PYTHONIOENCODING=utf-8
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/agentic/Agentic/.venv/bin/python /home/agentic/Agentic/ops/fixer/execute.py %i
+StateDirectory=agentic-actions
+StateDirectoryMode=0755
+UMask=0022
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+PrivateTmp=yes

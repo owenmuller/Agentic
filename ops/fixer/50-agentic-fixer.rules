@@ -1,6 +1,9 @@
-// T1-restart (self-healing Tier 1, human rulings 2026-12-10). The user `fixer`
-// may RESTART exactly these units and do nothing else through systemd. Keep the
-// list equal to UNITS in ops/fixer/fixer.py (tests/test_fixer.py checks it).
+// Self-healing (human rulings 2026-12-10). The user `fixer` may, through
+// systemd, do exactly two things and nothing else:
+//   - RESTART the units listed below (T1-restart; keep the list equal to
+//     UNITS in ops/fixer/fixer.py, tests/test_selfheal.py checks it);
+//   - START one instance of agentic-action@<32 hex>.service (step 5c: an
+//     approved high-risk dashboard action, which the executor runs as agentic).
 polkit.addRule(function(action, subject) {
     if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "fixer") {
         var allowed = [
@@ -11,7 +14,12 @@ polkit.addRule(function(action, subject) {
             "agentic-ai-review.service",
             "agentic-weekly.service"
         ];
-        if (action.lookup("verb") == "restart" && allowed.indexOf(action.lookup("unit")) >= 0) {
+        var verb = action.lookup("verb");
+        var unit = action.lookup("unit");
+        if (verb == "restart" && allowed.indexOf(unit) >= 0) {
+            return polkit.Result.YES;
+        }
+        if (verb == "start" && /^agentic-action@[0-9a-f]{32}\.service$/.test(unit)) {
             return polkit.Result.YES;
         }
         return polkit.Result.NO;

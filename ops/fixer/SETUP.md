@@ -28,9 +28,9 @@ it is below 1000).
 ```powershell
 ssh root@137.184.59.200 'install -d -m 0755 /usr/local/lib/agentic-fixer && install -m 0644 -o root -g root /home/agentic/Agentic/ops/fixer/fixer.py /usr/local/lib/agentic-fixer/fixer.py && ls -l /usr/local/lib/agentic-fixer/fixer.py && sha256sum /usr/local/lib/agentic-fixer/fixer.py'
 ```
-Prints: `-rw-r--r-- 1 root root 9273 ... /usr/local/lib/agentic-fixer/fixer.py` and
-`d225804d7072555e7f0e36f60ba18ed0e19194e21647b60c68ab86ce58048a8a  /usr/local/lib/agentic-fixer/fixer.py`
-(the hash of `ops/fixer/fixer.py` since step 5a, which added the code check).
+Prints: `-rw-r--r-- 1 root root 21639 ... /usr/local/lib/agentic-fixer/fixer.py` and
+`5cc874545034dde7999d2e5e526f89f8d3926f43b0f738e66b0642b9ae2a0c74  /usr/local/lib/agentic-fixer/fixer.py`
+(the hash of `ops/fixer/fixer.py` since steps 5b-5c, which added the action queue).
 
 ## 3. The polkit rule: restart on the six units, nothing else
 
@@ -132,8 +132,84 @@ Prints `Permission denied` and `exit=1` twice, then
 `drwx------ 2 fixer fixer ... /etc/agentic-fixer` and
 `-r-------- 1 fixer fixer 33 ... totp.key`.
 
+## 9. The action queue: buttons (steps 5b-5c, rulings 2026-12-10, items 7-9)
+
+What it adds. The web writes one signed request file per confirmed button into
+`/var/lib/dashboard-queue/requests` and executes nothing. A path unit wakes
+`agentic-fixer-queue.service` (user `fixer`), which re-checks each request
+(signature, owner, 5-minute expiry, never seen before, the allowlist; for halt
+and resume also the typed account name, the reason and the authenticator code)
+and then either restarts a listed unit that is still failed, or starts
+`agentic-action@<id>.service`. That unit runs as `agentic` and runs the same
+`lab halt|resume` or `orchestrator halt|resume` command you would type, once,
+and sends an #urgent card. Every decision is a line in
+`/var/lib/agentic-fixer/audit.jsonl` (never the code).
+
+9a. Re-install the fixer (step 2's command). Prints the new size and
+`5cc874545034dde7999d2e5e526f89f8d3926f43b0f738e66b0642b9ae2a0c74  /usr/local/lib/agentic-fixer/fixer.py` (21639 bytes).
+
+9b. Pin the dashboard's own address (the only page a POST may come from):
+```powershell
+ssh root@137.184.59.200 'python3 -I /home/agentic/Agentic/ops/dashboard/pin_owner.py && cat /etc/agentic-dashboard/origin'
+```
+Prints `owner already pinned: <your login>`, `address pinned: https://agentic.tail272788.ts.net`
+and the address again.
+
+9c. The queue key (signs requests; the web and the fixer read it, nobody else):
+```powershell
+ssh root@137.184.59.200 'umask 077; test -e /etc/agentic-dashboard/queue.key || head -c 48 /dev/urandom | base64 -w0 > /etc/agentic-dashboard/queue.key; chown dashboard:fixer /etc/agentic-dashboard/queue.key && chmod 0440 /etc/agentic-dashboard/queue.key && ls -l /etc/agentic-dashboard/queue.key'
+```
+Prints `-r--r----- 1 dashboard fixer 64 ... /etc/agentic-dashboard/queue.key`.
+Run again, it keeps the key.
+
+9d. The queue directory (the web writes, the fixer reads and deletes):
+```powershell
+ssh root@137.184.59.200 'install -d -m 0755 -o root -g root /var/lib/dashboard-queue && install -d -m 2770 -o dashboard -g fixer /var/lib/dashboard-queue/requests && ls -ld /var/lib/dashboard-queue /var/lib/dashboard-queue/requests'
+```
+Prints `drwxr-xr-x ... root root ... /var/lib/dashboard-queue` and
+`drwxrws--- ... dashboard fixer ... /var/lib/dashboard-queue/requests`.
+
+9e. The polkit rule, now also `start` on `agentic-action@<32 hex>.service` (step 3's command).
+
+9f. The rule's new decisions:
+```powershell
+ssh root@137.184.59.200 'runuser -u fixer -- sleep 30 & sleep 1; P=$(pgrep -n -u fixer sleep); for U in agentic-action@0123456789abcdef0123456789abcdef.service agentic-paper.service agentic-action@x.service; do pkcheck -a org.freedesktop.systemd1.manage-units -p $P --detail unit $U --detail verb start; echo $U exit=$?; done; pkcheck -a org.freedesktop.systemd1.manage-units -p $P --detail unit agentic-action@0123456789abcdef0123456789abcdef.service --detail verb stop; echo stop exit=$?; kill $P'
+```
+Prints `agentic-action@0123...cdef.service exit=0`, then `Not authorized.` before
+`agentic-paper.service exit=1`, `agentic-action@x.service exit=1` and `stop exit=1`.
+If the paper line or the `x` line prints `exit=0`, STOP and remove the rule (step 4).
+
+9g. The queue units and the executor's template:
+```powershell
+ssh root@137.184.59.200 'install -m 0644 /home/agentic/Agentic/ops/fixer/agentic-fixer-queue.path /home/agentic/Agentic/ops/fixer/agentic-fixer-queue.service /home/agentic/Agentic/ops/fixer/agentic-action@.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now agentic-fixer-queue.path && systemctl is-active agentic-fixer-queue.path'
+```
+Prints a `Created symlink ... paths.target.wants/agentic-fixer-queue.path` line and `active`.
+
+9h. The web unit, now allowed to write into the queue (and nothing else):
+```powershell
+ssh root@137.184.59.200 'install -m 0644 /home/agentic/Agentic/ops/dashboard/trading-dashboard.service /etc/systemd/system/ && systemctl daemon-reload && systemctl restart trading-dashboard && sleep 2 && systemctl is-active trading-dashboard && systemctl show -p ReadWritePaths --value trading-dashboard'
+```
+Prints `active` and `/var/lib/dashboard-queue/requests`.
+
+9i. Nobody else can write a request or read the key:
+```powershell
+ssh root@137.184.59.200 'runuser -u agentic -- touch /var/lib/dashboard-queue/requests/x.json; echo exit=$?; runuser -u agentic -- cat /etc/agentic-dashboard/queue.key; echo exit=$?'
+```
+Prints `Permission denied` and `exit=1` twice.
+
+9j. On the phone, two tests on the ladder (no kill switch of its own to
+disturb; it rebalances only on the first session of a month):
+1. **Wrong code.** Controls, ladder, Halt. Type `ladder`, reason `wrong code test`,
+   code `000000`, tap Halt ladder. The Actions page shows `refused`, "wrong or
+   already-used code", and within 5 minutes the Digest shows it red.
+2. **Real code.** Halt the ladder with the app's current code. The Actions page
+   shows `started`, then `ran` (exit 0) and the command's own output; #urgent
+   gets "Dashboard: halt ladder done". Then Resume the ladder the same way
+   (a new code: each works once).
+
+Five wrong codes in 15 minutes lock halt and resume for 15 minutes.
 ## Remove
 
 ```powershell
-ssh root@137.184.59.200 'systemctl disable --now agentic-fixer.timer; rm -f /etc/systemd/system/agentic-fixer.service /etc/systemd/system/agentic-fixer.timer /etc/polkit-1/rules.d/50-agentic-fixer.rules; systemctl daemon-reload; rm -rf /usr/local/lib/agentic-fixer /var/lib/agentic-fixer /etc/agentic-fixer; userdel fixer'
+ssh root@137.184.59.200 'systemctl disable --now agentic-fixer.timer agentic-fixer-queue.path; rm -f /etc/systemd/system/agentic-fixer.service /etc/systemd/system/agentic-fixer.timer /etc/systemd/system/agentic-fixer-queue.path /etc/systemd/system/agentic-fixer-queue.service /etc/systemd/system/agentic-action@.service /etc/polkit-1/rules.d/50-agentic-fixer.rules; systemctl daemon-reload; rm -rf /usr/local/lib/agentic-fixer /var/lib/agentic-fixer /etc/agentic-fixer /var/lib/dashboard-queue /etc/agentic-dashboard/queue.key; userdel fixer'
 ```

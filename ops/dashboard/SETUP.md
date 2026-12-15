@@ -150,3 +150,11 @@ remote command: Windows PowerShell 5.1 mangles them).
    It passes when the text reads `verdict: OWNER`, `login values (1): <your login>`
    and `forged@example.com` appears nowhere. If it shows `login values (2)`, or
    the forged login, it FAILS: stop, and no button is built.
+
+## 7. Steps 5b-5c: the buttons
+
+The queue key, the pinned address, the queue directory, the queue units and
+this unit's write access to the queue are installed with the fixer:
+`ops/fixer/SETUP.md` § 9. This unit may write only into
+`/var/lib/dashboard-queue/requests`; it still holds no trading key and runs
+nothing.

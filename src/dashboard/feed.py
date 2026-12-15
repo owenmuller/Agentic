@@ -593,7 +593,19 @@ def selfheal_section(feed: dict, days: int = 14, paths: tuple[Path, ...] = (FIXE
     feed["selfheal"] = sorted(rows, key=lambda r: r["at"], reverse=True)
 
 
-ROOT = Path(__file__).resolve().parents[2]
+def actions_section(feed: dict, days: int = 2, path: Optional[Path] = None) -> None:
+    """What the fixer decided about the dashboard's requests (steps 5b-5c),
+    newest first: the Digest shows a refused high-risk request red and every
+    action taken grey. A missing log is no gap (no request yet). Never the
+    code: the fixer does not write it."""
+    from dashboard.actions import AUDIT, read_audit
+
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    feed["actions"] = [{"at": a.at, "id": a.id, "action": a.action, "target": a.target, "outcome": a.outcome,
+                        "why": a.why} for a in read_audit(path or AUDIT, limit=200) if a.at >= since]
+
+
+ROOT =Path(__file__).resolve().parents[2]
 EXPERIMENTS = ROOT / "config" / "experiments.yaml"
 UNLOCK_STATUS = "sizing_unlock.json"           # written by `python -m orchestrator weekly`
 LETTER_MARKER = "letter-sent-{week}"
