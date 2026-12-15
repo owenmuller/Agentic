@@ -655,6 +655,8 @@ def test_a_code_change_diagnosis_gets_one_capped_fix_attempt(paths, monkeypatch)
 
 def test_the_report_page_shows_the_fix_escaped(tmp_path, monkeypatch):
     monkeypatch.setattr(investigations, "REPORTS", tmp_path)
+    monkeypatch.setattr(actions, "AUDIT", tmp_path / "audit.jsonl")
+    monkeypatch.setattr(actions, "RESULTS", tmp_path / "results")
     rid = "e" * 32
     (tmp_path / f"{rid}.json").write_text(json.dumps({
         "id": rid, "incident": KEY, "title": "weekly failed", "status": "done", "finished_at": NOW.isoformat(),
@@ -670,7 +672,7 @@ def test_the_report_page_shows_the_fix_escaped(tmp_path, monkeypatch):
     html = pages.investigation(src, {"id": rid}, NOW)
     assert "Proposed fix" in html and "&lt;b&gt;add" in html and "<script>x" not in html and "&lt;script&gt;" in html
     assert "review on the laptop" in html and "the tests passed (2542 tests, 13 skipped)" in html
-    assert "fix/eeeeeeeeeeee" in html and "Nothing here is deployed" in html
+    assert "fix/eeeeeeeeeeee" in html and "Not deployable from the phone" in html and "do=deploy" not in html
     listing = pages.investigation(src, {}, NOW)
     assert "$0.60" in listing and "fix proposed, the tests passed" in listing
     item = dg.Item("agentic-weekly.service failed (exit-code)", "/health", key=KEY)

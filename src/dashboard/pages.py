@@ -1519,6 +1519,8 @@ def action_preview(src: views.Sources, action: str, params: dict, form: Optional
         return layout("/action", "Action", body, feed, now)
     if action in actions.NOTE_ACTIONS:
         return _investigate_preview(src, feed, action, value, hidden, expiry, now)
+    if action == "deploy":
+        return _deploy_preview(src, feed, value, params["commit"], hidden, expiry, now)
     if action == "tighten":
         spec = actions.LIMITS[value]
         current = actions.current_pct(value)
@@ -1553,6 +1555,39 @@ def action_preview(src: views.Sources, action: str, params: dict, form: Optional
         f"<dt>Now</dt><dd>{_state_badge(state)}</dd><dt>After</dt><dd>{e(after)}</dd></dl>"
         + _high_risk_inputs(hidden, account, f"{verb} {account}") + expiry)
     body = (f'<section class="card highrisk"><h2>HIGH RISK: {verb.lower()} {e(account)}</h2>'
+            f'{qmark("action_high_risk")}{panel}</section>')
+    return layout("/action", "Action", body, feed, now)
+
+
+def _deploy_preview(src: views.Sources, feed: dict, report_id: str, commit: str, hidden: str, expiry: str,
+                    now: datetime) -> str:
+    """Deploy one proposed fix (step 6c): what goes onto main, when, and what
+    could go wrong. The fix's text is the model's: escaped."""
+    fx = investigations.read_fix(report_id) or {}
+    report = investigations.read_report(report_id) or {}
+    suite = fx.get("suite") or {}
+    files = [str(f.get("path")) for f in (fx.get("files") or []) if isinstance(f, dict)]
+    when = ("now: the deploy window is open" if investigations.deploy_window(now) else
+            "at 16:30 ET today, when the deploy window opens (it waits; an approval older than 24 hours is dropped)")
+    panel = (
+        f"<dl class='facts'><dt>The fix</dt><dd>{e(fx.get('summary'))}</dd>"
+        f"<dt>For</dt><dd><a href='/investigation?id={e(report_id)}'>{e(report.get('title') or fx.get('incident'))}"
+        "</a> (the report and the whole diff)</dd>"
+        f"<dt>Files</dt><dd>{e(', '.join(files[:12]))}{e(' ...') if len(files) > 12 else ''}</dd>"
+        f"<dt>Tests</dt><dd>{e(investigations.suite_text(suite))}</dd>"
+        "<dt>What it does</dt><dd>Puts this one commit on main: the server's repository and its checkout move "
+        "forward to it (a fast-forward). Each program runs the new code from its next start; nothing is "
+        "restarted. The executor checks everything again before it acts: the tests passed on exactly this "
+        "commit, the code has not moved since the fix was written, and no file needs the laptop.</dd>"
+        f"<dt>Now</dt><dd>main at {e(str(fx.get('base', ''))[:12])} (the code the fix was written on)</dd>"
+        f"<dt>After</dt><dd>main at {e(commit[:12])} ({e(fx.get('branch'))})</dd>"
+        f"<dt>When</dt><dd>{e(when)}</dd>"
+        "<dt>What could go wrong</dt><dd>The change runs in production. Its tests passed, but a test is not the "
+        "market: a bad change can stop a program or change what it does from its next start. Undoing it is a "
+        "laptop job (a revert, then a deploy). GitHub stays behind until the laptop pulls.</dd>"
+        + (f"<dt>Could break, in the investigator's words</dt><dd>{e(fx.get('risks'))}</dd>" if fx.get("risks") else "")
+        + "</dl>" + _high_risk_inputs(hidden, actions.DEPLOY, "Deploy this fix") + expiry)
+    body = (f'<section class="card highrisk"><h2>HIGH RISK: deploy {e(fx.get("branch"))}</h2>'
             f'{qmark("action_high_risk")}{panel}</section>')
     return layout("/action", "Action", body, feed, now)
 
@@ -1681,12 +1716,39 @@ def _fix_card(fx: dict) -> str:
         f"<dt>Before it ships</dt><dd>{e('; '.join(needs) if needs else 'your approval of the diff')}</dd>"
         f"<dt>Branch</dt><dd>{e(fx.get('branch'))} at {e(str(fx.get('commit', ''))[:12])}, on the deployed "
         f"{e(str(fx.get('base', ''))[:12])}, in the investigator's own repository</dd></dl>")
-    body = (facts + files + failed + tail
+    body = (facts + _deploy_part(fx) + files + failed + tail
             + f"<details><summary>The change ({diff.count(chr(10))} lines)</summary><pre class='diff'>{e(diff)}</pre>"
             + ("<p class='small muted'>Cut at 200,000 characters.</p>" if fx.get("diff_cut") else "") + "</details>"
-            + "<p class='small muted'>Nothing here is deployed. Approving a fix comes with the next step (6c); "
-            "until then the laptop reviews it.</p>" + cost)
+            + cost)
     return card("Proposed fix", body, "investigation_fix")
+
+
+_DEPLOY_WORDS = {"waiting": ("b-warn", "approved, waiting for the deploy window"),
+                 "started": ("b-na", "running"), "deployed": ("b-good", "deployed"),
+                 "failed": ("b-bad", "refused or failed"), "refused": ("b-bad", "refused"),
+                 "expired": ("b-bad", "dropped: it waited too long")}
+
+
+def _deploy_part(fx: dict) -> str:
+    """Step 6c: what became of each deploy asked for this fix, and the
+    button while it can be deployed (the preview checks again)."""
+    report_id, commit = str(fx.get("report_id", "")), str(fx.get("commit", ""))
+    history = actions.deploys(report_id)
+    lines = "".join(
+        f"<p class='small'>{e(_et(str(d.get('at', ''))))}: <span class='badge {_DEPLOY_WORDS.get(d['outcome'], ('b-na', ''))[0]}'>"
+        f"{e(_DEPLOY_WORDS.get(d['outcome'], ('', d['outcome']))[1])}</span> {e(str(d.get('commit', ''))[:12])}. "
+        f"<a href='/actions?id={e(d['id'])}'>Its trail</a></p>"
+        for d in history[:5] if d.get("id"))
+    if any(d.get("outcome") == "deployed" and str(d.get("commit")) == commit[:12] for d in history):
+        return lines
+    if any(d.get("outcome") in ("waiting", "started") and str(d.get("commit")) == commit[:12] for d in history):
+        return lines
+    problem = investigations.deploy_problem(fx)
+    if problem is None:
+        return (lines + f"<p><a class='act' href='/action?do=deploy&amp;fix={e(report_id)}&amp;commit={e(commit)}'>"
+                "Deploy this fix</a> <span class='small muted'>(high risk: it needs your code; on a weekday between "
+                "08:00 and 16:30 ET it waits until 16:30)</span></p>")
+    return lines + f"<p class='small muted'>Not deployable from the phone. {e(problem)}</p>"
 
 
 def _high_risk_inputs(hidden: str, account: str, button: str) -> str:
@@ -1757,7 +1819,7 @@ def _et(stamp: str) -> str:
 
 
 _OUTCOME = {"refused": "b-bad", "restarted": "b-good", "started": "b-good", "sent": "b-good", "done": "b-good",
-            "failed": "b-bad"}
+            "failed": "b-bad", "waiting": "b-warn", "expired": "b-bad"}
 
 
 def actions_page(src: views.Sources, q: dict, now: datetime) -> str:

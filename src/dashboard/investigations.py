@@ -167,6 +167,38 @@ def suite_text(suite: Optional[dict]) -> str:
     return "the tests could not run"
 
 
+def deploy_window(now: datetime) -> bool:
+    """The deploy window (design 2.3; equal to the fixer's and the
+    investigator's, tested): weekdays 16:30-08:00 ET, any time at a weekend,
+    never within an hour of the open."""
+    from zoneinfo import ZoneInfo
+
+    et = now.astimezone(ZoneInfo("America/New_York"))
+    if et.weekday() >= 5:
+        return True
+    return (et.hour, et.minute) >= (16, 30) or et.hour < 8
+
+
+def deploy_problem(fix: Optional[dict], commit: Optional[str] = None) -> Optional[str]:
+    """Why this fix cannot be deployed from the phone, or None (step 6c).
+    The web asks before it offers the button; the executor checks it all
+    again from git and the suite's own result when it acts."""
+    if not fix:
+        return "There is no proposed fix with this id."
+    if fix.get("status") != "proposed":
+        return "Nothing to deploy: " + _FIX_STATUS.get(str(fix.get("status")), "no fix was proposed") + "."
+    if commit is not None and commit != fix.get("commit"):
+        return "The fix has a newer commit since this link was made: open its report again."
+    if (fix.get("suite") or {}).get("status") != "passed":
+        return f"Only a fix whose tests passed can be deployed: {suite_text(fix.get('suite'))}."
+    if fix.get("laptop_review"):
+        return f"Review on the laptop: it changes {', '.join(fix['laptop_review'][:6])}."
+    if fix.get("golden_pending"):
+        return (f"It needs a golden replay before it ships (it touches {', '.join(fix['golden_pending'][:6])}): "
+                "review on the laptop.")
+    return None
+
+
 def fix_line(fix: Optional[dict]) -> str:
     """One short line for the Inbox and the list: what became of the fix."""
     if not fix:

@@ -6,6 +6,10 @@
 # would type, writes /var/lib/agentic-actions/<id>.json and sends an #urgent card.
 # NOT a production unit for the data guard (a template instance): the halt and
 # resume commands write as declared operator commands, as at a shell.
+# A deploy (step 6c) reads the investigator's proposals repository and the
+# suite's results through the group `investigator`, read-only: the whole
+# investigator state folder is mounted read-only for this unit, so the
+# group's write on the suite folder never reaches it.
 [Unit]
 Description=Agentic dashboard action %i (approved by the fixer, run once)
 After=network-online.target
@@ -14,6 +18,8 @@ After=network-online.target
 Type=oneshot
 User=agentic
 Group=agentic
+SupplementaryGroups=investigator
+ReadOnlyPaths=-/var/lib/agentic-investigator
 WorkingDirectory=/home/agentic/Agentic
 Environment=PYTHONPATH=/home/agentic/Agentic/src
 Environment=PYTHONIOENCODING=utf-8

@@ -17,9 +17,28 @@ human would type, with all of its own refusals:
 It never runs an order twice (a result file exists: refused), writes the
 result to ``/var/lib/agentic-actions/<id>.json`` for the dashboard, and sends
 one #urgent card. Nothing else: no order, no config, no key.
+
+A tightening (step 5d) lowers one config value in a dated commit.
+
+A DEPLOY (step 6c; design 2.3, human rulings 2026-12-10 items 11-12) puts
+one fix the investigator proposed onto main, after the human approved its
+exact commit. It trusts nothing it was handed but the commit's id: from git
+and the suite's own result file it checks that
+  - it is inside the deploy window (``investigate.suite_window``);
+  - the suite passed on exactly this commit, with no failure or error;
+  - the server's checkout is clean and in step with its repository;
+  - the branch in the investigator's repository is still that commit;
+  - the commit is ONE commit on today's main (fast-forward; nothing else
+    rides along, and the suite ran on what is deployed);
+  - it changes no file the laptop must review and nothing that needs a
+    golden replay (``investigate.classify``, the investigator's own rule).
+Then it pushes the commit to ``~/agentic.git`` main (a fast-forward, never
+forced) and fast-forwards the checkout. It restarts nothing: each program
+runs the new code from its next start.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import pwd
@@ -31,18 +50,27 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))     # ops/fixer/execute.py: the repo is two up
 
 from execution import load_environment  # noqa: E402
 from execution.alerts import Alerter  # noqa: E402 - installs the data guard
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 APPROVED = Path("/var/lib/agentic-fixer/approved")
 RESULTS = Path("/var/lib/agentic-actions")
 ID = re.compile(r"^[0-9a-f]{32}$")
 LOGIN = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$")
 ACCOUNTS = ("main", "ai-trader", "live-mirror", "ladder")
-ACTIONS = ("halt", "resume", "tighten")
+ACTIONS = ("halt", "resume", "tighten", "deploy")
+#: what a deploy's order names as its "account" (what the human typed)
+DEPLOY = "deploy"
+SHA = re.compile(r"^[0-9a-f]{40}$")
+#: the investigator's repository of proposed fixes and the suite's results
+#: (read through the unit's SupplementaryGroups=investigator, read-only)
+PROPOSALS = Path("/var/lib/agentic-investigator/proposals.git")
+SUITE = Path("/var/lib/agentic-investigator/suite")
+#: reading a repository another user owns: upload-pack needs its own safe.directory
+UPLOAD_PACK = "git -c 'safe.directory=*' upload-pack"
 #: limit id -> (account, config file, section, key, floor %, ceiling %): equal to
 #: dashboard.actions.LIMITS and the fixer's (tested). A tightening is a dated
 #: commit (human ruling 2026-12-15), effective at each program's next start.
@@ -88,7 +116,8 @@ def load_order(rid: str, approved: Path = APPROVED, fixer_uid: Optional[int] = N
         raise Refused("the approved order was not written by the fixer")
     if not isinstance(order, dict) or order.get("id") != rid:
         raise Refused("the order's id differs")
-    if order.get("action") not in ACTIONS or order.get("account") not in ACCOUNTS:
+    if order.get("action") not in ACTIONS or \
+            order.get("account") not in (ACCOUNTS if order.get("action") != "deploy" else (DEPLOY,)):
         raise Refused("the action or account is not on the allowlist")
     if not isinstance(order.get("login"), str) or not LOGIN.match(order["login"]):
         raise Refused("the login is malformed")
@@ -102,6 +131,9 @@ def load_order(rid: str, approved: Path = APPROVED, fixer_uid: Optional[int] = N
         if not isinstance(value, str) or not VALUE.match(value) or \
                 not Decimal(LIMITS[limit][4]) <= Decimal(value) < Decimal(LIMITS[limit][5]):
             raise Refused("the new value is not a tightening the phone may make")
+    if order["action"] == "deploy":
+        if not ID.match(str(order.get("report_id", ""))) or not SHA.match(str(order.get("commit", ""))):
+            raise Refused("the fix or its commit is malformed")
     return order
 
 
@@ -139,7 +171,8 @@ def _validate(file: str, data: dict) -> None:
 
 
 def _git(runner: Runner, root: Path, *args: str) -> tuple[int, str]:
-    done = runner(["git", "-C", str(root), *AUTHOR, *args], capture_output=True, text=True, timeout=120)
+    done = runner(["git", "-C", str(root), *AUTHOR, *args], capture_output=True, text=True, errors="replace",
+                  timeout=120)
     return done.returncode, ((done.stdout or "") + (done.stderr or "")).strip()
 
 
@@ -214,6 +247,100 @@ def tighten(order: dict, *, root: Path = ROOT, runner: Runner = subprocess.run,
                "repository; effective at the program's next start. GitHub is behind until the laptop pulls.")
 
 
+# -- a deploy: one proposed fix, fast-forwarded onto main (step 6c) --------------------------
+
+def rules():
+    """The investigator's own rules (``classify``, ``suite_window``,
+    ``NO_WRITE``), read from the deployed tree this executor runs from."""
+    name = "investigator_rules"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, ROOT / "ops" / "investigator" / "investigate.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module                          # its dataclasses look themselves up there
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[name]
+        raise
+    return module
+
+
+def _show(runner: Runner, root: Path, ref: str) -> Callable[[str], str]:
+    def read(name: str) -> str:
+        code, out = _git(runner, root, "show", f"{ref}:{name}")
+        return out if code == 0 else ""
+    return read
+
+
+def deploy(order: dict, *, root: Path = ROOT, proposals: Path = PROPOSALS, suite: Path = SUITE,
+           runner: Runner = subprocess.run, now: Optional[Callable[[], datetime]] = None) -> tuple[int, str, dict]:
+    """Fast-forward main to the approved commit, after checking it from git
+    and the suite's result (the module's docstring lists every check).
+    Returns (exit, what happened, facts); a check that fails is Refused and
+    nothing has changed."""
+    inv = rules()
+    when = (now or (lambda: datetime.now(timezone.utc)))()
+    sha, branch = order["commit"], f"fix/{order['report_id'][:12]}"
+    facts: dict = {"branch": branch, "commit": sha}
+    if not inv.suite_window(when):
+        raise Refused("outside the deploy window (weekdays 16:30-08:00 ET, any time at a weekend): nothing changed")
+    try:
+        result = json.loads((suite / f"{sha}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise Refused(f"no test-suite result for this commit ({type(error).__name__})")
+    if not isinstance(result, dict) or result.get("sha") != sha or result.get("status") != "passed" \
+            or result.get("failures") or result.get("errors") or not result.get("tests"):
+        raise Refused("the test suite did not pass on exactly this commit")
+    code, out = _git(runner, root, "status", "--porcelain", "--untracked-files=no")
+    if code != 0 or out:
+        raise Refused(f"the server's checkout has local changes: {out[:200]}")
+    code, out = _git(runner, root, "fetch", "-q", "origin")
+    if code != 0:
+        raise Refused(f"git fetch failed: {out[:200]}")
+    heads = [_git(runner, root, "rev-parse", ref) for ref in ("HEAD", "origin/main")]
+    if any(c != 0 for c, _ in heads) or heads[0][1] != heads[1][1]:
+        raise Refused("the server's checkout is not in step with its repository: deploy from the laptop first")
+    head = heads[0][1]
+    code, out = _git(runner, root, "-c", "safe.directory=*", "fetch", "-q", "--no-tags", "--upload-pack",
+                     UPLOAD_PACK, str(proposals), f"refs/heads/{branch}")
+    if code != 0:
+        raise Refused(f"{branch} could not be read from the investigator's repository: {out[:200]}")
+    code, fetched = _git(runner, root, "rev-parse", "FETCH_HEAD")
+    if code != 0 or fetched != sha:
+        raise Refused(f"{branch} has moved on since you approved it (a reply writes a new commit): approve the new one")
+    code, parents = _git(runner, root, "rev-list", "--parents", "-n", "1", sha)
+    if code != 0 or parents.split() != [sha, head]:
+        raise Refused(f"the fix is not one commit on today's main ({head[:12]}): the code moved since it was "
+                      "written. Reply to ask the investigator for a fix on today's code")
+    code, out = _git(runner, root, "diff", "--name-only", "--no-renames", head, sha)
+    names = [n for n in out.splitlines() if n] if code == 0 else []
+    if not names:
+        raise Refused("the commit changes no file")
+    laptop, golden = inv.classify(names, _show(runner, root, head), _show(runner, root, sha))
+    if laptop:
+        raise Refused(f"review on the laptop: it changes {', '.join(laptop[:6])}")
+    if golden:
+        raise Refused(f"it needs a golden replay before it ships (it touches {', '.join(golden[:6])}): the laptop's")
+    code, out = _git(runner, root, "ls-tree", "-r", "--name-only", head)
+    tracked = set(out.splitlines()) if code == 0 else set()
+    clash = [n for n in names if n not in tracked and (root / n).exists()]
+    if code != 0 or clash:
+        raise Refused(f"the checkout holds an untracked file the fix adds: {', '.join(clash[:6]) or 'unreadable'}")
+    facts.update(old=head, files=names)
+    code, out = _git(runner, root, "push", "-q", "origin", f"{sha}:refs/heads/main")
+    if code != 0:
+        raise Refused(f"the server's repository refused the fast-forward ({out[:200]}): nothing changed")
+    code, out = _git(runner, root, "merge", "-q", "--ff-only", sha)
+    if code != 0:
+        return 1, (f"main is now {sha[:12]} in the server's repository, but the checkout could NOT be moved "
+                   f"({out[:200]}): run git pull --ff-only in ~/Agentic"), facts
+    _, subject = _git(runner, root, "log", "-1", "--format=%s", sha)
+    return 0, (f"Deployed {branch} ({subject[:100]}): main {head[:12]} -> {sha[:12]}, "
+               f"{len(names)} file{'s' if len(names) != 1 else ''}: {', '.join(names[:8])}. Each program runs it from "
+               "its next start; nothing was restarted. GitHub is behind until the laptop pulls."), facts
+
+
 def command(order: dict, python: str = sys.executable) -> tuple[list[str], dict]:
     """(argv, extra environment): the human's own command, never a shell."""
     who = f"{order['login']} via the dashboard"
@@ -234,7 +361,8 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 def run(rid: str, *, approved: Path = APPROVED, results: Path = RESULTS, runner: Runner = subprocess.run,
         alert: Optional[Callable[[str, str, str], object]] = None, fixer_uid: Optional[int] = None,
-        now: Optional[Callable[[], datetime]] = None) -> dict:
+        now: Optional[Callable[[], datetime]] = None, deploy_paths: Optional[dict] = None) -> dict:
+    """``deploy_paths`` (tests only): ``root``, ``proposals`` and ``suite`` for a deploy."""
     clock = now or (lambda: datetime.now(timezone.utc))
     result: dict = {"id": rid, "started_at": clock().isoformat(timespec="seconds")}
     out_path = results / f"{rid}.json" if ID.match(rid) else None
@@ -250,6 +378,11 @@ def run(rid: str, *, approved: Path = APPROVED, results: Path = RESULTS, runner:
             result.update(limit=order["limit"], value=order["value"])
             code, output = tighten(order, runner=runner, now=clock)
             result.update(exit=code, output=output)
+            raise _Done()
+        if order["action"] == "deploy":
+            result.update(report_id=order["report_id"], commit=order["commit"])
+            code, output, facts = deploy(order, runner=runner, now=clock, **(deploy_paths or {}))
+            result.update(exit=code, output=output, **facts)
             raise _Done()
         argv, extra = command(order)
         env = {**os.environ, **extra}
@@ -274,6 +407,8 @@ def run(rid: str, *, approved: Path = APPROVED, results: Path = RESULTS, runner:
         what = f"{result.get('action', 'action')} {result.get('account', '?')}"
         if result.get("limit"):
             what = f"tighten {result['limit']} to {result.get('value')}%"
+        if result.get("action") == "deploy":
+            what = f"deploy {result.get('branch') or 'fix/' + str(result.get('report_id', ''))[:12]}"
         ok = result["exit"] == 0
         alert(f"dashboard-action-{rid}",
               f"Dashboard: {what} {'done' if ok else 'REFUSED or FAILED'}",

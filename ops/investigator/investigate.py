@@ -954,9 +954,12 @@ def _starts(name: str, prefixes: Sequence[str]) -> bool:
     return any(name == p or (p.endswith("/") and name.startswith(p)) for p in prefixes)
 
 
-def fix_flags(paths: Paths, run: Runner, base: str, names: Sequence[str]) -> tuple[list, list]:
-    """(files the laptop must review, files that need a golden replay)."""
-    laptop = [n for n in names if _starts(n, LAPTOP_ONLY)]
+def classify(names: Sequence[str], old: Callable[[str], str], new: Callable[[str], str]) -> tuple[list, list]:
+    """(files the laptop must review, files that need a golden replay): the
+    one rule, used when a fix is proposed and again by the deploy executor
+    (``ops/fixer/execute.py``), which reads ``old`` and ``new`` from git
+    itself. The owner's files (``NO_WRITE``) are the laptop's too."""
+    laptop = [n for n in names if _starts(n, LAPTOP_ONLY) or n in NO_WRITE]
     golden = []
     for n in names:
         if _starts(n, PROMPT_PATHS) or "prompt" in n.lower():
@@ -964,14 +967,23 @@ def fix_flags(paths: Paths, run: Runner, base: str, names: Sequence[str]) -> tup
             continue
         if not (n.startswith("src/") or n.startswith("config/")):
             continue
-        new = (paths.work / n).read_text(encoding="utf-8", errors="replace") if (paths.work / n).is_file() else ""
-        try:
-            old = _g(run, paths, paths.work, "show", f"{base}:{n}")
-        except FixError:
-            old = ""
-        if PROMPT_TEXT.search(new) or PROMPT_TEXT.search(old):
+        if PROMPT_TEXT.search(new(n)) or PROMPT_TEXT.search(old(n)):
             golden.append(n)
     return laptop, golden
+
+
+def fix_flags(paths: Paths, run: Runner, base: str, names: Sequence[str]) -> tuple[list, list]:
+    """(files the laptop must review, files that need a golden replay)."""
+    def new(n: str) -> str:
+        return (paths.work / n).read_text(encoding="utf-8", errors="replace") if (paths.work / n).is_file() else ""
+
+    def old(n: str) -> str:
+        try:
+            return _g(run, paths, paths.work, "show", f"{base}:{n}")
+        except FixError:
+            return ""
+
+    return classify(names, old, new)
 
 
 def _numstat(text: str) -> list[dict]:

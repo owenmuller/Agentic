@@ -4167,6 +4167,18 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-15 (evening) — 6b installed and passed; step 6c (deploy from the phone) built; two old defects fixed
+
+- **6b, verified by the human (SETUP § 9):** 9a-9g all passed after 0e1b3ce. The fixtest proposed `fix/904263a39616` at `9ed048fedea1` ($0.07): `docs/investigator-fix-test.md` and, unasked, a matching test in `tests/test_investigator.py`. Its suite ran in `investigator-suite@9ed048...` from 16:37:14 to about 16:43 ET (watched from `agentic`: started by the 16:37 pass, unloaded cleanly); the 16:52 pass ran after it. Pass or fail is on the card (`agentic` cannot read the reports); the reply has the root command to print it.
+- **6c, what was built** (CLAUDE.md § Trade Library, item 13; install `ops/fixer/SETUP.md` § 11):
+  - Deploy button on the fix card → HIGH RISK preview → `deploy`, reason, code → the fixer (now, or `not_before` the window and started by its 5-minute pass; dropped after 24 h) → the executor as `agentic`.
+  - The executor trusts only the commit id. It checks from git and `suite/<sha>.json`: the window, a passing suite on that commit, a clean in-step checkout, the branch still at that commit, exactly one commit on today's main, the investigator's own `classify`, no untracked file in the way. Then it pushes a fast-forward to `~/agentic.git` main and `merge --ff-only` in `~/Agentic`. It restarts nothing.
+  - The action unit gets `SupplementaryGroups=investigator` and `ReadOnlyPaths=-/var/lib/agentic-investigator` (to read `proposals.git` 0750 and the suite results 0640, never write the group-writable suite folder).
+  - "GitHub behind by N": the feed counts `refs/github/main..main` in `~/agentic.git`; the laptop now pushes `refs/remotes/origin/main:refs/github/main` to vps with each deploy.
+- **Readings, flagged:** the window includes weekends all day (the suite's); golden-pending fixes are laptop-only (the golden-after-approval run is not built); a waiting deploy cannot be cancelled; 24 h wait limit.
+- **Defects found and fixed:** (1) the feed never ran `actions_section`, so a refused high-risk request never turned the Digest red (the human's 5c test saw it on Actions); a test now requires every `*_section` to run. (2) `execute.py`'s `ROOT` was `ops/`: halt and resume worked only because the unit sets `PYTHONPATH`, and a phone tightening (5d, never yet used) would have failed reading `ops/config/lab.yaml`.
+- **Live test plan (SETUP § 11d):** deploy the old 9f fix first (expect "not one commit on today's main", nothing moves), then a fresh fixtest fix (expect the fast-forward, #urgent "done", the grey GitHub note). The laptop pulls that commit next session and may revert the test note.
+
 ### 2026-12-15 (afternoon) — 6a installed and passed; old logs scrubbed; step 6b (proposed fixes) built
 
 - **6a, verified by the human:** user and groups as designed; folders as expected; the key file 600 root, 134 bytes; fixer re-installed at the new hash; selftest PASSED (12 checks, `claude-sonnet-4-6` served); the replay diagnosed `gap:main:2026-12-15` (FPDS dropped one connection at 15:43 ET and recovered, $0.12); the timer, the path unit and the dashboard active.
@@ -4184,7 +4196,7 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
 - **Readings, flagged:** the agent's code runs only in the suite unit (the design said pytest in the clone); one pass, no test-and-retry; the 16:30-08:00 weekday window; $1.50 and 2 a day; the laptop-review additions (`ops/`, `config/lab.yaml`, the dashboard's actions, web and identity, `pyproject.toml`); CLAUDE.md and SESSION_NOTES never writable by it.
 - **Install (human):** journals deleted (0 tokens left); 9a-9d passed (polkit: only `start investigator-suite@<40 hex>` allowed; suite selftest 16/16).
   - **9e failed one check, my defect:** `~/agentic.git` "not readable". Permissions and the sandbox were fine. Git runs `git-upload-pack` as a child to read a repository by path and strips `-c` config from its environment, so `safe.directory=*` never reached it, and it refused a repository owned by `agentic` as "dubious ownership". The fix's clone and fetch had the same defect. Fixed by giving the child its own setting (`--upload-pack "git -c 'safe.directory=*' upload-pack"`). A regression test uses git's `GIT_TEST_ASSUME_DIFFERENT_OWNER` to reproduce the server (the plain read refused, the selftest's read, the clone and a fetch passing). The tests had missed it because one user owned every test repository.
-- **Waiting on the human:** 9e again, 9f, 9g. Then 6c (approve and deploy).
+- **Waiting on the human:** 9e again, 9f, 9g. Then 6c (approve and deploy). (Done: see the evening entry.)
 
 ### 2026-12-15 (01:00 ET) — Step 6a: the investigator (diagnose only), built and waiting on its install
 

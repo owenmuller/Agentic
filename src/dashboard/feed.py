@@ -605,7 +605,32 @@ def actions_section(feed: dict, days: int = 2, path: Optional[Path] = None) -> N
                         "why": a.why} for a in read_audit(path or AUDIT, limit=200) if a.at >= since]
 
 
-ROOT =Path(__file__).resolve().parents[2]
+#: GitHub's main as the laptop last pushed it, kept in the server's repository (the laptop's deploy
+#: pushes it with every push: ``git push vps main refs/remotes/origin/main:refs/github/main``)
+GITHUB_REF = "refs/github/main"
+
+
+def github_section(feed: dict, root: Optional[Path] = None) -> None:
+    """How many commits the server's repository has on main that GitHub
+    does not (step 6c: a deploy or a tightening from the phone), read-only.
+    The server has no GitHub credentials, so GitHub's main is the ref the
+    laptop leaves; without it the count is unknown and this section fails
+    loudly (a data card), never a silent zero."""
+    root = root or ROOT
+
+    def git(*args: str) -> str:
+        out = subprocess.run(["git", *args], capture_output=True, text=True, timeout=20, check=False)
+        if out.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args[-3:])} failed: {out.stderr.strip()[:200]}")
+        return out.stdout.strip()
+
+    repo = git("-C", str(root), "remote", "get-url", "origin")
+    count = int(git("--git-dir", repo, "rev-list", "--count", f"{GITHUB_REF}..refs/heads/main"))
+    subjects = git("--git-dir", repo, "log", "--format=%s", "-n", "5", f"{GITHUB_REF}..refs/heads/main")
+    feed["github"] = {"behind": count, "subjects": [s for s in subjects.splitlines() if s]}
+
+
+ROOT = Path(__file__).resolve().parents[2]
 EXPERIMENTS = ROOT / "config" / "experiments.yaml"
 UNLOCK_STATUS = "sizing_unlock.json"           # written by `python -m orchestrator weekly`
 LETTER_MARKER = "letter-sent-{week}"
@@ -705,7 +730,8 @@ def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None, sen
                        ("kill switches", lambda: kill_section(feed)), ("momentum", lambda: momentum_section(feed)),
                        ("learning", lambda: learning_section(feed)), ("reviews", lambda: reviews_section(feed)),
                        ("alerts", lambda: alerts_section(feed)), ("selfheal", lambda: selfheal_section(feed)),
-                       ("units", lambda: units_section(feed)),
+                       ("units", lambda: units_section(feed)), ("actions", lambda: actions_section(feed)),
+                       ("github", lambda: github_section(feed)),
                        ("experiments", lambda: experiments_section(feed, today)),
                        ("memo", lambda: memo_section(feed)),
                        ("letter", lambda: letter_section(feed, directory, now, send=send))):

@@ -277,8 +277,9 @@ HELP: dict[str, str] = {
     "investigation_fix": (
         "When the diagnosis is a code bug, the investigator writes the fix and a test as a branch in its own "
         "repository, and the full test suite then runs on exactly that change, with no network and no keys, "
-        "between 16:30 and 08:00 ET. Nothing is deployed: you read the change here and approve it later. Good "
-        "looks like a small change, a test that covers it, and the tests passed."),
+        "between 16:30 and 08:00 ET. Nothing is deployed until you read the change here and press Deploy with your "
+        "code; a fix that touches the risk gate, the brokers, a prompt or the server's own setup is the laptop's. "
+        "Good looks like a small change, a test that covers it, and the tests passed."),
     "investigation_evidence": (
         "The lines the investigator quoted from logs, the journal or the code to support its diagnosis, with where "
         "each came from, secret-shaped text (webhook tokens, keys) blanked before the model saw it. Good looks "
@@ -292,10 +293,10 @@ HELP: dict[str, str] = {
         "on its list and never a trading program. Nothing else changes. Good looks like the program running "
         "again a minute later on the Health tab."),
     "action_high_risk": (
-        "This changes whether an account may trade. The fixer checks the account name you type, your reason and "
-        "the 6-digit code from your authenticator before the server runs the same command a human would type; an "
-        "urgent card reports the result. Good looks like a deliberate press, with a reason you would be happy to "
-        "read later."),
+        "This changes whether an account may trade, one of its limits, or the code the programs run. The fixer "
+        "checks the name you type, your reason and the 6-digit code from your authenticator before the server "
+        "runs the same command a human would type; an urgent card reports the result. Good looks like a "
+        "deliberate press, with a reason you would be happy to read later."),
     "action_refused": (
         "The request was not queued, so nothing happened. The reason says what to fix, usually opening the action "
         "again because its form expired after 5 minutes. Good looks like no refusals you did not cause yourself."),

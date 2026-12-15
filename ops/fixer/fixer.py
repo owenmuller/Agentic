@@ -65,6 +65,17 @@ Reply, 3-600 printable characters). Nothing runs here: the fixer writes
 ``/var/lib/agentic-investigator/requests/<id>.json`` (0640) and logs "sent".
 The investigator (``ops/investigator/``, its own user and its own API key)
 reads it and writes a report; it changes nothing.
+
+Deploy (step 6c, high risk): the parameters are a proposed fix's report id
+and the exact commit the preview showed; the human types ``deploy``, a
+reason and a code. The fixer cannot read the fix (the investigator's
+reports are not its), so it checks the request and hands the order to the
+executor, which checks the commit itself from git and the suite's result.
+Inside the deploy window (weekdays 16:30-08:00 ET, any time at a weekend)
+the executor starts at once; outside it the order is written with
+``not_before`` and logged "waiting", and this program's 5-minute pass
+(``start_waiting_deploys``) starts it when the window opens, or drops it
+after DEPLOY_WAIT_HOURS.
 """
 from __future__ import annotations
 
@@ -173,12 +184,74 @@ def run_once(now: datetime, state_dir: Path = STATE_DIR, systemctl: Systemctl = 
         mine.update(acted_on=s.since, restarted_on=today, pending=True, result=s.result)
         log(unit, "restarted", f"{name} failed ({s.result}); restarted once")
 
-    state_dir.mkdir(parents=True, exist_ok=True)
-    tmp = state_path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
-    tmp.replace(state_path)
+    def save() -> None:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
+        tmp.replace(state_path)
+
+    save()
     if rows:
         with open(log_path, "a", encoding="utf-8") as handle:
+            for row in rows:
+                handle.write(json.dumps(row) + "\n")
+    return rows + start_waiting_deploys(now, state_dir, state, save, systemctl)
+
+
+def _when(stamp: object) -> Optional[datetime]:
+    try:
+        out = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return None
+    return out if out.tzinfo else out.replace(tzinfo=timezone.utc)
+
+
+def start_waiting_deploys(now: datetime, state_dir: Path, state: dict, save: Callable[[], None],
+                          systemctl: Systemctl) -> list[dict]:
+    """Step 6c: a deploy approved outside the window waits for it (the
+    approved order carries ``not_before``); this pass starts it once the
+    window is open, or drops it when it waited more than DEPLOY_WAIT_HOURS
+    (the timer was not running): a stale approval is never acted on. Marked
+    started BEFORE the start, so it never runs twice. Logged in the action
+    log (``audit.jsonl``), which the dashboard shows."""
+    folder = state_dir / "approved"
+    if not folder.is_dir():
+        return []
+    started: dict = state.setdefault("deploys_started", {})
+    stamp = now.isoformat(timespec="seconds")
+    rows: list[dict] = []
+    for path in sorted(folder.glob("*.json")):
+        rid = path.stem
+        if not ID.match(rid) or rid in started:
+            continue
+        try:
+            order = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(order, dict) or order.get("action") != "deploy" or not order.get("not_before"):
+            continue
+        target = f"fix/{str(order.get('report_id', ''))[:12]} at {str(order.get('commit', ''))[:12]}"
+        approved, not_before = _when(order.get("approved_at")), _when(order.get("not_before"))
+        row = {"at": stamp, "id": rid, "action": "deploy", "target": target, "login": str(order.get("login", ""))}
+        if approved is None or not_before is None or (now - approved).total_seconds() > DEPLOY_WAIT_HOURS * 3600:
+            started[rid] = stamp
+            save()
+            rows.append({**row, "outcome": "expired",
+                         "why": f"it waited more than {DEPLOY_WAIT_HOURS} hours for the window: approve it again"})
+            continue
+        if now < not_before or not deploy_window(now):
+            continue
+        started[rid] = stamp
+        save()                                             # before the start: never twice
+        code, out = systemctl(["start", "--no-block", EXECUTOR.format(id=rid)])
+        rows.append({**row, "outcome": "started" if code == 0 else "refused",
+                     "why": "the deploy window opened: running the approved deploy" if code == 0 else
+                     f"the executor could not be started: {out.strip()[:200]}"})
+    for rid in [r for r in started if not (folder / f"{r}.json").exists()]:
+        del started[rid]                               # kept while its order file is there: never acted on twice
+    save()
+    if rows:
+        with open(state_dir / "audit.jsonl", "a", encoding="utf-8") as handle:
             for row in rows:
                 handle.write(json.dumps(row) + "\n")
     return rows
@@ -260,7 +333,31 @@ ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     # step 6a: hand one red Inbox item (or a reply to its report) to the investigator
     "investigate": ("low", "incident", ()),
     "reply": ("low", "incident", ()),
+    # step 6c: deploy one proposed fix (its report id, and the exact commit the preview showed)
+    "deploy": ("high", "fix", ()),
 }
+#: a deploy's confirmation word (what the human types), its commit's shape
+DEPLOY = "deploy"
+SHA = re.compile(r"^[0-9a-f]{40}$")
+#: an approval made outside the deploy window waits for it, but not longer than this
+DEPLOY_WAIT_HOURS = 24
+
+
+def deploy_window(now: datetime) -> bool:
+    """Equal to ``investigate.suite_window`` (tested): weekdays 16:30-08:00
+    ET, any time at a weekend. Never within an hour of the open."""
+    et = now.astimezone(NY)
+    if et.weekday() >= 5:
+        return True
+    return et.time() >= time(16, 30) or et.time() < time(8, 0)
+
+
+def next_window(now: datetime) -> datetime:
+    """When the deploy window next opens (``now`` itself when it is open)."""
+    if deploy_window(now):
+        return now
+    et = now.astimezone(NY)
+    return et.replace(hour=16, minute=30, second=0, microsecond=0).astimezone(timezone.utc)
 #: an incident key: equal to dashboard.investigations.KEY_RE (tested)
 INCIDENT = re.compile(r"^(unit|gap|urgent|kill|action):[a-z0-9@._-]{1,80}:\d{4}-\d{2}-\d{2}$")
 #: actions whose note rides in ``reason``: is it required? (dashboard.actions.NOTE_ACTIONS)
@@ -364,8 +461,12 @@ def _check(request: object, name: str, now: float, key: Optional[bytes], owner: 
     if spec is None or not isinstance(params, dict):
         raise Refused("the action is not on the allowlist")
     _, pname, allowed = spec
-    names = {pname, "value"} if action == "tighten" else {pname}
-    if action in NOTE_ACTIONS:
+    names = {pname, "value"} if action == "tighten" else {pname, "commit"} if action == "deploy" else {pname}
+    if action == "deploy":
+        if set(params) != names or not ID.match(str(params.get("fix", ""))) or \
+                not SHA.match(str(params.get("commit", ""))):
+            raise Refused("not a proposed fix and its commit")
+    elif action in NOTE_ACTIONS:
         if set(params) != names or not isinstance(params[pname], str) or not INCIDENT.match(params[pname]):
             raise Refused("not an Inbox item the investigator can take")
     elif set(params) != names or params[pname] not in allowed:
@@ -440,7 +541,7 @@ def process_queue(now: datetime, paths: Optional[QueuePaths] = None, systemctl: 
                 fails[:] = [t for t in fails if at - t < LOCKOUT_SECONDS]
                 if len(fails) >= LOCKOUT_FAILS:
                     raise Refused("high-risk actions are locked for 15 minutes after 5 wrong codes")
-                account = LIMITS[target][0] if action == "tighten" else target
+                account = LIMITS[target][0] if action == "tighten" else DEPLOY if action == "deploy" else target
                 if request["typed"].strip() != account:
                     raise Refused("the account name typed does not match")
                 reason = request["reason"].strip()
@@ -462,14 +563,27 @@ def process_queue(now: datetime, paths: Optional[QueuePaths] = None, systemctl: 
                 if action == "tighten":
                     order.update(limit=target, value=request["params"]["value"])
                     target = f"{target} to {request['params']['value']}%"
+                opens = now
+                if action == "deploy":
+                    order.update(report_id=target, commit=request["params"]["commit"])
+                    target = f"fix/{target[:12]} at {request['params']['commit'][:12]}"
+                    opens = next_window(now)
+                    if opens > now:
+                        order["not_before"] = opens.isoformat(timespec="seconds")
                 temp = approved_dir / f".{request['id']}.tmp"
                 temp.write_text(json.dumps(order, sort_keys=True), encoding="utf-8")
                 os.chmod(temp, 0o644)
                 temp.replace(approved_dir / f"{request['id']}.json")
-                code, out = systemctl(["start", "--no-block", EXECUTOR.format(id=request["id"])])
-                if code != 0:
-                    raise Refused(f"the executor could not be started: {out.strip()[:200]}")
-                log(request["id"], action, target, "started", f"approved; running {action} {target}: {reason}", login)
+                if opens > now:
+                    log(request["id"], action, target, "waiting",
+                        f"approved; it deploys when the window opens at {opens.astimezone(NY):%H:%M} ET: {reason}",
+                        login)
+                else:
+                    code, out = systemctl(["start", "--no-block", EXECUTOR.format(id=request["id"])])
+                    if code != 0:
+                        raise Refused(f"the executor could not be started: {out.strip()[:200]}")
+                    log(request["id"], action, target, "started", f"approved; running {action} {target}: {reason}",
+                        login)
             elif action in NOTE_ACTIONS:
                 note = request["reason"].strip()
                 if not note_ok(note, NOTE_ACTIONS[action]):

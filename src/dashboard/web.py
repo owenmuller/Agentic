@@ -65,6 +65,9 @@ PARAMS = {
     "value": re.compile(r"^\d{1,2}(\.\d{1,2})?$"),
     # step 6a: one red Inbox item, for the investigator
     "incident": investigations.KEY_RE,
+    # step 6c: a proposed fix (its report id) and the exact commit to deploy
+    "fix": investigations.ID_RE,
+    "commit": actions.SHA_RE,
 }
 #: the time a page is rendered at (tests pin it)
 CLOCK = lambda: datetime.now(timezone.utc)  # noqa: E731
@@ -107,6 +110,15 @@ def tighter_problem(action: str, params: dict) -> Optional[str]:
     if Decimal(params["value"]) >= now:
         return f"Not a tightening: the {spec.label} is {now}% now. Loosening is a laptop ruling."
     return None
+
+
+def deploy_problem(action: str, params: dict) -> Optional[str]:
+    """A deploy needs a proposed fix at this exact commit whose tests passed
+    and that touches nothing the laptop must review (the executor checks it
+    all again from git when it acts)."""
+    if action != "deploy":
+        return None
+    return investigations.deploy_problem(investigations.read_fix(params["fix"]), params["commit"])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -207,7 +219,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         problem = (why if not ok else
                    "The action key is not installed on the server (/etc/agentic-dashboard/queue.key)."
-                   if key is None else actions.validate(action, params) or tighter_problem(action, params))
+                   if key is None else actions.validate(action, params) or tighter_problem(action, params)
+                   or deploy_problem(action, params))
         form = None
         if problem is None:
             expires = int(now.timestamp()) + actions.EXPIRY_SECONDS
@@ -268,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
         problem = actions.validate(action, params)
         if problem is not None:
             return self._deny(400, problem)
-        problem = tighter_problem(action, params)
+        problem = tighter_problem(action, params) or deploy_problem(action, params)
         if problem is not None:
             return self._deny(400, problem)
         try:

@@ -118,9 +118,14 @@ ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     # neither action changes anything but the investigator's reading list.
     "investigate": ("low", "incident", ()),
     "reply": ("low", "incident", ()),
+    # step 6c: deploy one proposed fix: its report id, and the exact commit the preview showed
+    "deploy": ("high", "fix", ()),
 }
 #: actions that carry a note in the request's ``reason`` field: is the note required?
 NOTE_ACTIONS = {"investigate": False, "reply": True}
+#: what the human types to confirm a deploy
+DEPLOY = "deploy"
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 def high_risk(action: str) -> bool:
@@ -131,7 +136,7 @@ def param_names(action: str) -> tuple[str, ...]:
     spec = ACTIONS.get(action)
     if spec is None:
         return ()
-    return (spec[1], "value") if action == "tighten" else (spec[1],)
+    return (spec[1], "value") if action == "tighten" else (spec[1], "commit") if action == "deploy" else (spec[1],)
 
 
 def limit_problem(limit: str, value: str) -> Optional[str]:
@@ -161,6 +166,8 @@ def validate(action: str, params: dict) -> Optional[str]:
         return f"this action takes exactly {', '.join(names)}"
     if action in NOTE_ACTIONS:
         return None if investigations.KEY_RE.match(params[name]) else "not an Inbox item the investigator can take"
+    if action == "deploy":
+        return None if ID_RE.match(params["fix"]) and SHA_RE.match(params["commit"]) else "not a proposed fix"
     if params[name] not in allowed:
         return f"{params[name]!r} is not an allowed {name}"
     if action == "tighten":
@@ -169,7 +176,10 @@ def validate(action: str, params: dict) -> Optional[str]:
 
 
 def confirm_name(action: str, params: dict) -> str:
-    """What the human types to confirm a high-risk action: the account's id."""
+    """What the human types to confirm a high-risk action: the account's id
+    (a deploy: the word ``deploy``)."""
+    if action == "deploy":
+        return DEPLOY
     return LIMITS[params["limit"]].account if action == "tighten" else params.get("account", "")
 
 
@@ -311,6 +321,27 @@ def read_result(request_id: str, folder: Optional[Path] = None) -> Optional[dict
         return json.loads(((folder or RESULTS) / f"{request_id}.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def deploys(report_id: str, folder: Optional[Path] = None, audit: Optional[list] = None) -> list[dict]:
+    """What became of each deploy asked for this fix, newest first: the
+    fixer's decisions joined to the executor's results (one row a request:
+    ``id``, ``commit``, ``outcome`` waiting / started / refused / expired,
+    and when run, ``exit`` and ``output``)."""
+    if not ID_RE.match(report_id or ""):
+        return []
+    prefix = f"fix/{report_id[:12]} at "
+    out: dict[str, dict] = {}
+    for a in reversed(audit if audit is not None else read_audit(limit=2000)):    # oldest first: the last word wins
+        if a.action == "deploy" and a.target.startswith(prefix):
+            row = out.setdefault(a.id, {"id": a.id, "commit": a.target[len(prefix):]})
+            row.update(outcome=a.outcome, why=a.why, at=a.at)
+    for rid, row in out.items():
+        result = read_result(rid, folder) if rid else None
+        if result is not None and result.get("report_id") == report_id:
+            row.update(outcome="deployed" if result.get("exit") == 0 else "failed", exit=result.get("exit"),
+                       output=str(result.get("output", "")), at=str(result.get("finished_at", row.get("at"))))
+    return sorted(out.values(), key=lambda r: str(r.get("at")), reverse=True)
 
 
 def queued(queue: Optional[Path] = None) -> list[str]:

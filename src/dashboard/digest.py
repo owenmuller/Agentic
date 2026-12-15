@@ -287,9 +287,14 @@ def status(feed: dict, now: datetime) -> Status:
                             f"{a.get('why')}", "/actions",
                             key=investigations.key("action", str(a.get("id") or what)[:16],
                                                    when.astimezone(views.NY).date()), facts=(a,)))
-        elif a.get("outcome") in ("restarted", "started"):
+        elif a.get("outcome") in ("restarted", "started", "waiting", "expired"):
             notes.append(Item(f"dashboard: {what} {a.get('outcome')} at {when.astimezone(views.NY):%H:%M} ET",
                               "/actions"))
+    # step 6c: commits made on the server (a deploy or a tightening from the phone) that GitHub lacks
+    behind = (feed.get("github") or {}).get("behind")
+    if behind:
+        notes.append(Item(f"GitHub behind by {_plural(int(behind), 'commit')} made on the server; the laptop's "
+                          "next session pulls them", "/actions", int(behind)))
     # grey notes
     for name, (cards, done) in sorted(fixed.items(), key=lambda kv: str(kv[1][1].get("at")), reverse=True):
         when = _at(done.get("at"))

@@ -218,6 +218,45 @@ A tightening edits `config/lab.yaml` or `config/risk_limits.yaml` in `/home/agen
 commits it with a line in `docs/dashboard-rulings.md`, and pushes to `/home/agentic/agentic.git`. It is
 refused while the checkout has local changes to those files or is behind its repository (deploy first).
 
+## 11. Deploy a proposed fix from the phone (step 6c)
+
+The investigator's fix card gets a Deploy button (high risk: type `deploy`, a reason, the code). The
+fixer starts the executor inside the deploy window (weekdays 16:30-08:00 ET, any time at a weekend);
+outside it the approval waits, and the fixer's 5-minute pass starts it when the window opens. The
+executor, as `agentic`, checks the commit from git and the suite's own result, then fast-forwards
+`~/agentic.git` and `~/Agentic`. It restarts nothing.
+
+11a. Re-install the fixer (step 2's command). Prints `31759` bytes and
+`f018679f6db1dbfcae9ef5fe939b0fd3e48d21d3a056c83eb929e072c6246a33`.
+
+11b. Re-install the executor's template, which now reads the investigator's folder read-only, and
+restart the web so it serves the Deploy button:
+```powershell
+ssh root@137.184.59.200 'install -m 0644 /home/agentic/Agentic/ops/fixer/agentic-action@.service /etc/systemd/system/ && systemctl daemon-reload && systemctl cat agentic-action@.service | grep -e ^SupplementaryGroups= -e ^ReadOnlyPaths= && systemctl restart trading-dashboard && sleep 2 && systemctl is-active trading-dashboard'
+```
+Prints `SupplementaryGroups=investigator`, `ReadOnlyPaths=-/var/lib/agentic-investigator` and `active`.
+
+11c. What the executor can see, run with the template's own settings:
+```powershell
+ssh root@137.184.59.200 'r() { systemd-run -q -P -p User=agentic -p SupplementaryGroups=investigator -p ReadOnlyPaths=-/var/lib/agentic-investigator $@; }; r ls /var/lib/agentic-investigator/suite; echo ls exit=$?; r /usr/bin/git -c safe.directory=* --git-dir=/var/lib/agentic-investigator/proposals.git for-each-ref --format=%\(refname\) refs/heads/fix; echo git exit=$?; r touch /var/lib/agentic-investigator/suite/x; echo touch exit=$?'
+```
+Prints the suite's result files (`9ed048fedea196c415c72a2d6c78f9e3324ec1e5.json` among them) and
+`ls exit=0`; `refs/heads/fix/904263a39616` and `git exit=0`; then `touch: cannot touch
+'/var/lib/agentic-investigator/suite/x': Read-only file system` and `touch exit=1`.
+If `touch exit=0`, STOP: re-run 11b.
+
+11d. On the phone, two tests (any evening: the window is open):
+1. **Refused, nothing moves.** Open the 9f fix (Digest, or `/investigation`, `fix/904263a39616`). If
+   its tests passed it shows **Deploy this fix**: type `deploy`, a reason, the code. Actions shows
+   `started`, then `refused or failed` (exit 2): "the fix is not one commit on today's main", because
+   this deploy moved main after the fix was written. #urgent gets "Dashboard: deploy fix/904263a39616
+   REFUSED or FAILED". This proves the button, the fixer, and the executor's reads across users.
+2. **A real deploy.** Make a fresh test fix on today's code (step 9f's command,
+   `agentic-investigator@fixtest`). Its suite runs at the next pass (about 20 minutes in all). Then
+   Deploy it from its card. Actions shows `ran` (exit 0): "Deployed fix/...: main X -> Y"; #urgent
+   gets "Dashboard: deploy fix/... done"; within 5 minutes the Digest shows the grey note "GitHub
+   behind by 1 commit". The laptop pulls it at its next session.
+
 ## Remove
 
 ```powershell
