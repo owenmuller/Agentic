@@ -544,10 +544,12 @@ Software-only books on two of Quiver's published strategies (quiverquant.com/str
       - Code checks each rewrite (at most 55 words and 3 sentences, no figure the original lacks, no code-speak, never "short", no quotation marks). A failed rewrite is never shown.
       - Code's luck lesson is shown as written.
       - Golden `python -m dashboard rewrite-golden` 12/12; live round trip `python -m dashboard rewrite --dir SCRATCH` passed.
+      - **Prompt v2 (human request 2026-12-15, close-out):** golden cases CELH (the AI's confidence is never the stock's) and META (never a company's sector or industry); the prompt says so, and gives no price or dollar amount. Golden 14/14; live round trip (scratch) 2 kept, 1 refused by the figure check. `PROMPT_VERSION` is in each cache key, so every text is rewritten once under v2.
       - Fenced by `tests/test_trades_tab.py`: nothing outside `src/dashboard` reads it.
     - **Dismiss (decision 2):** a low-risk action on any red Inbox item but a safety stop (`kill:`), refused by both the web and the fixer (my reading).
       - The fixer records an audit row (`dismissed`) and nothing else. The Inbox then shows one grey line instead of the red item.
       - A recurrence on another day is a new key, red again.
+      - **One Inbox item a process and data source (fixed 2026-12-15, night):** a data gap's key is `gap:<process>-<source>:<day>` (`gap:main-form_8k:...`), so dismissing or investigating one source never covers another. Before, every main-session gap shared `gap:main:<day>`: the 8-K gap of 12-15 was never investigated because the FPDS gap's replay had already used the key.
 - **The Digest (human request 2026-12-09, later):** the landing page until 2026-12-15 (now Inbox at `/inbox`), readable on a phone in 30 seconds (`dashboard/digest.py`, templates over the same sources, no model call). Top to bottom:
   - **Status line, shown as the Inbox at the top (ruling 2026-12-10):** "All clear", or red with "Inbox · N things need you" and one linked line each. A failed unit on the fixer's list carries an "Approve a restart" link (step 5b); a refused halt or resume request from the dashboard is red (a wrong code, an expired form); an action taken is a grey note. **Red is reserved for what the human must act on (human rulings 2026-12-09, later and night):**
     - a kill switch or loss limit tripped, halted, or near (within a quarter of its own span: 3% for a 12% switch, 1% for the 4% daily limit; the ladder's alert is excluded);

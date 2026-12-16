@@ -839,7 +839,8 @@ def replay_incident(paths: Paths, feed: dict) -> dict:
             continue
         if gap or digest._urgent(a):
             when = datetime.fromisoformat(str(a.get("at"))).astimezone(NY).date()
-            key = (investigations.key("gap", str(a.get("source") or "unknown"), when) if gap
+            name = str(a.get("source") or "unknown") + (f"-{digest.gap_source(a)}" if digest.gap_source(a) else "")
+            key = (investigations.key("gap", name, when) if gap
                    else investigations.title_key("urgent", str(a.get("title")), when))
             return {"key": key, "kind": key.split(":", 1)[0], "shown_as": f"(test replay) {a.get('title')}",
                     "records": [a]}

@@ -374,3 +374,10 @@ def test_a_trade_in_spy_is_headed_the_s_and_p_500():
 def test_a_sentence_keeps_its_capitals():
     assert trades_tab._cap(plain.refusal("dropped after the intraday context check")) == \
         "The AI dropped it after a second look at the day's trading"
+
+
+def test_a_new_prompt_version_writes_every_rewrite_again(monkeypatch):
+    old = rewrite.key("p1", "thesis", "a")
+    monkeypatch.setattr(rewrite, "PROMPT_VERSION", rewrite.PROMPT_VERSION + 1)
+    assert rewrite.key("p1", "thesis", "a") != old
+    assert "never a property of the stock" in rewrite.SYSTEM and "industry or sector" in rewrite.SYSTEM

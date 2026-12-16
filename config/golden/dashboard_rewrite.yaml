@@ -60,3 +60,16 @@ cases:
     field: lesson
     symbol: SNOW
     text: "AI earnings theses naming analyst targets as re-rating catalysts require prior moneyflow or short-squeeze setup to work; isolated analyst cheerleading into earnings, especially after a sharp pullback, often fades."
+  # human request 2026-12-15: confidence is the AI's, never the stock's (the first live rewrite said
+  # "the stock has confidence of only 60%"); a company's sector is never stated, even when the
+  # passage states it (META's own thesis called it "software")
+  - id: celh-main-thesis
+    field: thesis
+    symbol: CELH
+    never: ["stock has confidence", "has confidence of", "confidence of only", "beverage", "drink"]
+    text: "A genuine insider cluster — CEO plus two directors — purchased a combined ~$1.83M in CELH open-market shares across three independent transactions between 2026-09-10 and 2026-09-15. CEO Fieldly ($493,843 at ~$27.44/share) carries the highest-quality signal role with full forward financial visibility. Director DeSantis committed the largest single ticket ($1,000,200 at ~$27.78/share). Director Kravitz added $336,000 at ~$28.00/share. Staggered purchase dates across six calendar days support independent conviction over coordinated optics. CELH is deeply depressed: -56% vs 52-week high and -23.5% vs 200-DMA with 63+ consecutive sessions below that level — consistent with persistent headwinds from post-PepsiCo-deal inventory normalisation and intensified energy-drink competition. The insider purchases read as a value/recovery bet by people with full visibility into forward operating data. The mean-reversion thesis targets a move back toward the 200-DMA (~$37.32) over the coming months. Confidence is capped at 60 because: (a) +7.15% has already moved since the first transaction date, partially absorbing the signal; (b) the 63-day sustained downtrend raises the structural-decline vs. temporary-dislocation question that the bull case has not yet discharged; (c) no external catalyst with a specific named date exists; (d) this source carries no resolved track record; and (e) no earnings date is available to anchor a fundamental confirmation event. Stock expression is appropriate — confidence is below 80 and no dated catalyst exists."
+  - id: meta-software-thesis
+    field: thesis
+    symbol: META
+    never: ["software", "internet", "tech", "social media", "advertising"]
+    text: "META own trend up (+5.9% vs 20-day, +0.3% vs 50-day); VWAP pullback in a name with genuine upside momentum is the cleanest contrarian long in software; EU ruling is a known mild negative already in the pre-market price."

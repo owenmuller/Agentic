@@ -973,3 +973,21 @@ def test_the_inbox_offers_dismiss_on_every_red_item_but_a_safety_stop():
     stop = dg.Item("AI trader kill switch tripped", "/health", key="kill:ai-kill:2026-12-15")
     assert "do=dismiss" not in pages._inbox_item(stop, {}, set())
     assert "Dismiss" not in pages._inbox_item(dg.Item("3 more", "/"), {}, set())
+
+
+def test_each_data_source_is_its_own_inbox_item_so_one_dismissal_never_hides_another():
+    """2026-12-15: an FPDS card and an 8-K card from the main session shared the key
+    gap:main:<day>, so the investigator's one run (on FPDS) stood for both."""
+    def card(source, minutes):
+        return {"at": (NOW - timedelta(minutes=minutes)).isoformat(), "source": "main", "channel": "#reports",
+                "tier": "DAILY", "type": f"DATA:{source}: failed", "delivered": True, "reason": "",
+                "title": f"Main book: data missing ({source}), worth a look"}
+    alerts = [card("form_8k", 30), card("gov_contract_awards", 90)]
+    st = dg.status(_digest_feed(alerts=alerts), NOW)
+    day = NOW.astimezone(views.NY).date()
+    keys = sorted(i.key for i in st.red if i.key and i.key.startswith("gap:"))
+    assert keys == [f"gap:main-form_8k:{day}", f"gap:main-gov_contract_awards:{day}"]
+    rows = [{"at": NOW.isoformat(), "id": "d" * 32, "action": "dismiss", "target": keys[0], "outcome": "dismissed",
+             "why": "x"}]
+    after = dg.status(_digest_feed(alerts=alerts, actions=rows), NOW)
+    assert [i.key for i in after.red if i.key and i.key.startswith("gap:")] == [keys[1]]

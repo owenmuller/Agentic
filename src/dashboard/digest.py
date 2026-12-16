@@ -258,16 +258,19 @@ def status(feed: dict, now: datetime) -> Status:
         if data_gap(a) and not _handled(a):
             done = resolution(a, back)
             if done is None:
-                gaps.setdefault(str(a.get("source") or "unknown"), []).append(a)
+                # one item a process AND data source: each its own key, so a dismissal or an investigation
+                # of one source never covers another (the 2026-12-15 FPDS and 8-K cards shared one key)
+                gaps.setdefault((str(a.get("source") or "unknown"), gap_source(a)), []).append(a)
             else:
                 name = gap_source(a) + (f" ({done['key']})" if done.get("key") else "")
                 cards_, latest = fixed.get(name, ([], done))
                 fixed[name] = ([*cards_, a], max(latest, done, key=lambda r: str(r.get("at"))))
-    for source, cards in gaps.items():
+    for (source, data), cards in gaps.items():
         first = min((_at(c.get("at")) or now for c in cards)).astimezone(views.NY).date()
         red.append(Item(f"Data gap ({source}): {cards[0].get('title')}"
                         + (f" ({len(cards)} cards)" if len(cards) > 1 else ""), "/health?channel=data",
-                        key=investigations.key("gap", source, first), facts=tuple(cards)))
+                        key=investigations.key("gap", f"{source}-{data}" if data else source, first),
+                        facts=tuple(cards)))
     for scope in ("system", "user"):
         for u in (feed.get("units") or {}).get(scope) or []:
             if u.get("LoadState") == "not-found":
