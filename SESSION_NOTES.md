@@ -4167,6 +4167,41 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-15 (22:15 ET) — STATUS at close-out
+
+- **Deployed:** `043c12c` (stage 2: Trades, the plain rewrite, Dismiss). It is on GitHub `main`, the server's `main`, `refs/github/main` and `~/Agentic`.
+  - The human re-installed the fixer (32733 bytes, `61b920db…`) and restarted the web (02:59 UTC).
+  - Stage 2's six readings are APPROVED (human, 2026-12-15).
+  - The production feed's first rewrite run: 24 kept, 1 refused, $0.04. About 274 owed, so the backlog clears overnight at 25 a run, $1 a day.
+- **Shelved, NOT deployed:** branch `wip/rewrite-prompt-v2` (`df51e2c`, on GitHub only), the human's rewrite-quality request:
+  - **Rules added:** confidence is the AI's, never the stock's; never state a company's sector, even when the passage does. META's own thesis said "software".
+  - **New golden cases:** `celh-main-thesis` and `meta-software-thesis`. A `PROMPT_VERSION` in the cache key makes every rewrite run again on deploy (about $0.60).
+  - **Golden result: 13/14.**
+    - META 3/3: no sector named.
+    - CELH 1/3. The confidence rule held in every run ("The AI's confidence was capped at 60"). Its long text still tripped the check's other rules: one run said "trigger", one kept prices not in the original. The check refuses those, so they are never shown, but the case fails.
+  - **Not run:** the full suite.
+  - **To finish:**
+    - tighten the prompt for long passages (or let CELH pass at 2 tries and stay under Details by design: a ruling);
+    - rerun the golden;
+    - run the full suite;
+    - merge and deploy (no root step: the feed is a user timer).
+  - Until then, production's v1 rewrites can show those two slips. They are display only, with the original under Details.
+- **Dismissals NOT yet seen (22:12 ET):** the fixer's audit has no `dismiss` row, and the feed still shows 3 red:
+  - the 8-K data gap (`gap:main`, a REAL production gap, 2 cards);
+  - the refused test deploy of `fix/904263a39616`;
+  - the wrong-code ladder halt (12-14, 23:43 ET; it drops off at 23:43 ET tonight anyway).
+  - Check at resume: `/var/lib/agentic-fixer/audit.jsonl` for `"action": "dismiss"` rows with outcome `dismissed`, and the Inbox's grey "you dismissed N items".
+- **Root steps waiting:** none.
+- **Watch overnight:**
+  - the feed's rewrite section: no `rewrites` entry in the feed's `errors`; `spent_today` at or under $1;
+  - the live mirror's first `equity_mark` rows from the 2026-12-16 session (the live 1D line);
+  - the 8-K gap (form_8k).
+- **Next:**
+  1. Finish `wip/rewrite-prompt-v2`.
+  2. Stage 3, Progress.
+  3. Stage 4, Inbox: "install" as the typed word (decision 3), and the investigator's high-confidence "no action needed" moving to grey "Fixed itself" (decision 5).
+  4. More and Settings.
+
 ### 2026-12-15 (late night) — DASHBOARD OVERHAUL stage 2 (Trades) built; the plain rewrite; Dismiss
 
 - **Stage 1 choices approved** (human, 2026-12-15).
