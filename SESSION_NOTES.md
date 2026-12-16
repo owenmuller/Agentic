@@ -4182,6 +4182,14 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
 - **Not done (the light version, as ruled):** the Advanced pages' own tables keep their technical wording under the card. The action previews behind Controls' buttons are unchanged.
 - At 390 px, light and dark: no page wider than the screen. Screenshots: `scratchpad/measure/{_controls,_guide,_health,_returns,_plan,_home}-390.png` and `_controls_dark-390.png`.
 - **Root step:** restart the web. The fixer is unchanged.
+- **Deployed `9a564b2`.** The first full run had one failure: the memo-file fence (`tests/test_memo.py`) flagged `dashboard/summary.py`. It reads the feed's `memo` key, as `pages.py` does, and never the files, so it was added to the allowed set.
+- **Close-out (the human, 2026-12-16):**
+  - The web was restarted (`active`).
+  - Both readings were CONFIRMED, and CLAUDE.md now says so: the ladder's −25% alert is not a safety stop, and "accounts ahead" compares each account from its own start.
+  - The full suite was re-run on the deployed tree after the fence change: 2,705 passed, 13 skipped, 0 failed.
+- **The overhaul is closed: all six stages are built and deployed.** Still technical by ruling (the light version):
+  - the Advanced pages' tables below their "In short" cards;
+  - the action previews behind Controls' buttons.
 
 ### 2026-12-16 (01:15 ET) — stage 5 (More and Settings) built; the old Digest's parts moved; the overhaul's five stages done
 
