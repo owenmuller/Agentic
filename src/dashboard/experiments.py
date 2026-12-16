@@ -105,7 +105,7 @@ def compute(config: dict, *, series: dict[str, dict[date, float]], momentum: dic
     began = twins.mirroring_start(live)
     out = []
     for item in config.get("active") or []:
-        card = {k: item.get(k) for k in ("id", "title", "measures", "rule")}
+        card = {k: item.get(k) for k in ("id", "title", "question", "measures", "rule")}
         progress = item.get("progress") or {}
         kind = progress.get("kind")
         started = item.get("started")
@@ -145,7 +145,7 @@ def compute(config: dict, *, series: dict[str, dict[date, float]], momentum: dic
                 c = twins.compare(live, paper, began.date(), today) if began else None
                 proxies = [t for t in c.twins if t.copy == "proxy"] if c else []
                 card["fraction"] = min(1.0, len(proxies) / target)
-                card["count"] = f"{len(proxies)} of {target} closed"
+                card["count"] = f"{len(proxies)} of {target} trades closed"
                 pairs = [t for t in proxies if t.live_r is not None and t.paper_r is not None]
                 card["status"] = (f"On {len(pairs)} with both results known, the stock earned "
                                   f"{_per_risk(_mean([t.live_r for t in pairs]))} per unit of risk a trade against the "

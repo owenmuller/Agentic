@@ -374,6 +374,17 @@ HELP: dict[str, str] = {
     "today_accounts": (
         "Every account on one screen: its value, today's change and its path over the past month. The main book is "
         "updated after each close. Good looks like the accounts ahead of the S&P 500 over months, not on any one day."),
+    "progress_goals": (
+        "The five goals for this month, each in words, with last month's figure below it and an arrow saying whether "
+        "it got better or worse. A green ring is met and a red one missed. Good looks like more of them green each "
+        "month, judged over three months rather than one."),
+    "progress_highlights": (
+        "The few changes from last month worth knowing: buying late, beating the market, the average trade and how "
+        "often the AI's reasoning held up in its own reviews. Green arrows are better and red worse. Good looks like "
+        "more green than red, month after month."),
+    "progress_experiments": (
+        "Each running test as a plain question, with a bar showing how close it is to an answer and when you will "
+        "be asked to decide. Nothing changes until you decide. Good looks like each one reaching a clear answer."),
     "today_since": (
         "How far each account is up or down since it started, and how that compares with simply holding the S&P "
         "500 over the same days. Good looks like being ahead of the S&P 500, with the gap growing."),

@@ -4167,6 +4167,36 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-15 (23:45 ET) — resume: dismissals not received; the 8-K gap's shared key; prompt v2 deployed; stage 3 (Progress) built
+
+- **Dismissals: none reached the fixer.**
+  - Since the web restart (02:59 UTC, 21:59 ET), the fixer's audit has no row at all: no `dismiss`, nothing refused. The feed's action list shows the same.
+  - The code path works: a scratch server on production's feed and pins rendered the three Dismiss links. Preview gave 200, confirm 303, and one request file landed in the scratch queue.
+  - So no Dismiss POST reached the server, or the web refused it before the queue. The web logs each refusal (Origin, form token, an expired preview) only to its own journal, which is root-only.
+  - The 12-14 halt item drops off on its own at 23:43 ET.
+- **The 8-K gap (`form_8k`, 14:23 ET):**
+  - EDGAR answered HTTP 504 three times on one filing index (`0001628280-26-079178`). Later polls were fine.
+  - It stayed red because only one good 8-K document read followed: two in a row are needed to resolve it. It stays red until 24 hours pass (14:23 ET 12-16) or two good reads come in tomorrow morning.
+  - The investigator never looked at it. Every main-session gap shared the Inbox key `gap:main:<day>`, and that key had already been used by the 6a replay of the FPDS gap (gov_contract_awards).
+  - Fixed in `ba8e834`: one item a process and data source (`gap:main-form_8k:<day>`). The investigator's unasked pass can now take each gap on its own (at most 6 a day).
+- **Prompt v2 DEPLOYED (`ba8e834`):**
+  - The long-passage rule was tightened, and the prompt now gives no price or dollar amount.
+  - Golden 14/14.
+  - Live round trip on scratch: 2 kept, 1 refused by the figure check (a rounded 7%).
+  - Full suite: 2655 passed, 13 skipped.
+  - No root step. The feed's next runs rewrite every text once under v2, about $0.60, within the $1 a day cap (about two days).
+  - Branch `wip/rewrite-prompt-v2` deleted; main has its content plus the tightening.
+- **Stage 3, Progress BUILT** (`dashboard/progress.py`; CLAUDE.md § DASHBOARD OVERHAUL):
+  - Rendered on production's figures (a hand-run feed in scratch):
+    - AI trader: 4 of 5 met in December, up from 1 of 5. Better: return, late entries, worst drop. Worse: the average trade (lost 22¢ against 12¢ per $1 risked). Reasoning held up 8% of December's 12 reviewed trades, against 24% in November.
+    - Live: 4 of 5. Lost 59¢ against 62¢ per $1 risked, shown as "better", which is inside the noise. The threshold for "the same" is 1¢ (my reading).
+  - At 390 px: no overflow. Screenshots `scratchpad/measure/progress-{ai,live}-{a,b}.png`.
+  - My readings:
+    - The arrow's "same" thresholds by goal: 0.1 point of return, 1¢, half a percentage point of late entries, any rule, 0.1 point of drop.
+    - "Reasoning held up" counts the AI trader's trade post-mortems judged right for the right reason, by month resolved.
+    - The experiment's plain progress words: under 40% "early days", to 75% "about halfway", then "nearly there".
+- **Next:** stage 4, Inbox ("install" as the typed word; a high-confidence "no action needed" moving to grey "Fixed itself"), then More and Settings.
+
 ### 2026-12-15 (22:15 ET) — STATUS at close-out
 
 - **Deployed:** `043c12c` (stage 2: Trades, the plain rewrite, Dismiss). It is on GitHub `main`, the server's `main`, `refs/github/main` and `~/Agentic`.

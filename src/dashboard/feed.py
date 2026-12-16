@@ -22,7 +22,7 @@ import subprocess
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 from zoneinfo import ZoneInfo
 
 import datahealth
@@ -92,7 +92,8 @@ def _row(row: Any) -> dict:
 def _card(card: Any) -> dict:
     return {"account": card.account, "label": card.label, "start": card.start.isoformat(),
             "end": card.end.isoformat(), "since": card.since.isoformat() if card.since else None,
-            "goals": [{"name": g.name, "met": g.met, "value": g.value} for g in card.goals],
+            "goals": [{"name": g.name, "met": g.met, "value": g.value, "figures": dict(g.figures)}
+                      for g in card.goals],
             "breaches": list(card.breaches), "notes": list(card.notes), "line": card.line(), "short": card.short()}
 
 
@@ -184,6 +185,19 @@ def board_section(feed: dict, directory: Path) -> Any:
         broker.close()
 
 
+def _process_by_month(entries: Iterable[Any]) -> dict[str, dict[str, int]]:
+    """month -> {right, n}: the AI trader's TRADE post-mortems judged right for
+    the right reason (the scorecard's process line, trades only)."""
+    out: dict[str, dict[str, int]] = {}
+    for entry in entries:
+        if entry.account != "ai-trader" or entry.kind != "trade" or not entry.resolved_at:
+            continue
+        cell = out.setdefault(str(entry.resolved_at)[:7], {"right": 0, "n": 0})
+        cell["n"] += 1
+        cell["right"] += entry.process == "right_reason"
+    return dict(sorted(out.items()))
+
+
 def learning_section(feed: dict) -> None:
     """The learning loop's figures, READ-ONLY (the Friday step opens
     hypotheses and re-checks the playbook; this never does)."""
@@ -209,6 +223,8 @@ def learning_section(feed: dict) -> None:
     feed["learning"] = {
         "journal": len(entries), "grades": len(grades),
         "scorecard": list(score_lines), "scorecard_detail": list(score_detail),
+        # the AI trader's closed trades judged right for the right reason, by month resolved (Progress)
+        "process_by_month": _process_by_month(entries),
         "flagged": [f"{kind}s where {c.label.replace('=', ' ').replace('_', ' ')}: {c.mean:+.1f} points a case "
                     f"(n {c.n})" for kind, cells in by_kind.items() for c in cells if c.flagged],
         "mining": mining.render(entries),

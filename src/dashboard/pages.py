@@ -15,7 +15,7 @@ from html import escape, unescape
 from typing import Any, Callable, Optional
 
 from dashboard import digest as dg
-from dashboard import actions, explain, investigations, shell, svg, today, trades_tab, views
+from dashboard import actions, explain, investigations, progress, shell, svg, today, trades_tab, views
 
 NAV = (("/", "Today"), ("/inbox", "Inbox"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
        ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"), ("/returns", "Returns"),
@@ -1779,13 +1779,18 @@ def trades_page(src: views.Sources, q: dict, now: datetime) -> str:
     return scrub(trades_tab.page(src, q, now))
 
 
+def progress_page(src: views.Sources, q: dict, now: datetime) -> str:
+    """The Progress tab (the overhaul's stage 3), at the report card's address."""
+    return scrub(progress.page(src, q, now))
+
+
 def today_page(src: views.Sources, q: dict, now: datetime) -> str:
     """The Today tab (the overhaul's stage 1), scrubbed like every page."""
     return scrub(today.page(src, q, now))
 
 
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
-    "/": today_page, "/inbox": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades_page, "/case": lambda src, q, now: scrub(case(src, q, now)), "/returns": returns,
+    "/": today_page, "/inbox": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": progress_page, "/plan": plan, "/trades": trades_page, "/case": lambda src, q, now: scrub(case(src, q, now)), "/returns": returns,
     "/momentum": momentum, "/learning": learning, "/health": health, "/more": more, "/controls": controls,
     "/actions": actions_page, "/investigation": investigation,
 }

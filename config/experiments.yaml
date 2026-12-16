@@ -2,7 +2,8 @@
 # experiment or pending decision, and the closed ones with their verdicts.
 # The dashboard's feed computes each card's progress and status line from the
 # ledgers; this file holds only what does not change: the question, what is
-# measured, the decision rule and its date. Plain English: no term the Guide
+# measured, the decision rule and its date, and `question`: the plain question the
+# Progress tab shows (no trading terms). Plain English: no term the Guide
 # tab does not define. Editing it changes the dashboard only, never a rule.
 #
 # progress kinds (computed by src/dashboard/experiments.py):
@@ -16,6 +17,7 @@
 
 active:
   - id: planner
+    question: "Can planning ahead beat the market?"
     title: "AI trader: can planning ahead beat the market?"
     started: 2026-12-03
     measures: "The paper AI trader's return against SPY, and its result per unit of risk by setup, since it began planning its trades before the open."
@@ -23,6 +25,7 @@ active:
     progress: {kind: sessions, start: 2026-12-03, target: 60, milestone: 20}
 
   - id: fund_book
+    question: "Do funds beat single stocks?"
     title: "Fund ideas against single names"
     started: 2026-12-02
     measures: "The AI trader's ideas in funds (ETFs and options on them) against its ideas in single companies, per unit of risk, in a software-only book."
@@ -30,6 +33,7 @@ active:
     progress: {kind: sessions, start: 2026-12-02, target: 20}
 
   - id: live_mirror
+    question: "Does the live account match paper?"
     title: "Live mirror: does it work with real money?"
     started: mirroring
     measures: "The live Robinhood account's result on each trade it copied, against the same trade in the paper AI trader, and the trades it could not copy and why."
@@ -37,6 +41,7 @@ active:
     progress: {kind: sessions, start: mirroring, target: 60, milestone: 20}
 
   - id: proxy_review
+    question: "When an option costs too much, does buying the stock instead work as well?"
     title: "Live mirror: stock in place of a call"
     started: 2026-11-10
     measures: "When a call option is too expensive for the live account, it buys the stock instead. The risk under review: a stock can open far through its stop overnight, while an option can lose only what it cost."
@@ -44,6 +49,7 @@ active:
     progress: {kind: proxies, target: 20}
 
   - id: momentum_vs_spmo
+    question: "Can the momentum rules beat the momentum fund?"
     title: "Momentum: can rules beat SPMO?"
     started: 2026-10-15
     measures: "The momentum sleeve (v1.1, 15 stocks re-ranked monthly) against SPMO, the momentum fund anyone can buy."
@@ -51,6 +57,7 @@ active:
     progress: {kind: days, start: 2026-10-15, until: 2027-10-15, milestone: 2027-04-15}
 
   - id: momentum_shadows
+    question: "Does a changed rule beat the momentum rules?"
     title: "Momentum: does any variant beat v1.1?"
     started: 2026-10-15
     measures: "Software copies of v1.1 with one rule changed each (no AI veto, a wider universe, no trend filter and others), on live prices."
@@ -58,6 +65,7 @@ active:
     progress: {kind: days, start: 2026-10-15, until: 2027-04-15}
 
   - id: contract_awards
+    question: "Are contract awards worth trading?"
     title: "Government contract awards: an edge worth sizing?"
     started: 2026-10-06
     measures: "Large new contract awards to a single company, worth 1% or more of its market value: the stock's move against SPY over the next 5 sessions."
@@ -65,6 +73,7 @@ active:
     progress: {kind: unlock, target: 25}
 
   - id: hypotheses
+    question: "Does a rule the AI learned beat the current one?"
     title: "Learning loop: does a proposed rule beat the live one?"
     started: 2026-11-04
     measures: "Rules the learning loop proposes from losing (or winning) patterns, each tracked as a shadow on cases that resolve after it was proposed."

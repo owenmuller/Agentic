@@ -123,6 +123,8 @@ class Goal:
     name: str
     met: Optional[bool]          # None: not measurable yet (said, never guessed)
     value: str                   # the number, as shown
+    #: the same numbers unformatted, for the dashboard's plain words (never an input to anything)
+    figures: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -292,7 +294,8 @@ def _chase_goal(measures: list[Optional[float]]) -> tuple[Goal, list[str]]:
     chased = sum(1 for m in known if m > CHASE_ATR)
     share = chased / len(known)
     return Goal("chasing", share < CHASE_UNDER, f"{share:.0%} ({chased} of {len(known)} entries over "
-                                                f"{CHASE_ATR:g}x ATR; goal under {CHASE_UNDER:.0%})"), notes
+                                                f"{CHASE_ATR:g}x ATR; goal under {CHASE_UNDER:.0%})",
+                {"late": chased, "n": len(known)}), notes
 
 
 def _r_goal(rs: list[Optional[float]]) -> tuple[Goal, list[str]]:
@@ -302,7 +305,7 @@ def _r_goal(rs: list[Optional[float]]) -> tuple[Goal, list[str]]:
         return Goal("mean R", None, "no closed trades" if not rs else "R not measured"), notes
     value = mean(known)
     return Goal("mean R", value > MEAN_R_ABOVE, f"{value:+.2f}R over {len(known)} closed (goal above "
-                                                f"+{MEAN_R_ABOVE:.1f}R)"), notes
+                                                f"+{MEAN_R_ABOVE:.1f}R)", {"mean": value, "n": len(known)}), notes
 
 
 def _return_goals(series: Mapping[date, float], spy: Mapping[date, float], start: date,
@@ -317,10 +320,11 @@ def _return_goals(series: Mapping[date, float], spy: Mapping[date, float], start
             goals = [Goal("return vs SPY", None, f"{ret:+.2%}; SPY n/a")]
         else:
             goals = [Goal("return vs SPY", ret > bench, f"{(ret - bench) * 100:+.2f} pts ({ret:+.2%} vs SPY "
-                                                        f"{bench:+.2%})")]
+                                                        f"{bench:+.2%})", {"ret": ret, "spy": bench})]
     dd = drawdown(series, start, end)
     goals.append(Goal("max drawdown", None, "n/a") if dd is None else
-                 Goal("max drawdown", dd < DRAWDOWN_UNDER, f"{dd:.2%} (goal under {DRAWDOWN_UNDER:.0%})"))
+                 Goal("max drawdown", dd < DRAWDOWN_UNDER, f"{dd:.2%} (goal under {DRAWDOWN_UNDER:.0%})",
+                      {"dd": dd}))
     return goals, since
 
 
@@ -328,7 +332,8 @@ def _breach_goal(breaches: list[str], entries: int) -> Goal:
     """Zero breaches over zero entries is no evidence: n/a, never a goal met."""
     if not entries and not breaches:
         return Goal("rule breaches", None, "0 (no entries to check)")
-    return Goal("rule breaches", not breaches, f"{len(breaches)} ({entries} entries checked)")
+    return Goal("rule breaches", not breaches, f"{len(breaches)} ({entries} entries checked)",
+                {"broken": len(breaches), "checked": entries})
 
 
 def _order(card: Scorecard, goals: list[Goal]) -> None:
