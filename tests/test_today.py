@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from dashboard import pages, plain, shell, today, web
-from test_dashboard import DAYS, _get, server, site  # noqa: F401 - the shared fixtures
+from test_dashboard import DAYS, _get, _no_system_queue, server, site  # noqa: F401 - the shared fixtures
 
 ACCTS = ("live", "ai", "all")
 RANGES = ("1d", "1w", "1m", "3m", "all")

@@ -338,8 +338,8 @@ ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     # the overhaul (human ruling 2026-12-15, decision 2): clear one red Inbox item; only recorded here
     "dismiss": ("low", "incident", ()),
 }
-#: a deploy's confirmation word (what the human types), its commit's shape
-DEPLOY = "deploy"
+#: a deploy's confirmation word (what the human types: "install", human ruling 2026-12-15), its commit's shape
+DEPLOY = "install"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 #: an approval made outside the deploy window waits for it, but not longer than this
 DEPLOY_WAIT_HOURS = 24

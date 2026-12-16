@@ -62,8 +62,8 @@ ID = re.compile(r"^[0-9a-f]{32}$")
 LOGIN = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$")
 ACCOUNTS = ("main", "ai-trader", "live-mirror", "ladder")
 ACTIONS = ("halt", "resume", "tighten", "deploy")
-#: what a deploy's order names as its "account" (what the human typed)
-DEPLOY = "deploy"
+#: what a deploy's order names as its "account" (what the human typed: "install", human ruling 2026-12-15)
+DEPLOY = "install"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 #: the investigator's repository of proposed fixes and the suite's results
 #: (read through the unit's SupplementaryGroups=investigator, read-only)

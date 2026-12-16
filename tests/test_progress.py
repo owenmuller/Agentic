@@ -9,7 +9,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from dashboard import experiments, plain, progress
-from test_dashboard import DAYS, _get, server, site  # noqa: F401 - the shared fixtures
+from test_dashboard import DAYS, _get, _no_system_queue, server, site  # noqa: F401 - the shared fixtures
 
 NOW = datetime(2026, 12, 15, 19, 0, tzinfo=timezone.utc)
 
@@ -98,8 +98,11 @@ def test_the_highlights_come_from_the_scorecard_and_the_reviews():
     assert "No late entries this month" in html and "In November, 12 of 37 were." in html
     assert "Ahead of the market" in html and "Down 2.0% this month while the S&amp;P 500 fell 6.0%." in html
     assert "The average trade is still negative" in html and "November lost 12¢ per $1 risked." in html
-    assert "The reasoning held up less often" in html
-    assert "in 8% of December&#x27;s 12 reviewed trades, down from 24% in November" in html
+    assert "The reasoning held up less often" in html and "Oct 44% → Nov 24% → Dec 8%" in html
+    assert "in 8% of December&#x27;s 12 reviewed trades." in html
+    assert "Below 20%: worth a look" in html
+    # flagged, it leads the highlights
+    assert html.index("The reasoning held up") < html.index("No late entries this month")
 
 
 def test_the_live_account_shows_no_review_highlight_and_waits_for_trades():
@@ -163,3 +166,14 @@ def test_a_decision_next_year_says_its_year():
     assert progress._plain_progress(card, date(2026, 12, 15)) == "Early days. Decision about Oct 15, 2027."
     assert progress._plain_progress(dict(card, due="2026-12-30"), date(2026, 12, 15)) == \
         "Early days. Decision about Dec 30."
+
+
+def test_the_reasoning_flag_shows_only_below_20_percent():
+    first = date(2026, 12, 1)
+    low = progress.reasoning({"2026-11": {"right": 9, "n": 38}, "2026-12": {"right": 1, "n": 12}}, first)
+    assert "Below 20%: worth a look" in low and "Nov 24% → Dec 8%" in low and "less often" in low
+    ok = progress.reasoning({"2026-11": {"right": 9, "n": 38}, "2026-12": {"right": 3, "n": 12}}, first)
+    assert "Below 20%" not in ok and "more often" in ok and "Nov 24% → Dec 25%" in ok
+    alone = progress.reasoning({"2026-12": {"right": 1, "n": 2}}, first)
+    assert "How often the reasoning held up" in alone and "→" not in alone
+    assert progress.reasoning({}, first) == ""

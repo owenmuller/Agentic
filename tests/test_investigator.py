@@ -672,7 +672,7 @@ def test_the_report_page_shows_the_fix_escaped(tmp_path, monkeypatch):
     html = pages.investigation(src, {"id": rid}, NOW)
     assert "Proposed fix" in html and "&lt;b&gt;add" in html and "<script>x" not in html and "&lt;script&gt;" in html
     assert "review on the laptop" in html and "the tests passed (2542 tests, 13 skipped)" in html
-    assert "fix/eeeeeeeeeeee" in html and "Not deployable from the phone" in html and "do=deploy" not in html
+    assert "fix/eeeeeeeeeeee" in html and "Not installable from the phone" in html and "do=deploy" not in html
     listing = pages.investigation(src, {}, NOW)
     assert "$0.60" in listing and "fix proposed, the tests passed" in listing
     item = dg.Item("agentic-weekly.service failed (exit-code)", "/health", key=KEY)

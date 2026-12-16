@@ -15,9 +15,9 @@ from html import escape, unescape
 from typing import Any, Callable, Optional
 
 from dashboard import digest as dg
-from dashboard import actions, explain, investigations, progress, shell, svg, today, trades_tab, views
+from dashboard import actions, explain, inbox, investigations, progress, shell, svg, today, trades_tab, views
 
-NAV = (("/", "Today"), ("/inbox", "Inbox"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
+NAV = (("/", "Today"), ("/inbox", "Inbox"), ("/digest", "Digest"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
        ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"), ("/returns", "Returns"),
        ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"), ("/controls", "Controls"),
        ("/actions", "Actions"), ("/investigation", "Investigations"))
@@ -339,7 +339,7 @@ def market_hours(now: datetime) -> bool:
 
 def needs_you(feed: dict, now: datetime) -> int:
     """The Digest's red count: the inbox's own number (``digest.status``)."""
-    return sum(i.count for i in dg.status(feed, now).red)
+    return sum(i.count for i in dg.live_status(feed, now).red)
 
 
 def layout(path: str, title: str, body: str, feed: dict, now: datetime) -> str:
@@ -427,7 +427,7 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
     out = []
     # 1. the inbox: red only for what the human must act on (kill switches, production #urgent cards,
     #    failed units, production data gaps); grey notes beneath; "All clear" when empty
-    st = dg.status(feed, now)
+    st = dg.live_status(feed, now)
     reports = investigations.read_reports(now=now)
     found, waiting = investigations.latest(reports), investigations.pending(actions.read_audit(), reports, now)
     notes = ("<p class='note'>" + " &middot; ".join(f'<a href="{i.href}">{e(i.text)}</a>' for i in st.notes) + "</p>"
@@ -515,7 +515,7 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
     # 8. the week so far (the finished week's letter leads instead, above)
     if letter and not letter[0]:
         out.append(letter[1])
-    return layout("/inbox", "Inbox", f'<div class="digest">{"".join(out)}</div>', feed, now)
+    return layout("/digest", "Digest", f'<div class="digest">{"".join(out)}</div>', feed, now)
 
 
 RINGS_EXPERIMENTS = 2
@@ -1399,8 +1399,8 @@ def _deploy_preview(src: views.Sources, feed: dict, report_id: str, commit: str,
     report = investigations.read_report(report_id) or {}
     suite = fx.get("suite") or {}
     files = [str(f.get("path")) for f in (fx.get("files") or []) if isinstance(f, dict)]
-    when = ("now: the deploy window is open" if investigations.deploy_window(now) else
-            "at 16:30 ET today, when the deploy window opens (it waits; an approval older than 24 hours is dropped)")
+    when = ("now: installs are open" if investigations.deploy_window(now) else
+            "at 16:30 ET today, when installs open (it waits; an approval older than 24 hours is dropped)")
     panel = (
         f"<dl class='facts'><dt>The fix</dt><dd>{e(fx.get('summary'))}</dd>"
         f"<dt>For</dt><dd><a href='/investigation?id={e(report_id)}'>{e(report.get('title') or fx.get('incident'))}"
@@ -1418,8 +1418,8 @@ def _deploy_preview(src: views.Sources, feed: dict, report_id: str, commit: str,
         "market: a bad change can stop a program or change what it does from its next start. Undoing it is a "
         "laptop job (a revert, then a deploy). GitHub stays behind until the laptop pulls.</dd>"
         + (f"<dt>Could break, in the investigator's words</dt><dd>{e(fx.get('risks'))}</dd>" if fx.get("risks") else "")
-        + "</dl>" + _high_risk_inputs(hidden, actions.DEPLOY, "Deploy this fix") + expiry)
-    body = (f'<section class="card highrisk"><h2>HIGH RISK: deploy {e(fx.get("branch"))}</h2>'
+        + "</dl>" + _high_risk_inputs(hidden, actions.DEPLOY, "Install this fix") + expiry)
+    body = (f'<section class="card highrisk"><h2>HIGH RISK: install {e(fx.get("branch"))}</h2>'
             f'{qmark("action_high_risk")}{panel}</section>')
     return layout("/action", "Action", body, feed, now)
 
@@ -1427,7 +1427,7 @@ def _deploy_preview(src: views.Sources, feed: dict, report_id: str, commit: str,
 def _dismiss_preview(feed: dict, incident: str, hidden: str, expiry: str, now: datetime) -> str:
     """Dismiss one red Inbox item (the overhaul, decision 2): low risk, no code.
     The fixer records it; the Inbox then shows the item as one grey line."""
-    item = next((i for i in dg.status(feed, now).red if i.key == incident), None)
+    item = next((i for i in dg.live_status(feed, now).red if i.key == incident), None)
     what = item.text if item else "This item is no longer red on the Inbox; dismissing it changes nothing."
     body = card("Dismiss", (
         f"<dl class='facts'><dt>Item</dt><dd>{e(what)}</dd>"
@@ -1444,7 +1444,7 @@ def _investigate_preview(src: views.Sources, feed: dict, action: str, incident: 
                          now: datetime) -> str:
     """Ask the investigator (step 6a): read-only, low risk, no code. A reply
     needs a message; an investigation may carry a note."""
-    item = next((i for i in dg.status(feed, now).red if i.key == incident), None)
+    item = next((i for i in dg.live_status(feed, now).red if i.key == incident), None)
     report = investigations.latest(investigations.read_reports(now=now)).get(incident)
     what = item.text if item else "This item is no longer on the Digest; the investigator will say so."
     reply = action == "reply"
@@ -1571,8 +1571,8 @@ def _fix_card(fx: dict) -> str:
     return card("Proposed fix", body, "investigation_fix")
 
 
-_DEPLOY_WORDS = {"waiting": ("b-warn", "approved, waiting for the deploy window"),
-                 "started": ("b-na", "running"), "deployed": ("b-good", "deployed"),
+_DEPLOY_WORDS = {"waiting": ("b-warn", "approved, waiting for installs to open"),
+                 "started": ("b-na", "running"), "deployed": ("b-good", "installed"),
                  "failed": ("b-bad", "refused or failed"), "refused": ("b-bad", "refused"),
                  "expired": ("b-bad", "dropped: it waited too long")}
 
@@ -1594,9 +1594,9 @@ def _deploy_part(fx: dict) -> str:
     problem = investigations.deploy_problem(fx)
     if problem is None:
         return (lines + f"<p><a class='act' href='/action?do=deploy&amp;fix={e(report_id)}&amp;commit={e(commit)}'>"
-                "Deploy this fix</a> <span class='small muted'>(high risk: it needs your code; on a weekday between "
+                "Install this fix</a> <span class='small muted'>(high risk: it needs your code; on a weekday between "
                 "08:00 and 16:30 ET it waits until 16:30)</span></p>")
-    return lines + f"<p class='small muted'>Not deployable from the phone. {e(problem)}</p>"
+    return lines + f"<p class='small muted'>Not installable from the phone. {e(problem)}</p>"
 
 
 def _high_risk_inputs(hidden: str, account: str, button: str) -> str:
@@ -1784,13 +1784,18 @@ def progress_page(src: views.Sources, q: dict, now: datetime) -> str:
     return scrub(progress.page(src, q, now))
 
 
+def inbox_page(src: views.Sources, q: dict, now: datetime) -> str:
+    """The Inbox tab (the overhaul's stage 4); the old Digest moved to /digest."""
+    return scrub(inbox.page(src, q, now))
+
+
 def today_page(src: views.Sources, q: dict, now: datetime) -> str:
     """The Today tab (the overhaul's stage 1), scrubbed like every page."""
     return scrub(today.page(src, q, now))
 
 
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
-    "/": today_page, "/inbox": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": progress_page, "/plan": plan, "/trades": trades_page, "/case": lambda src, q, now: scrub(case(src, q, now)), "/returns": returns,
+    "/": today_page, "/inbox": inbox_page, "/digest": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": progress_page, "/plan": plan, "/trades": trades_page, "/case": lambda src, q, now: scrub(case(src, q, now)), "/returns": returns,
     "/momentum": momentum, "/learning": learning, "/health": health, "/more": more, "/controls": controls,
     "/actions": actions_page, "/investigation": investigation,
 }

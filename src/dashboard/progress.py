@@ -225,23 +225,52 @@ def highlights(acct: str, month: dict, prior: Optional[dict], process: dict) -> 
                        f"{round(MEAN_R_GOAL * 100)}¢).{tail}"))
 
     if acct == "ai" and first is not None:
-        key, prev = f"{first:%Y-%m}", f"{(first - timedelta(days=1)):%Y-%m}"
-        cell, was = process.get(key) or {}, process.get(prev) or {}
-        if cell.get("n"):
-            share = cell["right"] / cell["n"]
-            text = (f"Its reviews found the trade worked for the reason it gave in {round(share * 100)}% of "
-                    f"{this}'s {plain.count(int(cell['n']), 'reviewed trade')}")
-            tone = "flat"
-            if was.get("n"):
-                before_share = was["right"] / was["n"]
-                diff = round(share * 100) - round(before_share * 100)
-                tone = "up" if diff > 0 else "down" if diff < 0 else "flat"
-                text += (f", {'up' if diff > 0 else 'down' if diff < 0 else 'the same as'}"
-                         f"{' from' if diff else ''} {round(before_share * 100)}% in {last}")
-            title = {"up": "The reasoning held up more often", "down": "The reasoning held up less often",
-                     "flat": "How often the reasoning held up"}[tone]
-            out.append(_hc(tone, title, text + "."))
+        card = reasoning(process, first)
+        if card:
+            # flagged, it leads (human request 2026-12-15, night)
+            out.insert(0, card) if REASONING_FLAG_CLASS in card else out.append(card)
     return out
+
+
+#: "reasoning held up" is flagged below this share (human request 2026-12-15, night)
+REASONING_FLAG = 0.20
+REASONING_FLAG_CLASS = "flagged"
+
+
+def _months_back(first: date, n: int) -> list[date]:
+    out, d = [], first
+    for _ in range(n):
+        out.insert(0, d)
+        d = (d - timedelta(days=1)).replace(day=1)
+    return out
+
+
+def reasoning(process: dict, first: date) -> str:
+    """How often the AI trader's own reviews found a trade worked for the
+    reason it gave: this month, its trend over up to three months, and a flag
+    below ``REASONING_FLAG``. Empty when this month has no reviewed trade."""
+    cell = process.get(f"{first:%Y-%m}") or {}
+    if not cell.get("n"):
+        return ""
+    share = cell["right"] / cell["n"]
+    months = [(m, process.get(f"{m:%Y-%m}") or {}) for m in _months_back(first, 3)]
+    shown = [(m, c["right"] / c["n"]) for m, c in months if c.get("n")]
+    tone = "flat"
+    if len(shown) >= 2:
+        diff = round(shown[-1][1] * 100) - round(shown[-2][1] * 100)
+        tone = "up" if diff > 0 else "down" if diff < 0 else "flat"
+    title = {"up": "The reasoning held up more often", "down": "The reasoning held up less often",
+             "flat": "How often the reasoning held up"}[tone]
+    text = (f"Its own reviews found the trade worked for the reason it gave in {round(share * 100)}% of "
+            f"{first:%B}'s {plain.count(int(cell['n']), 'reviewed trade')}.")
+    trend_line = " → ".join(f"{m:%b} {round(s * 100)}%" for m, s in shown)
+    flagged = share < REASONING_FLAG
+    mark = {"up": "▲", "down": "▼"}.get(tone, "=")
+    return (f'<div class="card hc{" " + REASONING_FLAG_CLASS if flagged else ""}"><span class="tr {tone}">{mark}</span>'
+            f"<div><b>{shell.e(title)}</b><p>{shell.e(text)}</p>"
+            + (f'<p class="trendline">{shell.e(trend_line)}</p>' if len(shown) >= 2 else "")
+            + (f'<span class="badge down">Below {round(REASONING_FLAG * 100)}%: worth a look</span>' if flagged else "")
+            + "</div></div>")
 
 
 def _plain_progress(card: dict, day: date) -> str:

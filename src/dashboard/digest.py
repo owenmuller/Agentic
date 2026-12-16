@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from dashboard import actions, investigations, views
 
@@ -38,6 +38,8 @@ class Item:
     key: str = ""
     #: the records behind the item, for the investigator (never rendered)
     facts: tuple = field(default=(), compare=False)
+    #: a grey note's fold on the Inbox (stage 4): "fixed" for what fixed itself, else a note
+    group: str = ""
 
 
 _R = re.compile(r"([+\-−]?\d+(?:\.\d+)?)\s?R\b")
@@ -209,13 +211,15 @@ ACTION_STUCK = timedelta(minutes=30)
 class Status:
     red: list[Item]          # what needs the human: kill switches, production #urgent cards, failed units, data gaps
     notes: list[Item]        # small grey notes, never red
+    #: red items the investigator found nothing to do about, confidently (decision 5): (item, its report)
+    settled: list = field(default_factory=list)
 
 
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'s' if n != 1 else ''}"
 
 
-def status(feed: dict, now: datetime) -> Status:
+def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable[dict] = ()) -> Status:
     """Red is for what the human must act on (human rulings 2026-12-09, later
     and night): kill-switch states (tripped, halted or near), #urgent cards
     from production (the live account's faults among them), failed units, and
@@ -226,7 +230,13 @@ def status(feed: dict, now: datetime) -> Status:
     mechanical arm or the momentum sleeve, no order, rebalance or exit due):
     a grey note naming it. Any other missing quote is red. The
     other grey notes: cards from hand runs and scheduled one-off checks (the
-    scratch ledger), failed deliveries, and a stale or failed feed."""
+    scratch ledger), failed deliveries, and a stale or failed feed.
+
+    ``audit`` (the fixer's log, newest first) clears a dismissed item at once,
+    before the feed's next run; ``reports`` (the investigator's) moves an item
+    it confidently found nothing to do about to "fixed itself" (the overhaul,
+    decision 5). The web passes both (``live_status``); without them only the
+    feed's own record counts."""
     today = now.astimezone(views.NY).date()
     red: list[Item] = list(_kill_items(feed.get("kill") or [], today))
     notes: list[Item] = []
@@ -323,13 +333,13 @@ def status(feed: dict, now: datetime) -> Status:
         when = _at(done.get("at"))
         notes.append(Item(f"fixed itself: {name} data back at {when.astimezone(views.NY):%H:%M} ET"
                           + (f" after {_plural(len(cards), 'card')}" if len(cards) > 1 else ""),
-                          "/health?channel=data"))
+                          "/health?channel=data", group="fixed"))
     for action in feed.get("selfheal") or []:          # T1-restart and T1-recheck, newest first
         when = _at(action.get("at"))
         if when is None or when <= since:
             continue
         if action.get("outcome") == "fixed":
-            notes.append(Item(f"fixed itself: {action.get('text')}", "/health"))
+            notes.append(Item(f"fixed itself: {action.get('text')}", "/health", group="fixed"))
         elif action.get("outcome") == "refused":
             notes.append(Item(f"self-healing: {action.get('text')}", "/health"))
     if wide:
@@ -362,12 +372,43 @@ def status(feed: dict, now: datetime) -> Status:
     # Dismiss (the overhaul, decision 2): an item the human dismissed leaves the red list for one grey
     # line. Its key carries its own day, so the same problem on another day is red again; a safety
     # stop is never dismissable (the fixer and the web refuse it), so it is never filtered here either.
-    gone = dismissed(feed)
+    gone = dismissed(feed) | {str(a.target) for a in audit if a.action == "dismiss" and a.outcome == "dismissed"}
     cleared = [i for i in red if i.key and i.key in gone and actions.dismissable(i.key)]
     if cleared:
         red = [i for i in red if i not in cleared]
         notes.insert(0, Item(f"you dismissed {_plural(len(cleared), 'item')}", "/actions", len(cleared)))
-    return Status(red, notes)
+    # decision 5: red means "you must act"; an item the investigator confidently found nothing to do
+    # about is grey under "fixed itself". Never a safety stop (like Dismiss).
+    found = investigations.latest(list(reports))
+    settled = [(i, found[i.key]) for i in red
+               if i.key and i.key in found and actions.dismissable(i.key) and settles(i, found[i.key])]
+    if settled:
+        quiet = [i for i, _ in settled]
+        red = [i for i in red if i not in quiet]
+        notes[:0] = [Item(f"fixed itself: {i.text} (the investigator found nothing to do)", i.href, group="fixed")
+                     for i in quiet]
+    return Status(red, notes, settled)
+
+
+def settles(item: Item, report: dict) -> bool:
+    """A report clears its item only when it is confident (high) that nothing
+    needs doing (its fix kind ``none``; ``wait`` stays red: the reading that
+    hides less), and it was written after the item's newest card, so a
+    problem that came back after the diagnosis is red again."""
+    fix = report.get("recommended_fix") if isinstance(report.get("recommended_fix"), dict) else {}
+    if report.get("confidence") != "high" or fix.get("kind") != "none":
+        return False
+    done = _at(report.get("finished_at"))
+    if done is None:
+        return False
+    times = [t for t in (_at(f.get("at")) for f in item.facts if isinstance(f, dict)) if t is not None]
+    return not times or max(times) <= done
+
+
+def live_status(feed: dict, now: datetime) -> Status:
+    """The Inbox as the web shows it: the feed's record, the fixer's log read
+    now (a dismissal clears at once) and the investigator's reports."""
+    return status(feed, now, audit=actions.read_audit(limit=400), reports=investigations.read_reports(now=now))
 
 
 def dismissed(feed: dict) -> set[str]:

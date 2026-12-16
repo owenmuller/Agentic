@@ -74,12 +74,12 @@ def test_deploy_from_the_phone_waits_for_the_window_then_starts_once(env):
     _fix(env.folder / "reports")
     status, _, html = call(env.sock, "GET", f"/investigation?id={REPORT}", [(LOGIN, OWNER)])
     link = f"/action?do=deploy&amp;fix={REPORT}&amp;commit={'c' * 40}"
-    assert status == 200 and link in html and "Deploy this fix" in html
+    assert status == 200 and link in html and "Install this fix" in html
     status, _, html, session, fields = preview(env, f"do=deploy&fix={REPORT}&commit={'c' * 40}")
-    assert status == 200 and f"HIGH RISK: deploy fix/{REPORT[:12]}" in html and "Type <b>deploy</b>" in html
+    assert status == 200 and f"HIGH RISK: install fix/{REPORT[:12]}" in html and "Type <b>install</b>" in html
     assert "at 16:30 ET today" in html and "Retry the read once more" in html
     assert set(fields) == {"csrf", "do", "fix", "commit", "expires", "token"}
-    fields = dict(fields, typed="deploy", reason="the fix for the gap", code=code_at(NOW))
+    fields = dict(fields, typed="install", reason="the fix for the gap", code=code_at(NOW))
     assert confirm(env, session, dict(fields, typed="main"))[0] == 400
     assert confirm(env, session, dict(fields, commit="d" * 40))[0] == 400      # not the commit the preview showed
     status, headers, _ = confirm(env, session, fields)
@@ -91,7 +91,7 @@ def test_deploy_from_the_phone_waits_for_the_window_then_starts_once(env):
     rid = headers["location"].split("=")[1]
     order = json.loads((env.state / "approved" / f"{rid}.json").read_text())
     assert (order["action"], order["account"], order["report_id"], order["commit"]) == \
-        ("deploy", "deploy", REPORT, "c" * 40)
+        ("deploy", "install", REPORT, "c" * 40)
     opens = datetime.fromisoformat(order["not_before"])
     assert opens.astimezone(views.NY).strftime("%H:%M") == "16:30" and opens > NOW
     # the 5-minute pass: nothing before the window, the start once inside it, never again
@@ -109,7 +109,7 @@ def test_deploy_from_the_phone_waits_for_the_window_then_starts_once(env):
 
 def test_a_deploy_inside_the_window_starts_at_once_and_a_stale_wait_is_dropped(env):
     request = actions.build_request(env.key_bytes(), action="deploy", params={"fix": REPORT, "commit": "c" * 40},
-                                    login=OWNER, now=OPEN.timestamp(), typed="deploy", reason="ship it",
+                                    login=OWNER, now=OPEN.timestamp(), typed="install", reason="ship it",
                                     code=code_at(OPEN))
     actions.write_request(request, env.queue)
     ctl = Ctl()
@@ -118,7 +118,7 @@ def test_a_deploy_inside_the_window_starts_at_once_and_a_stale_wait_is_dropped(e
     order = json.loads((env.state / "approved" / f"{request['id']}.json").read_text())
     assert "not_before" not in order
     # a waiting order whose window never came (the timer was down) is dropped, once
-    old = {"id": "e" * 32, "action": "deploy", "account": "deploy", "report_id": REPORT, "commit": "c" * 40,
+    old = {"id": "e" * 32, "action": "deploy", "account": "install", "report_id": REPORT, "commit": "c" * 40,
            "login": OWNER, "reason": "x", "approved_at": (OPEN - timedelta(hours=25)).isoformat(),
            "not_before": (OPEN - timedelta(hours=18)).isoformat()}
     (env.state / "approved" / f"{'e' * 32}.json").write_text(json.dumps(old))
@@ -128,9 +128,9 @@ def test_a_deploy_inside_the_window_starts_at_once_and_a_stale_wait_is_dropped(e
 
 
 @pytest.mark.parametrize("params,typed,why", [
-    ({"fix": REPORT}, "deploy", "not a proposed fix"),
-    ({"fix": REPORT, "commit": "c" * 39}, "deploy", "not a proposed fix"),
-    ({"fix": "../x", "commit": "c" * 40}, "deploy", "not a proposed fix"),
+    ({"fix": REPORT}, "install", "not a proposed fix"),
+    ({"fix": REPORT, "commit": "c" * 39}, "install", "not a proposed fix"),
+    ({"fix": "../x", "commit": "c" * 40}, "install", "not a proposed fix"),
     ({"fix": REPORT, "commit": "c" * 40}, "main", "account name typed does not match"),
 ])
 def test_the_fixer_refuses_a_malformed_deploy(env, params, typed, why):
@@ -211,7 +211,7 @@ class Repo:
             {"sha": self.sha, "status": "passed", "tests": 2500, "failures": 0, "errors": 0, **change}))
 
     def order(self) -> dict:
-        return {"id": "e" * 32, "action": "deploy", "account": "deploy", "report_id": REPORT, "commit": self.sha,
+        return {"id": "e" * 32, "action": "deploy", "account": "install", "report_id": REPORT, "commit": self.sha,
                 "login": OWNER, "reason": "ship it"}
 
     def deploy(self, now: datetime = OPEN, order: dict | None = None):
@@ -334,7 +334,7 @@ def test_a_repository_another_user_owns_is_read_through_its_own_upload_pack(tmp_
 
 
 def test_the_executor_rechecks_a_deploy_order(tmp_path):
-    base = {"action": "deploy", "account": "deploy", "report_id": REPORT, "commit": "c" * 40, "login": OWNER,
+    base = {"action": "deploy", "account": "install", "report_id": REPORT, "commit": "c" * 40, "login": OWNER,
             "reason": "ship it"}
     for change, why in (({"account": "main"}, "not on the allowlist"), ({"commit": "c" * 12}, "malformed"),
                         ({"report_id": "x"}, "malformed")):
@@ -395,3 +395,9 @@ def test_every_section_the_feed_defines_is_run():
     body = text[text.index("\ndef run("):]
     assert defined and all(f"{name}(" in body for name in defined), defined - {
         n for n in defined if f"{n}(" in body}
+
+
+def test_install_is_the_typed_word_in_the_web_the_fixer_and_the_executor():
+    # the overhaul, decision 3 (human ruling 2026-12-15): "install" replaces "deploy"
+    assert actions.DEPLOY == fixer.DEPLOY == execute.DEPLOY == "install"
+    assert actions.confirm_name("deploy", {"fix": REPORT, "commit": "c" * 40}) == "install"

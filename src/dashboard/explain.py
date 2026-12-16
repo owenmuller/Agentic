@@ -319,7 +319,7 @@ HELP: dict[str, str] = {
     "investigation_fix": (
         "When the diagnosis is a code bug, the investigator writes the fix and a test as a branch in its own "
         "repository, and the full test suite then runs on exactly that change, with no network and no keys, "
-        "between 16:30 and 08:00 ET. Nothing is deployed until you read the change here and press Deploy with your "
+        "between 16:30 and 08:00 ET. Nothing is installed until you read the change here and press Install with your "
         "code; a fix that touches the risk gate, the brokers, a prompt or the server's own setup is the laptop's. "
         "Good looks like a small change, a test that covers it, and the tests passed."),
     "investigation_evidence": (
@@ -374,6 +374,10 @@ HELP: dict[str, str] = {
     "today_accounts": (
         "Every account on one screen: its value, today's change and its path over the past month. The main book is "
         "updated after each close. Good looks like the accounts ahead of the S&P 500 over months, not on any one day."),
+    "inbox_cards": (
+        "Each card is one thing that needs you: what happened, what we recommend, and its buttons. Dismiss clears "
+        "it for the day; Investigate asks the investigator, whose answer appears on the card. Good looks like an "
+        "empty Inbox most days."),
     "progress_goals": (
         "The five goals for this month, each in words, with last month's figure below it and an arrow saying whether "
         "it got better or worse. A green ring is met and a red one missed. Good looks like more of them green each "
@@ -413,6 +417,7 @@ EXPERIMENTS = (
 TABS = (
     ("Today", "How are the accounts doing, and how did today go? The 30-second read."),
     ("Inbox", "Does anything need me? What happened, and what to do about it."),
+    ("Digest", "The old landing page: the day as a timeline, tomorrow's plan, one chart and the Friday letter."),
     ("Guide", "What does all this mean? The three experiments, what each tab answers, and every term defined."),
     ("Experiments", "What are we testing, how close is each decision, and what has already been decided?"),
     ("Home", "How is every account doing against SPY, and how close is each safety switch?"),

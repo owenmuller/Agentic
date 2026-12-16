@@ -472,7 +472,7 @@ def _safety_row(title: str, k: dict, verb: str) -> str:
 
 
 def red_count(feed: dict, now: datetime) -> int:
-    return sum(i.count for i in dg.status(feed, now).red)
+    return sum(i.count for i in dg.live_status(feed, now).red)
 
 
 def banner(count: int) -> str:

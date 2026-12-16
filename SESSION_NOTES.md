@@ -4167,6 +4167,21 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-16 (00:30 ET) — dismissals landed; the reasoning flag on Progress; stage 4 (Inbox) built
+
+- **Dismissals landed (04:47 UTC):** the 8-K gap (twice), the contract-awards gap and the refused test install, each `dismissed` in the fixer's log. The first try never reached the web (its log had only the 00:25 UTC deploy confirm), so it was not sent.
+  - The 8-K gap was dismissed twice because it stayed red until the feed's next run. Fixed in stage 4: the web reads the fixer's log directly.
+  - The 8-K gap's diagnosis is mine only: the investigator did not run before the dismissal greyed it.
+- **Progress:** choices 1-3 APPROVED. The "reasoning held up" highlight now shows Oct 44% → Nov 24% → Dec 8%, flagged "Below 20%: worth a look", and leads the highlights while flagged.
+- **Stage 4, Inbox** (CLAUDE.md § DASHBOARD OVERHAUL):
+  - Cards in plain words with "We recommend:".
+  - A dismissal turns grey at once.
+  - Decision 5's auto-grey, with my readings: only `high` and `none`; `wait` stays red; a report older than the problem's newest card stays red; never a safety stop.
+  - "install" as the typed word.
+  - The old Digest is at `/digest`, in More.
+  - Screenshots on a demo copy of the feed: `scratchpad/measure/inbox-demo-a.png`. Production's own Inbox is clear.
+  - **Root step:** re-install the fixer (the typed word). Until then an install from the phone is refused.
+
 ### 2026-12-15 (23:45 ET) — resume: dismissals not received; the 8-K gap's shared key; prompt v2 deployed; stage 3 (Progress) built
 
 - **Dismissals: none reached the fixer.**

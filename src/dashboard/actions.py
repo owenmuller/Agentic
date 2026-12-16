@@ -133,8 +133,8 @@ UNDISMISSABLE = ("kill",)
 
 def dismissable(incident: str) -> bool:
     return bool(investigations.KEY_RE.match(incident or "")) and incident.split(":", 1)[0] not in UNDISMISSABLE
-#: what the human types to confirm a deploy
-DEPLOY = "deploy"
+#: what the human types to confirm a deploy: "install" (the overhaul, decision 3, human ruling 2026-12-15)
+DEPLOY = "install"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -190,7 +190,7 @@ def validate(action: str, params: dict) -> Optional[str]:
 
 def confirm_name(action: str, params: dict) -> str:
     """What the human types to confirm a high-risk action: the account's id
-    (a deploy: the word ``deploy``)."""
+    (a deploy: the word ``install``)."""
     if action == "deploy":
         return DEPLOY
     return LIMITS[params["limit"]].account if action == "tighten" else params.get("account", "")
