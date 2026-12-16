@@ -335,6 +335,8 @@ ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "reply": ("low", "incident", ()),
     # step 6c: deploy one proposed fix (its report id, and the exact commit the preview showed)
     "deploy": ("high", "fix", ()),
+    # the overhaul (human ruling 2026-12-15, decision 2): clear one red Inbox item; only recorded here
+    "dismiss": ("low", "incident", ()),
 }
 #: a deploy's confirmation word (what the human types), its commit's shape
 DEPLOY = "deploy"
@@ -361,7 +363,9 @@ def next_window(now: datetime) -> datetime:
 #: an incident key: equal to dashboard.investigations.KEY_RE (tested)
 INCIDENT = re.compile(r"^(unit|gap|urgent|kill|action):[a-z0-9@._-]{1,80}:\d{4}-\d{2}-\d{2}$")
 #: actions whose note rides in ``reason``: is it required? (dashboard.actions.NOTE_ACTIONS)
-NOTE_ACTIONS = {"investigate": False, "reply": True}
+NOTE_ACTIONS = {"investigate": False, "reply": True, "dismiss": False}
+#: incident kinds Dismiss may not clear (dashboard.actions.UNDISMISSABLE): a safety stop stays red
+UNDISMISSABLE = ("kill",)
 NOTE_MIN, NOTE_MAX = 3, 600
 #: where an accepted investigate/reply goes: the investigator's own reading list
 INVESTIGATOR_REQUESTS = Path("/var/lib/agentic-investigator/requests")
@@ -469,6 +473,8 @@ def _check(request: object, name: str, now: float, key: Optional[bytes], owner: 
     elif action in NOTE_ACTIONS:
         if set(params) != names or not isinstance(params[pname], str) or not INCIDENT.match(params[pname]):
             raise Refused("not an Inbox item the investigator can take")
+        if action == "dismiss" and params[pname].split(":", 1)[0] in UNDISMISSABLE:
+            raise Refused("a safety stop cannot be dismissed: it stays until it clears")
     elif set(params) != names or params[pname] not in allowed:
         raise Refused(f"the {pname} is not on the allowlist")
     if action == "tighten" and not value_ok(params[pname], params["value"]):
@@ -584,6 +590,13 @@ def process_queue(now: datetime, paths: Optional[QueuePaths] = None, systemctl: 
                         raise Refused(f"the executor could not be started: {out.strip()[:200]}")
                     log(request["id"], action, target, "started", f"approved; running {action} {target}: {reason}",
                         login)
+            elif action == "dismiss":
+                # the audit row IS the dismissal: the feed reads it and the Inbox moves the item to a
+                # grey line. Nothing else is written, started or changed; it never touches trading.
+                note = request["reason"].strip()
+                if not note_ok(note, NOTE_ACTIONS[action]):
+                    raise Refused("the note is malformed")
+                log(request["id"], action, target, "dismissed", note or "dismissed from the Inbox", login)
             elif action in NOTE_ACTIONS:
                 note = request["reason"].strip()
                 if not note_ok(note, NOTE_ACTIONS[action]):

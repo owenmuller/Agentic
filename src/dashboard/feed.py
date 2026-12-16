@@ -726,6 +726,102 @@ def _fail(feed: dict, section: str, error: BaseException) -> None:
     datahealth.report(SOURCE, message)
 
 
+# -- plain-English rewrites (the overhaul, decision 4) -------------------------------------
+
+def rewrite_items(feed: dict, root: Optional[Path] = None) -> list[tuple[str, str, str, str]]:
+    """Every (case, field, text, symbol) the Trades tab shows a rewrite for,
+    newest first: each AI-trader case's thesis and lesson (its case file),
+    then each main-book judged trade's (the feed's ``main_cases``)."""
+    from dashboard import views
+
+    src = views.Sources(root or ROOT, feed_dir() / FEED_NAME)
+    out: list[tuple[str, str, str, str]] = []
+    opened = [r for r in src.library_index() if r.get("event") == "opened" and r.get("folder")]
+    for r in sorted(opened, key=lambda r: str(r.get("at")), reverse=True):
+        parts = src.library_case(str(r["folder"]))
+        pre = next(((x.get("data") or {}) for x in parts if x.get("part") == "pre_trade"), {})
+        review = next(((x.get("data") or {}) for x in parts if x.get("part") == "review"), {})
+        backfill = next(((x.get("data") or {}) for x in parts if x.get("part") == "lesson"), {})
+        plan, prop = pre.get("plan") or {}, pre.get("proposal") or {}
+        symbol = str(plan.get("symbol") or prop.get("symbol") or r.get("symbol") or "")
+        thesis = str(plan.get("thesis") or prop.get("thesis") or "")
+        lesson = str(review.get("lesson") or backfill.get("lesson") or "")
+        out += [(str(r["folder"]), "thesis", thesis, symbol), (str(r["folder"]), "lesson", lesson, symbol)]
+    for c in ((feed.get("learning") or {}).get("main_cases")) or []:
+        case = f"main-{c.get('decision_id')}"
+        out += [(case, "thesis", str(c.get("thesis") or ""), str(c.get("symbol") or "")),
+                (case, "lesson", str(c.get("lesson") or ""), str(c.get("symbol") or ""))]
+    from learning.writer import LUCK_LESSON
+
+    # code's own luck lesson is plain already: shown as written, never sent
+    return [i for i in out if i[2].strip() and i[2].strip() != LUCK_LESSON]
+
+
+def _rewrite_call() -> Callable[[str, str, dict], Any]:
+    """The production request path: the research client's one forced-tool
+    call, no search, on the pinned model (as the learning journal's writer)."""
+    from research.client import AnthropicResearchClient
+    from research.config import ResearchConfig
+
+    client = AnthropicResearchClient(ResearchConfig.load())
+
+    def call(system: str, user: str, tool: dict) -> Any:
+        from dashboard import rewrite
+
+        return client.single_call(system=system, user=user, tool=tool, model=rewrite.MODEL,
+                                  max_tokens=rewrite.MAX_TOKENS)
+    return call
+
+
+def rewrite_section(feed: dict, directory: Path, now: datetime, *, enabled: bool, limit: Optional[int] = None,
+                    call: Optional[Callable[[str, str, dict], Any]] = None, root: Optional[Path] = None) -> None:
+    """Rewrite what is still owed (newest first), at most ``limit`` calls a
+    run and ``rewrite.DAILY_USD`` an ET day, appending one row a call to
+    ``rewrites.jsonl`` beside the feed. Only the feed of record spends
+    (``enabled``); a hand run into a scratch directory only counts, unless the
+    rewrite command asks it to (the live round trip). DISPLAY ONLY: the rows
+    are read by the dashboard's web and nothing else."""
+    from dashboard import plain, rewrite
+
+    path = directory / rewrite.CACHE_NAME
+    cache = rewrite.read_cache(path)
+    items = rewrite_items(feed, root)
+    owed = rewrite.wanted(cache, items)
+    today = now.astimezone(NY).date()
+    spent = rewrite.spent(cache, today)
+    written = failed = 0
+    if enabled and owed:
+        names = {}
+        try:
+            names = json.loads((directory / ASSET_CACHE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        call = call or _rewrite_call()
+        for case, field, text, symbol in owed[:rewrite.PER_RUN if limit is None else limit]:
+            if spent >= rewrite.DAILY_USD:
+                break
+            result = call(rewrite.SYSTEM, rewrite.user_prompt(field, text, symbol, plain.name(symbol, names)),
+                          rewrite.tool())
+            cost = float(getattr(result, "est_cost_usd", None) or 0)
+            spent += cost
+            out = rewrite.parse(getattr(result, "structured", None))
+            wrong = rewrite.problems(text, out, symbol)
+            row = {"key": rewrite.key(case, field, text), "case": case, "field": field, "ok": not wrong,
+                   "plain": out if not wrong else None, "tried": out if wrong else None, "problems": wrong,
+                   "model": getattr(result, "model", rewrite.MODEL), "cost": round(cost, 6),
+                   "at": now.isoformat(timespec="seconds")}
+            directory.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, sort_keys=True) + "\n")
+            os.chmod(path, 0o640)
+            written += not wrong
+            failed += bool(wrong)
+        cache = rewrite.read_cache(path)
+    feed["rewrites"] = {"texts": len(items), "kept": sum(1 for c, f, t, _s in items if rewrite.lookup(cache, c, f, t)),
+                        "owed": len(rewrite.wanted(cache, items)), "written": written, "failed": failed,
+                        "spent_today": round(spent, 4), "cap_usd": rewrite.DAILY_USD}
+
+
 # -- the run ------------------------------------------------------------------------------
 
 def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None, send_letter: bool = True) -> Path:
@@ -736,7 +832,8 @@ def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None, sen
     if datasafety.in_production_tree(directory):
         raise datasafety.ProductionDataWriteRefused(f"the feed never writes a production tree ({directory})")
     now = now or datetime.now(timezone.utc)
-    send = send_letter and directory.resolve() == feed_dir().resolve()
+    of_record = directory.resolve() == feed_dir().resolve()
+    send = send_letter and of_record
     feed: dict = {"written_at": now.isoformat(), "market_open": market_open(now), "errors": []}
     def home() -> None:
         feed["home"] = home_rows(feed["series"], feed["board"]["rows"])
@@ -750,7 +847,9 @@ def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None, sen
                        ("github", lambda: github_section(feed)),
                        ("experiments", lambda: experiments_section(feed, today)),
                        ("memo", lambda: memo_section(feed)),
-                       ("letter", lambda: letter_section(feed, directory, now, send=send))):
+                       ("letter", lambda: letter_section(feed, directory, now, send=send)),
+                       # display only (the overhaul, decision 4): only the feed of record spends
+                       ("rewrites", lambda: rewrite_section(feed, directory, now, enabled=of_record))):
         try:
             step()
         except Exception as error:  # noqa: BLE001 - one section never blinds the others

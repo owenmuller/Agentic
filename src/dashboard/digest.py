@@ -305,6 +305,8 @@ def status(feed: dict, now: datetime) -> Status:
                             f"{when.astimezone(views.NY):%H:%M} ET with no result", "/actions", key=key, facts=(a,)))
         elif a.get("outcome") == "started" and done is not None:
             notes.append(Item(f"dashboard: {what} done at {when.astimezone(views.NY):%H:%M} ET", "/actions"))
+        elif a.get("action") == "dismiss":
+            continue     # a dismissal: counted once below, beside the items it cleared
         elif a.get("outcome") in ("restarted", "started", "waiting", "expired"):
             notes.append(Item(f"dashboard: {what} {a.get('outcome')} at {when.astimezone(views.NY):%H:%M} ET",
                               "/actions"))
@@ -354,7 +356,21 @@ def status(feed: dict, now: datetime) -> Status:
             notes.append(Item(f"the dashboard's data is {age:.0f} minutes old", "/health"))
     for error in feed.get("errors") or []:
         notes.append(Item(f"part of the dashboard's data failed to load ({str(error).split(':')[0]})", "/health"))
+    # Dismiss (the overhaul, decision 2): an item the human dismissed leaves the red list for one grey
+    # line. Its key carries its own day, so the same problem on another day is red again; a safety
+    # stop is never dismissable (the fixer and the web refuse it), so it is never filtered here either.
+    gone = dismissed(feed)
+    cleared = [i for i in red if i.key and i.key in gone and actions.dismissable(i.key)]
+    if cleared:
+        red = [i for i in red if i not in cleared]
+        notes.insert(0, Item(f"you dismissed {_plural(len(cleared), 'item')}", "/actions", len(cleared)))
     return Status(red, notes)
+
+
+def dismissed(feed: dict) -> set[str]:
+    """The incident keys the fixer recorded as dismissed (the feed's actions, 2 days)."""
+    return {str(a.get("target")) for a in feed.get("actions") or []
+            if a.get("action") == "dismiss" and a.get("outcome") == "dismissed"}
 
 
 # -- 2. tiles --------------------------------------------------------------------------------

@@ -189,7 +189,10 @@ TOPOLOGY: dict[str, Rules] = {
     # a file, never through the audit package, and nothing imports the dashboard.
     # It never reaches risk_gate.gate, the orchestrator, research or signals.
     "dashboard": Rules(
-        may_import=frozenset({"lab", "learning", "execution", "risk_gate.limits"}),
+        may_import=frozenset({"lab", "learning", "execution", "risk_gate.limits",
+                              # the feed's plain-English rewrite (overhaul decision 4): the production
+                              # client's one forced-tool call; display only, fenced in test_trades_tab
+                              "research.client", "research.config"}),
         because="a report for the human: reads ledgers, the board's sources and the units; places nothing",
     ),
     # PRODUCTION-DATA WRITE GUARD (ruling 2026-10-09, item 4). Every package

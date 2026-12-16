@@ -899,3 +899,77 @@ def test_the_controls_list_each_limit_with_its_value(env):
     assert status == 200 and "Risk limits (tighten only)" in html
     for lid in actions.LIMITS:
         assert f"/action?do=tighten&amp;limit={lid}" in html
+
+
+# -- Dismiss (the overhaul, decision 2): the signed request and the fixer; never touches trading ------
+
+UNIT_KEY = f"unit:agentic-weekly.service:{NOW.astimezone(views.NY).date()}"
+
+
+def test_only_a_red_item_that_is_not_a_safety_stop_can_be_dismissed():
+    for key in (UNIT_KEY, "gap:form_8k:2026-12-15", "urgent:abc123:2026-12-15", f"action:{'a' * 16}:2026-12-15"):
+        assert actions.dismissable(key) and actions.validate("dismiss", {"incident": key}) is None, key
+    for key in ("kill:ai-kill:2026-12-15", "unit:x", "", "unit:a:../../etc"):
+        assert not actions.dismissable(key) and actions.validate("dismiss", {"incident": key}) is not None, key
+    assert actions.validate("dismiss", {"incident": UNIT_KEY, "x": "1"}) is not None
+    assert not actions.high_risk("dismiss") and fixer.ACTIONS["dismiss"] == actions.ACTIONS["dismiss"]
+    assert fixer.UNDISMISSABLE == actions.UNDISMISSABLE
+
+
+def test_dismiss_from_the_phone_end_to_end_records_one_row_and_runs_nothing(env, tmp_path):
+    status, _, html, session, fields = preview(env, f"do=dismiss&incident={UNIT_KEY}")
+    assert status == 200 and "Dismiss" in html and "no program, order, limit or account is touched" in html
+    assert 'name="code"' not in html and 'name="typed"' not in html
+    assert confirm(env, session, dict(fields, reason=""))[0] == 303
+    [path] = queued(env)
+    rid = json.loads(path.read_text())["id"]
+    ctl = Ctl(failed=("agentic-weekly.service",))
+    inv = tmp_path / "investigator"
+    inv.mkdir()
+    paths = fixer.QueuePaths(state_dir=env.state, queue=env.queue, key=env.key, owner=env.owner, totp=env.totp,
+                             investigator=inv)
+    [row] = fixer.process_queue(NOW, paths, ctl)
+    assert row["outcome"] == "dismissed" and row["target"] == UNIT_KEY and row["id"] == rid
+    assert row["why"] == "dismissed from the Inbox"
+    assert ctl.calls == [] and list(inv.iterdir()) == [] and not (env.state / "approved").exists()
+    assert queued(env) == []
+
+
+def test_the_fixer_refuses_to_dismiss_a_safety_stop(env):
+    request = actions.build_request(env.key_bytes(), action="dismiss", params={"incident": "kill:ai-kill:2026-12-15"},
+                                    login=OWNER, now=NOW.timestamp(), reason="")
+    actions.write_request(request, env.queue)
+    ctl = Ctl()
+    [row] = fixer.process_queue(NOW, env.paths, ctl)
+    assert row["outcome"] == "refused" and "safety stop" in row["why"] and ctl.calls == []
+
+
+def test_a_dismissed_item_turns_grey_and_a_safety_stop_stays_red():
+    units = {"system": [{"Id": "agentic-weekly.service", "ActiveState": "failed", "Result": "exit-code"}], "user": []}
+    kill = [{"label": "AI trader: kill switch", "equity": 85000.0, "trip": 88000.0, "distance": -0.03,
+             "tripped": True, "halted": False, "basis": "12% below the high-water mark"}]
+    before = dg.status(_digest_feed(units=units, kill=kill), NOW)
+    keys = {i.key for i in before.red}
+    kill_key = next(k for k in keys if k and k.startswith("kill:"))
+    assert UNIT_KEY in keys
+    rows = [{"at": (NOW - timedelta(minutes=5)).isoformat(), "id": "d" * 32, "action": "dismiss", "target": key,
+             "outcome": "dismissed", "why": "test leftover"} for key in (UNIT_KEY, kill_key)]
+    after = dg.status(_digest_feed(units=units, kill=kill, actions=rows), NOW)
+    assert UNIT_KEY not in {i.key for i in after.red} and kill_key in {i.key for i in after.red}
+    assert after.notes[0].text == "you dismissed 1 item" and after.notes[0].href == "/actions"
+    # a refused dismissal changes nothing and is not itself red (low risk)
+    refused = [dict(rows[0], outcome="refused", why="expired")]
+    again = dg.status(_digest_feed(units=units, kill=kill, actions=refused), NOW)
+    assert {i.key for i in again.red} == keys
+    # the same problem on another day is a new key: red again
+    later = NOW + timedelta(days=1)
+    assert any(i.key and i.key.startswith("unit:agentic-weekly") for i in
+               dg.status(_digest_feed(units=units, actions=rows, written_at=later.isoformat()), later).red)
+
+
+def test_the_inbox_offers_dismiss_on_every_red_item_but_a_safety_stop():
+    item = dg.Item("agentic-weekly.service failed (exit-code)", "/health", key=UNIT_KEY)
+    assert f"do=dismiss&amp;incident={UNIT_KEY}" in pages._inbox_item(item, {}, set())
+    stop = dg.Item("AI trader kill switch tripped", "/health", key="kill:ai-kill:2026-12-15")
+    assert "do=dismiss" not in pages._inbox_item(stop, {}, set())
+    assert "Dismiss" not in pages._inbox_item(dg.Item("3 more", "/"), {}, set())

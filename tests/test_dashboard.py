@@ -40,7 +40,7 @@ from lab import scoreboard as board_mod
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py", "digest.py", "explain.py", "experiments.py", "letter.py",
-               "plain.py", "shell.py", "today.py",
+               "plain.py", "shell.py", "today.py", "trades_tab.py", "rewrite.py",
                "identity.py", "actions.py")
 
 FAKE_WEBHOOK = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyzABCDEF0123456789"
@@ -1167,58 +1167,6 @@ def _with_library(sources, review=None):
 REVIEW = {"account": "ai-trader", "decision_id": "p1", "kind": "trade", "process": "right_reason",
           "lesson": "Take opening-range breaks in energy when the sector leads the open.", "expected": "a break",
           "actual": "it ran", "post_mortem": "The break held.", "written_at": DAYS[32].isoformat()}
-
-
-def test_trades_are_story_cards_with_the_lesson_the_live_copy_and_the_case_link(server, site):
-    sources, _ = site
-    _with_library(sources, REVIEW)
-    status, html = _get(server, "/trades")
-    assert status == 200 and "<ol class='story'>" in html
-    assert "Why:</b> energy breakout." in html and "Closed at its profit target" in html
-    assert "Take opening-range breaks in energy" in html and "right for the right reason" in html
-    assert "Live: not copied" in html and "href='/case?id=p1'" in html
-    assert "class='tdot up'" in html                       # green for a closed win, nothing else coloured
-
-
-def test_before_the_library_is_written_the_cards_show_what_the_ledger_holds(server):
-    status, html = _get(server, "/trades")
-    assert status == 200 and "energy breakout" in html and "Lesson:" not in html
-    _, ideas = _get(server, "/trades?show=ideas")
-    assert "from its next session start" in ideas
-
-
-def test_the_case_page_shows_every_part_and_reads_only_a_folder_name(server, site):
-    sources, _ = site
-    _with_library(sources, REVIEW)
-    status, html = _get(server, "/case?id=p1")
-    assert status == 200
-    for heading in ("XLE: AI trader trade", "Before the trade", "Fills", "Exit", "Live copy", "Post-mortem",
-                    "The record as written"):
-        assert heading in html, heading
-    assert "+0.50R" in html and "Take opening-range breaks" in html
-    assert FAKE_WEBHOOK not in html and "/api/webhooks/" not in html      # scrubbed like every page
-    # a path is never read: the parameter is refused, the page says there is no such case
-    for bad in ("../ledger.jsonl", "..", ".hidden", "p1/../p1", "%2e%2e"):
-        status, page = _get(server, "/case?id=" + bad)
-        assert status == 200 and "No such case file" in page, bad
-    assert sources.library_case("../ai-trader") == [] and sources.library_case("") == []
-
-
-def test_ideas_not_taken_and_the_main_book_have_their_own_views(server, site):
-    sources, feed = site
-    _with_library(sources)
-    _, ideas = _get(server, "/trades?show=ideas")
-    assert "PANW" in ideas and "not taken: concentration" in ideas and "-2.50 points against SPY" in ideas
-    assert f"href='/case?id=idea-{DAYS[30]}-1045-PANW'" in ideas
-    _, case_page = _get(server, f"/case?id=idea-{DAYS[30]}-1045-PANW")
-    assert "PANW: Idea not taken" in case_page and "Graded at its horizon" in case_page
-    planted = dict(feed, learning=dict(feed.get("learning") or {}, main_cases=[
-        {"decision_id": "d1", "symbol": "CELH", "source": "form4_insiders", "direction": "long", "confidence": 60,
-         "opened": "2026-09-16", "resolved_at": "2026-11-20", "thesis": "insider cluster; recovery", "excess": 124.2,
-         "actual": "CELH rallied", "process": "right_reason", "lesson": "Buy insider clusters into deep discounts."}]))
-    sources.feed_path.write_text(json.dumps(planted, default=str), encoding="utf-8")
-    _, main = _get(server, "/trades?show=main")
-    assert "CELH" in main and "+124.20 points" in main and "Buy insider clusters" in main
 
 
 def test_the_feed_joins_main_book_post_mortems_to_their_decision_records(tmp_path):

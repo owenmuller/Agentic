@@ -265,6 +265,48 @@ HELP: dict[str, str] = {
         "day, that can only read logs, the system journal and the code. Its diagnosis appears under the item on "
         "the Digest, and it cannot change a file, run a program, trade or reach anything but the Claude API. Good "
         "looks like a diagnosis you can check against the evidence it quotes."),
+    "action_dismiss": (
+        "Clears this one item from the red list, and nothing else: no program, order, limit or account is "
+        "touched. The same problem on another day shows red again, and a safety stop cannot be dismissed. Good "
+        "looks like a red list that holds only what needs you."),
+    "trades_list": (
+        "The AI trader's trades, newest first, each with its result in dollars or Open while it is held. The "
+        "chips narrow the list: winners, losers, the ones the live account copied. Good looks like winners that "
+        "are bigger than the losers, not just more of them."),
+    "trades_ideas": (
+        "Ideas the AI proposed that the rules or the market kept it from buying, each scored when its time was up "
+        "against the S&P 500. A minus means not buying was right. Good looks like mostly minuses: the rules "
+        "turning down ideas that would have lagged the market."),
+    "trades_main": (
+        "The main book's trades that the AI judged before the judged sources were paused, each scored against "
+        "the S&P 500 over its life with the lesson drawn from it. Good looks like reasoning that held up, "
+        "whatever the result."),
+    "trade_why": (
+        "Why the AI bought or proposed it, in plain words; the AI's own words are under Details. The kind of setup comes "
+        "from a fixed list, and the confidence is the AI's own, out of 100. Good looks like a reason you could "
+        "check against what happened next."),
+    "trade_plan": (
+        "The plan at entry: what was bought, where it would be sold if wrong, and where it would take profit. "
+        "The odds are the profit hoped for against the loss risked. Good looks like at least $2 to make for each "
+        "$1 risked."),
+    "trade_happened": (
+        "When it was bought and how it ended, in Pacific time, and the latest daily check of whether its reason "
+        "still held. Good looks like trades that end at their plan, not by drifting past it."),
+    "trade_lesson": (
+        "The lesson the AI drew once the trade was over, and whether it was right for the right reason or by "
+        "luck. A lucky win teaches nothing. Good looks like right for the right reason, win or lose."),
+    "trade_live": (
+        "What the live account did with this trade: copied it, bought the stock instead of the option, or "
+        "skipped it and why. Good looks like copies that track the paper trade closely."),
+    "idea_why_not": (
+        "The rule or the market reason that kept the AI from buying this idea. Refusals are the rules working, "
+        "not faults. Good looks like refusals that turn down ideas which go on to lag the market."),
+    "idea_outcome": (
+        "How the idea would have done if bought, from the price when it was proposed to the end of its stated "
+        "time, against the S&P 500. Good looks like an idea that lagged, so not buying it was right."),
+    "trade_none": (
+        "This trade or idea could not be found: the link may be old or mistyped. Good looks like choosing one "
+        "from the Trades list."),
     "action_reply": (
         "Sends the investigator a message about its report: a correction, a question, or something it could not "
         "see. It reads its report again with your message and writes a new one, and nothing else changes. Good "

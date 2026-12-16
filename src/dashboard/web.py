@@ -56,7 +56,7 @@ PARAMS = {
     "channel": re.compile(r"^(urgent|reports|data|failed)?$"),
     # a case file's folder name (lab.library.folder), or a request id: never a path
     "id": re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,79}$"),
-    "show": re.compile(r"^(trades|ideas|main)$"),
+    "show": re.compile(r"^(all|open|won|lost|live|ideas|main|trades)$"),
     "format": re.compile(r"^text$"),
     # an action's preview: the allowlist checks the values themselves
     "do": re.compile(r"^[a-z]{1,20}$"),

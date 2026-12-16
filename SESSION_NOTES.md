@@ -4167,6 +4167,42 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-15 (late night) — DASHBOARD OVERHAUL stage 2 (Trades) built; the plain rewrite; Dismiss
+
+- **Stage 1 choices approved** (human, 2026-12-15).
+- **Trades** (`dashboard/trades_tab.py`):
+  - The list has chips: All, Open, Winners, Losers, Live copies, Not taken, Main book.
+  - Each row shows the symbol, the instrument and setup, the name, the date, the live copy, and the result (or Open). The month's tally sits on top. The newest 40 are shown.
+  - The sheet has five cards: Why we bought, The plan, What happened, The lesson, Live account. For an idea not taken: Why it was proposed, Why it was not bought, How it would have done, The lesson.
+  - The old case file sits under Details.
+  - A trade in SPY is headed "S&P 500" (the language rule).
+- **The plain rewrite (decision 4):**
+  - `dashboard/rewrite.py` is pure: the prompt, the tool, the check and the cache reader.
+  - `feed.rewrite_section` makes the calls and appends to `~/dashboard-feed/rewrites.jsonl`. It uses haiku 4.5, already pinned, through the research client's `single_call`.
+  - Caps: 25 a run and $1 an ET day. Only the feed of record spends.
+  - Each text gets 2 tries; after that, the original stays under Details.
+  - Code checks every rewrite:
+    - at most 55 words and 3 sentences (the prompt asks for 2 and 45);
+    - no figure the original lacks;
+    - no code-speak;
+    - never "short";
+    - no quotation marks.
+  - The fence test: nothing outside `src/dashboard` reads the cache or imports the module, and the module imports only the standard library and the glossary.
+  - Golden (`python -m dashboard rewrite-golden --runs 3`, 12 real cases): run 1 passed 10/12. The prompt was tightened (fewer numbers, each kept with its original meaning, never "trigger") and the check relaxed to 3 sentences and 55 words. Run 2 passed 12/12, $0.057.
+  - **Live round trip** (`python -m dashboard rewrite`, the production path, into `~/agentic-scratch/rewrite-rt`): 3 main-book texts written, 0 failed, $0.0054. Then 8 AI-trader texts: 7 kept, 1 refused by the check ("11:00 ET").
+  - About 298 texts are owed, about $0.002 each, so the backlog clears in about 12 feed runs (one day).
+  - **Known weakness:** wording slips that the check cannot see (CELH's "the stock has confidence of only 60%", 12-11's "software stock" for META). The original is always under Details.
+- **Dismiss (decision 2), built with this stage so the three test leftovers can be cleared:**
+  - Low risk, no code, an optional note. It goes through the signed request and the fixer.
+  - The fixer only writes an audit row with outcome `dismissed`. It starts nothing, writes no order and hands nothing to the investigator.
+  - The Inbox drops a red item whose key was dismissed and shows one grey line, "you dismissed N items".
+  - A kill-switch or loss-limit item (`kill:`) cannot be dismissed; the web and the fixer both refuse it (my reading, the less-risk one).
+  - A key carries its day, so the same problem on another day is red again.
+  - The fixer changed (`ops/fixer/fixer.py`): the human re-installs it.
+- **The code-speak check** now skips a Details block with nested disclosures whole. Before, a case file's own "?" ended the skip early.
+- **Tests:** `tests/test_trades_tab.py` (new: code-speak on every chip and sheet, with and without a rewrite; list, filters, sheets, the check, the feed section with a fake call, the fence) and the Dismiss tests in `tests/test_actions.py`. Screenshots: 5 screens at 390 px, light and dark, from production data with the scratch rewrites; no code-speak.
+- **Next:** Progress; Inbox ("install" as the typed word, the investigator's high-confidence "no action needed" moving to grey); More and Settings.
+
 ### 2026-12-15 (night) — DASHBOARD OVERHAUL: mockups approved; stage 1 (Today) built; live 15-minute marks; fix 6
 
 - **Mockups:** 9 phone screens (Today Live / AI trader / All, Trades, a trade sheet, Progress, Inbox, a high-risk approval, More) at 390 px, light and dark, filled from production's feed and ledgers. Published as a private page (claude.ai artifact "Dashboard mockups"). Direction approved; the seven decisions are in CLAUDE.md § Dashboard, "DASHBOARD OVERHAUL".

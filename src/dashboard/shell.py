@@ -130,6 +130,30 @@ ul{list-style:none;margin:0;padding:0}
 .rt{display:flex;flex-direction:column;align-items:flex-end;gap:4px;min-width:84px}.rt b{font-size:15px}
 .rt .pill{font-size:13px;padding:3px 7px}
 .rt2{text-align:right}.rt2 b{display:block;font-size:16px}.rt2 small{font-size:12px}
+.filters{display:flex;gap:8px;overflow-x:auto;margin:2px -16px 10px;padding:0 16px;scrollbar-width:none}
+.filters::-webkit-scrollbar{display:none}
+.filters a{flex:none;font-size:15px;font-weight:500;padding:0 16px;border-radius:18px;background:var(--fill);
+color:var(--ink);min-height:40px;display:flex;align-items:center}
+.filters a.on{background:var(--ink);color:var(--bg);font-weight:600}
+.trades li{align-items:center}.trades .nm small.l2{color:var(--ink);font-size:15px;margin-top:2px}
+.trades .pill{font-size:14px;padding:4px 9px}
+.mainc{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-bottom:1px solid var(--sep)}
+.mainc p{margin:6px 0 0;font-size:15px;line-height:1.38}
+.empty{padding:14px}
+.back{margin:0 0 4px;font-size:16px}.back a{display:inline-flex;align-items:center;min-height:44px}
+.sheet-h{padding:0 4px 6px}.sheet-h .sym{font-size:30px;margin:0}.sheet-h .note{padding:2px 0 0}
+.sh{padding:12px 16px;margin:12px 0 0}.sh h3{font-size:13px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;
+color:var(--ink2);margin:2px 0 8px}.sh p{margin:6px 0;font-size:16px;line-height:1.4}
+.sh .note{padding:0;font-size:14px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;margin:0;font-size:16px}
+.kv dt{color:var(--ink2)}.kv dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;font-size:14px;font-weight:600;padding:4px 10px;border-radius:8px}
+.badge.up{background:var(--gt);color:var(--green)}.badge.down{background:var(--rt);color:var(--red)}
+.badge.flat{background:var(--nt);color:var(--ink)}
+details.details{margin:16px 0 0}details.details>summary{display:flex;align-items:center;min-height:44px;padding:0 4px;
+color:var(--ink2);font-size:16px;cursor:pointer}
+.det{font-size:14px;overflow-wrap:anywhere}.det h3{font-size:13px;color:var(--ink2);margin:14px 0 4px}
+.det .card{padding:10px 12px;margin:10px 0}.det table{width:100%;font-size:13px}.det pre{white-space:pre-wrap;font-size:11px}
 .foot{font-size:12px;color:var(--ink2);margin:8px 4px 0}
 .footer{font-size:12px;color:var(--ink3);margin:28px 4px 0}
 details.q{display:inline-block;position:relative;font-size:15px;font-weight:400}

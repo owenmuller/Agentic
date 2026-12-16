@@ -82,6 +82,13 @@ class Sources:
         names = cached(self.feed_path.parent / "asset_names.json", json.loads, {}) or {}
         return {str(k): str(v) for k, v in names.items() if v} if isinstance(names, dict) else {}
 
+    def rewrites(self) -> dict[str, dict]:
+        """The plain-English rewrites the feed keeps beside its file (display
+        only: the overhaul, decision 4)."""
+        from dashboard import rewrite
+
+        return cached(self.feed_path.parent / rewrite.CACHE_NAME, rewrite.parse_cache, {}) or {}
+
     def drafts(self) -> dict[str, dict]:
         out = {}
         for path in sorted((self.root / "data-lab" / "ai-prep").glob("draft-*.json")):
@@ -257,7 +264,13 @@ def trades(paper: list[dict], live: list[dict]) -> list[dict]:
                 q = sum(_f(r["filled"]) for r in rows)
                 return sum(_f(r["filled"]) * _f(r["price"]) for r in rows) / q if q else None
 
+            mult = 100.0 if copy == "native" else 1.0
+            cost = sum(_f(r["filled"]) * _f(r["price"]) * mult for r in p["entries"])
+            proceeds = sum(_f(r["filled"]) * _f(r["price"]) * mult for r in p["exits"])
+            fees = sum(_f(r.get("fees")) or 0.0 for r in p["entries"] + p["exits"])
             row["live"] = {"copy": copy, "symbol": p["entries"][0].get("symbol"), "entry": lavg(p["entries"]),
+                           "qty": sum(_f(r["filled"]) for r in p["entries"]), "cost": cost,
+                           "pnl": proceeds - cost - fees if p["closed"] else None,
                            "exit": lavg(p["exits"]) if p["closed"] else None,
                            "r": twins.live_r(p, _f(plan.get("stop")) if copy == "stock" else None) if p["closed"] else None,
                            "closed": p["closed"].astimezone(NY) if p["closed"] else None}

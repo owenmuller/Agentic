@@ -221,6 +221,54 @@ GOAL_SHORT = {"return vs SPY": "Beat S&P", "mean R": "Per $1", "chasing": "Not l
 ACCOUNTS = {"live": "Live account", "ai": "AI trader", "momentum": "Momentum rules", "main": "Main book",
             "ladder": "Leverage ladder"}
 
+#: the post-mortem's verdict, and whether it is good news: (words, tone)
+PROCESS = {"right_reason": ("Right, for the right reason", "up"), "right_luck": ("Right, but by luck", "flat"),
+           "wrong_reason": ("The reasoning didn't hold up", "down"), "wrong_luck": ("Wrong, by bad luck", "flat"),
+           "unclear": ("Unclear why", "flat")}
+HORIZON = {"intraday": "The same day", "days": "A few days", "weeks": "A few weeks", "months": "A few months"}
+#: when the trade was planned (the planner's origin) or how it was found
+ORIGIN = {"evening_scenario": "Planned the evening before", "morning_change": "Planned before the open",
+          "premarket": "Planned before the open", "intraday_replan": "Planned during the day"}
+ENTRY = {"pullback": "Bought on a planned dip", "trigger": "Bought when its planned price was reached",
+         "at_market": "Bought at the market price"}
+
+#: why an idea was not taken, by the start of the engine's reason (first match wins)
+REFUSAL = (
+    ("dropped after the intraday context", "the AI dropped it after a second look at the day's trading"),
+    ("no contract", "no option was cheap and busy enough to buy"),
+    ("gate", "it would have gone over the account's limits"),
+    ("concentration", "a similar bet was already held"),
+    ("anti-chase", "the price had already moved too far"),
+    ("one contract costs", "one option contract cost more than the trade could risk"),
+    ("pullback entry", "the price never came back to the planned buying level"),
+    ("never filled", "the order never filled"),
+    ("unfilled", "the order never filled"),
+)
+
+
+def refusal(reason: Any) -> str:
+    text = str(reason or "").strip().lower()
+    for start, words in REFUSAL:
+        if text.startswith(start) or start in text[:40]:
+            return words
+    return "the rules said no" if text else "no reason was recorded"
+
+
+#: where a main-book judged trade's signal came from
+SOURCE = {"congressional": "a Congress member's disclosed trade", "form4_insiders": "insiders buying their own stock",
+          "form_8k": "a company filing", "form_13d": "an activist investor's stake", "form_13f": "a fund's holdings",
+          "trump_posts": "a Trump post", "government_contracts": "a government contract award",
+          "attention_momentum": "a stock moving on news"}
+
+
+def source(name: Any) -> str:
+    key = str(name or "")
+    if key in SOURCE:
+        return SOURCE[key]
+    if key.startswith("x_") or key.startswith("x-"):
+        return "a post on X"
+    return "a signal"
+
 
 def setup(name: Any, direction: Any = None) -> str:
     key = str(name or "")
@@ -290,15 +338,35 @@ CODE_SPEAK = (
                           r"high-water mark|Modified Dietz|NAV|ATR|VWAP|trend_\w+|risk_o(n|ff))\b", re.I)),
 )
 
-_DETAILS = re.compile(r"<details class=\"details\".*?</details>", re.S | re.I)
 _SKIP_BLOCKS = re.compile(r"<(script|style|head)\b.*?</\1>", re.S | re.I)
 _TAGS = re.compile(r"<[^>]+>")
+
+
+_DETAILS_TAG = re.compile(r"<(/?)details\b[^>]*>", re.I)
+
+
+def _strip_details(html: str) -> str:
+    """Remove each "Details" disclosure whole, with any disclosure nested in it
+    (a case file's own help and JSON disclosures sit inside its Details)."""
+    out, pos = [], 0
+    while True:
+        start = html.find('<details class="details"', pos)
+        if start < 0:
+            return "".join(out) + html[pos:]
+        out.append(html[pos:start] + " ")
+        depth, end = 0, len(html)
+        for m in _DETAILS_TAG.finditer(html, start):
+            depth += -1 if m.group(1) else 1
+            if depth == 0:
+                end = m.end()
+                break
+        pos = end
 
 
 def visible_text(html: str) -> str:
     """The words a person sees on a main screen: no tags or attributes, no
     script or style, and not what sits behind a "Details" disclosure."""
-    text = _SKIP_BLOCKS.sub(" ", _DETAILS.sub(" ", html))
+    text = _SKIP_BLOCKS.sub(" ", _strip_details(html))
     return re.sub(r"\s+", " ", unescape(_TAGS.sub(" ", text))).strip()
 
 

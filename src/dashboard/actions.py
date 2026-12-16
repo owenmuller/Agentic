@@ -120,9 +120,19 @@ ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "reply": ("low", "incident", ()),
     # step 6c: deploy one proposed fix: its report id, and the exact commit the preview showed
     "deploy": ("high", "fix", ()),
+    # the overhaul (human ruling 2026-12-15, decision 2): clear one red Inbox item. The fixer only
+    # records it; nothing else changes, and it never touches trading. A safety stop cannot be dismissed.
+    "dismiss": ("low", "incident", ()),
 }
 #: actions that carry a note in the request's ``reason`` field: is the note required?
-NOTE_ACTIONS = {"investigate": False, "reply": True}
+NOTE_ACTIONS = {"investigate": False, "reply": True, "dismiss": False}
+#: the incident kinds Dismiss may not clear: a safety stop tripped, halted or near stays red
+#: until it clears (my reading, the less-risk one)
+UNDISMISSABLE = ("kill",)
+
+
+def dismissable(incident: str) -> bool:
+    return bool(investigations.KEY_RE.match(incident or "")) and incident.split(":", 1)[0] not in UNDISMISSABLE
 #: what the human types to confirm a deploy
 DEPLOY = "deploy"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -164,6 +174,9 @@ def validate(action: str, params: dict) -> Optional[str]:
     names = param_names(action)
     if set(params) != set(names):
         return f"this action takes exactly {', '.join(names)}"
+    if action == "dismiss":
+        return None if dismissable(params[name]) else \
+            "not an Inbox item that can be dismissed (a safety stop stays until it clears)"
     if action in NOTE_ACTIONS:
         return None if investigations.KEY_RE.match(params[name]) else "not an Inbox item the investigator can take"
     if action == "deploy":

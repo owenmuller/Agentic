@@ -1,0 +1,62 @@
+# Golden texts for the dashboard's plain-English rewrite (DASHBOARD OVERHAUL, human
+# ruling 2026-12-15, decision 4). Real theses and lessons from the AI trader's case
+# files, chosen for the jargon a rewrite must translate (VWAP, ATR, SPY, moving
+# averages, puts, inverse funds, brief item ids, risk-on) and the figures it must not
+# change. Graded by code: ``dashboard.rewrite.problems`` (no figure the original
+# lacks, no code-speak or jargon, at most two sentences and 50 words, never "short"
+# for a bought put) plus each case's ``never`` words.
+#
+#   python -m dashboard rewrite-golden [--runs 3]
+cases:
+  - id: meta-thesis
+    field: thesis
+    symbol: META
+    text: "META is in its own confirmed uptrend (+9.4% vs 20-day, +5.0% vs 50-day) and opened essentially flat after Friday's +5.9% surge; VWAP dip-and-reclaim is a clean low-risk entry on the strongest large-cap internet name"
+  - id: meta-lesson
+    field: lesson
+    symbol: META
+    text: "Avoid chasing momentum immediately after a large prior-day surge; a flat open after +5.9% is often exhaustion, not consolidation for a retest."
+  - id: panw-call-thesis
+    field: thesis
+    symbol: PANW
+    text: "PANW is in a genuine individual uptrend (+14.1% vs 20-day, +16.7% vs 50-day) with strong momentum; a pullback to VWAP and close back above it offers a defined-risk entry against a real trend"
+  - id: v-lesson
+    field: lesson
+    symbol: V
+    text: "Avoid dip-and-reclaim trades on opening gaps in the trade's direction; reclaim after a gap is not the same as reclaim after intraday bounce."
+  - id: tlt-put-thesis
+    field: thesis
+    symbol: TLT
+    never: ["short"]
+    text: "October core PCE printed 3.3% YoY today, above the 3.2% consensus, and the CME FedWatch tool now shows a 98% probability of a Fed rate hike at the December 17 meeting. Higher-for-longer rates are a direct headwind for long-duration Treasuries. TLT (20+ year Treasury ETF) faces continued selling pressure as the market reprices the rate path higher. The Fed meeting is a clean scheduled catalyst still ahead within the horizon."
+  - id: de-put-thesis
+    field: thesis
+    symbol: DE
+    never: ["short"]
+    text: "Deere reported mixed fiscal Q4 2026 results before the open: EPS of $3.89 missed consensus of ~$4.05-4.06, snapping a six-quarter beat streak. FY2027 net income guidance of $4.0-4.4B looks flat to FY2026 at the midpoint once a one-time pension settlement charge ($0.25-0.40B) is stripped out — the 'early recovery' narrative is not yet supported by the numbers. Large-ag demand remains depressed and the guidance range is unusually wide, signaling management uncertainty. The stock gapped down ~3%+ at the open on news that has been public all day; the multi-day put captures continued digestion of the disappointment as the market fully prices the weak guide."
+  - id: dell-put-thesis
+    field: thesis
+    symbol: DELL
+    never: ["short", "E9"]
+    text: "Dell reported a strong beat-and-raise quarter (revenue $54.9B vs $49.3B est., adj. EPS $9.45 vs $6.57 est., FY guidance raised to $200B) but the stock is down ~7% today after already falling ~12% the prior session. Morgan Stanley downgraded to Hold and cut its PT from $103 to $80. This is a classic sell-the-news / extended negative put: the fundamental news was good but the stock cannot hold gains, signaling the AI server capex story is fully priced and now being re-rated lower. E9 (sharp drops continue drifting) and the Morgan Stanley downgrade support continued weakness."
+  - id: sco-inverse-thesis
+    field: thesis
+    symbol: SCO
+    never: ["short"]
+    text: "Crude oil is under pressure from multiple bearish supply-side developments: the restart of a key Libyan pipeline restoring export capacity, recovering Middle East exports, and renewed prospects of a US-Iran diplomatic deal easing geopolitical risk premia. SCO (ProShares UltraShort DJ-AIG Crude Oil ETF, 2x inverse crude) is bought long as a bearish crude proxy. The supply overhang is a multi-day story, not a single-session event, supporting a 'days' horizon."
+  - id: gld-call-thesis
+    field: thesis
+    symbol: GLD
+    text: "Gold is pressing near $3,700/oz, up ~1.4% today and +3%+ last week on equity volatility and safe-haven demand. The key scheduled catalyst is Friday's November NFP report (consensus ~85k), the last major data point before the Fed's December meeting. A soft print would reinforce rate-cut expectations and push gold meaningfully higher. GLD is in an established uptrend, pulling back intraday from the morning spike — a trend_pullback entry into a scheduled macro catalyst. The rules engine's pullback-entry logic should provide a favorable fill if the morning move has exceeded 1x ATR."
+  - id: zm-lesson
+    field: lesson
+    symbol: ZM
+    text: "Skip pre-earnings longs after the stock has already gapped more than half ATR; the thesis may be right but entry cost is wrong."
+  - id: hpe-call-thesis
+    field: thesis
+    symbol: HPE
+    text: "Hewlett Packard Enterprise reports Q4 FY2026 earnings after today's close. Consensus expects ~$1.28 EPS on ~$14.41B revenue. The Juniper Networks acquisition has turbocharged HPE's networking segment (+74.9% revenue growth), making HPE a direct AI-infrastructure beneficiary. The stock has been beaten down alongside the broader AI selloff in recent weeks, setting up a low-bar beat scenario. Today's surging risk-on tape and AI sentiment revival (NVDA +35%) provide a strong macro tailwind into the print."
+  - id: snow-lesson
+    field: lesson
+    symbol: SNOW
+    text: "AI earnings theses naming analyst targets as re-rating catalysts require prior moneyflow or short-squeeze setup to work; isolated analyst cheerleading into earnings, especially after a sharp pullback, often fades."

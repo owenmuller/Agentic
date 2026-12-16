@@ -15,7 +15,7 @@ from html import escape, unescape
 from typing import Any, Callable, Optional
 
 from dashboard import digest as dg
-from dashboard import actions, explain, investigations, shell, svg, today, views
+from dashboard import actions, explain, investigations, shell, svg, today, trades_tab, views
 
 NAV = (("/", "Today"), ("/inbox", "Inbox"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
        ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"), ("/returns", "Returns"),
@@ -416,6 +416,8 @@ def _inbox_item(i: dg.Item, found: dict, waiting: set) -> str:
                 + (f" &middot; {e(fixed)}" if fixed else "") + "</div>")
     elif i.key:
         out += f' <a class="act" href="/action?do=investigate&amp;incident={e(i.key)}">Investigate</a>'
+    if i.key and actions.dismissable(i.key):
+        out += f' <a class="act" href="/action?do=dismiss&amp;incident={e(i.key)}">Dismiss</a>'
     return out + "</div>"
 
 
@@ -824,12 +826,12 @@ def plan(src: views.Sources, q: dict, now: datetime) -> str:
     return layout("/plan", "Plan and thesis", "".join(out), feed, now)
 
 
-# -- d. Trades: story cards and the case file (human rulings 2026-12-10, items 14 and steps 1-2) ----
+# -- d. the case file, every part as recorded: the Details of a trade's sheet (human rulings
+# 2026-12-10; the Trades tab itself is ``dashboard.trades_tab``, the overhaul's stage 2) ----
 
 PROCESS_WORDS = {"right_reason": ("right for the right reason", "b-good"), "right_luck": ("right, by luck", "b-na"),
                  "wrong_reason": ("wrong: the thesis failed", "b-bad"), "wrong_luck": ("wrong, by luck", "b-na"),
                  "unclear": ("unclear", "b-na")}
-SHOW = (("trades", "AI trader trades"), ("ideas", "Ideas not taken"), ("main", "Main book"))
 
 
 def _words(text: Any) -> str:
@@ -842,96 +844,9 @@ def _part(parts: list[dict], name: str) -> Optional[dict]:
     return next(((x.get("data") or {}) for x in parts if x.get("part") == name), None)
 
 
-def _folder(case: str) -> str:
-    from lab.library import folder
-
-    return folder(case)
-
-
 def _lesson_text(parts: list[dict], review: Optional[dict]) -> str:
     """The post-mortem's own lesson, else the one backfilled for it."""
     return str((review or {}).get("lesson") or (_part(parts, "lesson") or {}).get("lesson") or "")
-
-
-def _review_line(review: Optional[dict], lesson: str = "") -> str:
-    if not review:
-        return ""
-    words, badge = PROCESS_WORDS.get(str(review.get("process")), (str(review.get("process") or ""), "b-na"))
-    lesson = lesson or str(review.get("lesson") or "")
-    text = (f"<b>Lesson:</b> {e(lesson)}" if lesson else
-            "<span class='muted'>No lesson: written before the lesson field.</span>")
-    return f"<p class='lesson'>{text} <span class='badge {badge}'>{e(words)}</span></p>"
-
-
-def _live_line(live: dict) -> str:
-    skip = live.get("skip")
-    if skip == "before mirroring began":
-        return "<p class='small muted'>Live: before mirroring began.</p>"
-    if skip:
-        return f"<p class='small'>Live: not copied, because {e(dg.SKIP_WORDS.get(skip, live.get('why') or skip))}.</p>"
-    copy = {"stock": "the same shares", "proxy": "its stock (a stand-in for the option)",
-            "inverse": "an inverse fund (a stand-in for the put)", "native": "the same option"}.get(
-        str(live.get("copy")), str(live.get("copy") or "a copy"))
-    result = rr(live.get("r")) if live.get("closed") else "still open"
-    return f"<p class='small'>Live: copied as {e(copy)}, {result}.</p>"
-
-
-def _when(at: datetime) -> str:
-    return f"{at:%a %b} {at.day}, {at:%H:%M}"
-
-
-def _trade_story(r: dict, parts: list[dict]) -> str:
-    closed = r["closed"] is not None
-    tone_ = dg.tone(r["r"]) if closed and r["r"] is not None else "flat"
-    setup = dg.SETUP_WORDS.get(r["setup"]) or _words(r["setup"])
-    head = f"<h3><span><b>{e(r['symbol'])}</b></span><span class='small muted'>{e(_when(r['opened']))}</span></h3>"
-    what = dg._capital(dg._what(r)) + (f", on {setup}" if setup else "") + "."
-    badges = "".join(f" <span class='badge'>{e(b)}</span>" for b in
-                     (("contrarian",) if r["contrarian"] else ()) + ((_words(r["origin"]),) if r["origin"] else ()))
-    reason = dg._reason(r["thesis"], 160)
-    under = "underlying " if r["instrument"] in ("call", "put") else ""
-    plan = (f"Plan: in at {_num(r['entry'])}, {under}stop {_num(r['stop'])}, {under}target {_num(r['target'])}"
-            + (f", {e(r['horizon'])} horizon" if r["horizon"] else "")
-            + (f", confidence {e(r['confidence'])}" if r["confidence"] is not None else "") + ".")
-    if closed:
-        how = dg.EXIT_WORDS.get(r["exit_reason"], _words(r["exit_reason"]))
-        happened = f"<p>Closed {e(how)}: {rr(r['r'])} ({usd(r['pnl'])}).</p>"
-    else:
-        happened = "<p><span class='badge b-warn'>open</span> Still open.</p>"
-    return (f"<li><i class='tdot {tone_}'></i><article class='scard'>{head}<p>{e(what)}{badges}</p>"
-            + (f"<p><b>Why:</b> {e(reason)}.</p>" if reason else "")
-            + f"<p class='small muted'>{plan}</p>{happened}"
-            + _review_line(_part(parts, "review"), _lesson_text(parts, _part(parts, "review")))
-            + f"{_live_line(r['live'])}"
-            + f"<p class='small'><a href='/case?id={e(_folder(r['pid']))}'>Full case file &rarr;</a></p></article></li>")
-
-
-def _idea_story(row: dict, parts: list[dict]) -> str:
-    pre = _part(parts, "pre_trade") or {}
-    prop = pre.get("proposal") or {}
-    refusal = pre.get("refusal") or {}
-    grade = _part(parts, "grade")
-    at = views._local_time(row.get("at")) if row.get("at") else ""
-    head = (f"<h3><span><b>{e(prop.get('symbol') or row.get('symbol'))}</b></span>"
-            f"<span class='small muted'>{e(prop.get('day') or '')} {e(prop.get('scan') or at)}</span></h3>")
-    kind = {"call": "a call option", "put": "a put option", "etf": "a fund", "stock": "shares"}.get(
-        str(prop.get("instrument")), str(prop.get("instrument") or ""))
-    lines = [f"<p>Proposed {e(prop.get('direction') or '')} through {e(kind)}; "
-             f"not taken: {e(dg._reason(str(refusal.get('reason') or prop.get('reason') or ''), 140) or 'no reason recorded')}.</p>"]
-    reason = dg._reason(str(prop.get("thesis") or ""), 160)
-    if reason:
-        lines.append(f"<p><b>Why it was proposed:</b> {e(reason)}.</p>")
-    if grade and grade.get("excess") is not None:
-        points = float(grade["excess"])
-        made, spy = pct(_pc(grade.get("return_pct"))), pct(_pc(grade.get("spy_pct")), color=False)
-        lines.append(f"<p>At its horizon ({e(grade.get('sessions'))} session(s), to {e(grade.get('resolved'))}) the idea "
-                     f"made {made} against SPY's {spy}: {points:+.2f} points against SPY.</p>")
-    else:
-        lines.append("<p class='small muted'>Not graded yet: it is graded at its stated horizon.</p>")
-    return (f"<li><i class='tdot flat'></i><article class='scard'>{head}{''.join(lines)}"
-            + _review_line(_part(parts, "review"), _lesson_text(parts, _part(parts, "review")))
-            + f"<p class='small'><a href='/case?id={e(row.get('folder') or _folder(row['case']))}'>Full case file &rarr;"
-            f"</a></p></article></li>")
 
 
 def _pc(value: Any) -> Optional[float]:
@@ -940,89 +855,6 @@ def _pc(value: Any) -> Optional[float]:
         return None if value is None else float(value) / 100
     except (TypeError, ValueError):
         return None
-
-
-def _main_story(c: dict) -> str:
-    excess = c.get("excess")
-    tone_ = dg.tone(excess)
-    head = (f"<h3><span><b>{e(c.get('symbol') or '?')}</b></span>"
-            f"<span class='small muted'>{e(c.get('opened') or '')} to {e(c.get('resolved_at') or '')}</span></h3>")
-    source = _words(c.get("source"))
-    lines = [f"<p>A judged {e(c.get('direction') or '')} trade from {e(source)}"
-             + (f", confidence {e(c.get('confidence'))}" if c.get("confidence") is not None else "") + ".</p>"]
-    reason = dg._reason(str(c.get("thesis") or ""), 160)
-    if reason:
-        lines.append(f"<p><b>Why:</b> {e(reason)}.</p>")
-    if excess is not None:
-        lines.append(f"<p>Against SPY over its life: <span class='{tone_}'>{float(excess):+.2f} points</span>.</p>")
-    lines.append(f"<p class='small'>{e(c.get('actual') or '')}</p>")
-    return (f"<li><i class='tdot {tone_}'></i><article class='scard'>{head}{''.join(lines)}"
-            f"{_review_line(c)}</article></li>")
-
-
-def trades(src: views.Sources, q: dict, now: datetime) -> str:
-    feed = src.feed()
-    show = q.get("show") or "trades"
-    seg = "<p class='seg'>" + " · ".join(
-        f"<b>{e(label)}</b>" if key == show else f"<a href='/trades?show={key}'>{e(label)}</a>"
-        for key, label in SHOW) + "</p>"
-    start, end = _d(q.get("from")), _d(q.get("to"))
-    if show == "ideas":
-        index = src.library_index()
-        opened = [r for r in index if r.get("event") == "opened" and r.get("kind") == "refused"]
-        days = [(r, _d(str(r.get("case", ""))[5:15]) or _d(r.get("at"))) for r in opened]
-        shown = [r for r, d in sorted(days, key=lambda x: str(x[0].get("at")), reverse=True)
-                 if (start is None or (d and d >= start)) and (end is None or (d and d <= end))]
-        form = (f'<form class="filters" method="get" action="/trades"><input type="hidden" name="show" value="ideas">'
-                f'<label>from<input type="date" name="from" value="{e(start or "")}"></label>'
-                f'<label>to<input type="date" name="to" value="{e(end or "")}"></label>'
-                '<button type="submit">filter</button></form>')
-        if not index:
-            body = ("<p class='muted'>The case files are written by the AI trader's unit, from its next session start. "
-                    "Ideas not taken appear here then.</p>")
-        else:
-            body = (f"<p>{len(shown)} ideas not taken (refused, or placed and never filled), each graded at its own "
-                    "horizon against SPY.</p><ol class='story'>"
-                    + "".join(_idea_story(r, src.library_case(str(r.get("folder") or ""))) for r in shown[:60]) + "</ol>"
-                    + (f"<p class='small muted'>The newest 60 of {len(shown)}; narrow the dates for the rest.</p>"
-                       if len(shown) > 60 else ""))
-        return layout("/trades", "Trades", card("Ideas not taken", seg + form + body, "trades_ideas"), feed, now)
-    if show == "main":
-        cases = list(((feed.get("learning") or {}).get("main_cases")) or [])
-        shown = [c for c in cases if (start is None or (_d(c.get("opened")) or start) >= start)
-                 and (end is None or (_d(c.get("opened")) or end) <= end)]
-        body = ("<ol class='story'>" + "".join(_main_story(c) for c in shown) + "</ol>" if shown else
-                "<p class='muted'>No closed main-book judged trade has a post-mortem yet.</p>")
-        return layout("/trades", "Trades", card("Main book: judged trades, closed", seg + body, "trades_main"),
-                      feed, now)
-    rows = views.trades(src.ledger("ai-trader"), src.ledger("live-mirror"))
-    setups = sorted({r["setup"] for r in rows if r["setup"]})
-    instruments = sorted({r["instrument"] for r in rows if r["instrument"]})
-    setup = q.get("setup") if q.get("setup") in setups else ""
-    instrument = q.get("instrument") if q.get("instrument") in instruments else ""
-    shown = [r for r in rows if (start is None or r["opened"].date() >= start) and (end is None or r["opened"].date() <= end)
-             and (not setup or r["setup"] == setup) and (not instrument or r["instrument"] == instrument)]
-
-    def options(name: str, values: list[str], chosen: str) -> str:
-        return (f'<label>{e(name)}<select name="{e(name)}"><option value="">all</option>'
-                + "".join(f'<option{" selected" if v == chosen else ""}>{e(v)}</option>' for v in values) + "</select></label>")
-
-    form = (f'<form class="filters" method="get" action="/trades">'
-            f'<label>from<input type="date" name="from" value="{e(start or "")}"></label>'
-            f'<label>to<input type="date" name="to" value="{e(end or "")}"></label>'
-            + options("setup", setups, setup) + options("instrument", instruments, instrument)
-            + '<button type="submit">filter</button></form>')
-    closed = [r["r"] for r in shown if r["r"] is not None]
-    lives = [r["live"]["r"] for r in shown if r["live"].get("r") is not None]
-    summary = (f"<p>{len(shown)} trades shown; {len(closed)} closed with R, mean "
-               f"{rr(sum(closed) / len(closed) if closed else None)}; live copies closed {len(lives)}, mean "
-               f"{rr(sum(lives) / len(lives) if lives else None)}.</p>")
-    stories = "".join(_trade_story(r, src.library_case(_folder(r["pid"]))) for r in shown[:60])
-    more = (f"<p class='small muted'>The newest 60 of {len(shown)}; narrow the dates or the setup for the rest.</p>"
-            if len(shown) > 60 else "")
-    return layout("/trades", "Trades", card("AI trader trades and their live copies",
-                                            seg + form + summary + f"<ol class='story'>{stories}</ol>" + more,
-                                            "trades"), feed, now)
 
 
 def _et_long(stamp: Any) -> Optional[str]:
@@ -1048,15 +880,17 @@ def _facts(pairs: list[tuple[str, Any]]) -> str:
 
 
 def case(src: views.Sources, q: dict, now: datetime) -> str:
-    """One case file, every part, as recorded (human rulings 2026-12-10)."""
-    feed = src.feed()
+    """One trade or idea as a sheet (the overhaul, stage 2): plain words first,
+    and the whole case file, every part as recorded (human rulings
+    2026-12-10), under its Details disclosure."""
     name = q.get("id") or ""
     parts = src.library_case(name)
-    back = "<p class='small'><a href='/trades'>&larr; Trades</a></p>"
-    if not parts:
-        return layout("/trades", "Case file", card("No such case file", back + (
-            "<p class='muted'>Choose a trade or an idea on the Trades tab. Case files are written by the AI trader's "
-            "unit at each session's start, every 15 minutes and at the close.</p>"), "case_summary"), feed, now)
+    return trades_tab.sheet(src, name, parts, now, "".join(case_cards(parts)) if parts else "")
+
+
+def case_cards(parts: list[dict]) -> list[str]:
+    """Every part of one case file, as recorded: the Details of its sheet."""
+    back = ""
     pre = _part(parts, "pre_trade") or {}
     plan = pre.get("plan") or {}
     prop = pre.get("proposal") or {}
@@ -1147,7 +981,7 @@ def case(src: views.Sources, q: dict, now: datetime) -> str:
     out.append(card("The record as written", "<details><summary>every part, as JSON</summary><pre>"
                     + e("\n".join(json.dumps(x, default=str, sort_keys=True, indent=1) for x in parts))
                     + "</pre></details>", "case_raw"))
-    return layout("/trades", f"Case file: {symbol}", "".join(out), feed, now)
+    return out
 
 
 def _num(v: Optional[float]) -> str:
@@ -1513,6 +1347,8 @@ def action_preview(src: views.Sources, action: str, params: dict, form: Optional
             f'<form method="post" action="/action/confirm" class="act">{hidden}'
             '<button type="submit" class="go">Approve the restart</button></form>' + expiry), "action_restart")
         return layout("/action", "Action", body, feed, now)
+    if action == "dismiss":
+        return _dismiss_preview(feed, value, hidden, expiry, now)
     if action in actions.NOTE_ACTIONS:
         return _investigate_preview(src, feed, action, value, hidden, expiry, now)
     if action == "deploy":
@@ -1585,6 +1421,22 @@ def _deploy_preview(src: views.Sources, feed: dict, report_id: str, commit: str,
         + "</dl>" + _high_risk_inputs(hidden, actions.DEPLOY, "Deploy this fix") + expiry)
     body = (f'<section class="card highrisk"><h2>HIGH RISK: deploy {e(fx.get("branch"))}</h2>'
             f'{qmark("action_high_risk")}{panel}</section>')
+    return layout("/action", "Action", body, feed, now)
+
+
+def _dismiss_preview(feed: dict, incident: str, hidden: str, expiry: str, now: datetime) -> str:
+    """Dismiss one red Inbox item (the overhaul, decision 2): low risk, no code.
+    The fixer records it; the Inbox then shows the item as one grey line."""
+    item = next((i for i in dg.status(feed, now).red if i.key == incident), None)
+    what = item.text if item else "This item is no longer red on the Inbox; dismissing it changes nothing."
+    body = card("Dismiss", (
+        f"<dl class='facts'><dt>Item</dt><dd>{e(what)}</dd>"
+        "<dt>What it does</dt><dd>The item leaves the red list and shows as a grey line saying you dismissed it. "
+        "Nothing else changes: no program, order, limit or account is touched.</dd>"
+        "<dt>If it happens again</dt><dd>The same problem on another day shows red again.</dd></dl>"
+        f'<form method="post" action="/action/confirm" class="act">{hidden}'
+        f'<label>A note (optional)<textarea name="reason" rows="2" maxlength="{investigations.NOTE_MAX}"></textarea>'
+        '</label><button type="submit" class="go">Dismiss</button></form>' + expiry), "action_dismiss")
     return layout("/action", "Action", body, feed, now)
 
 
@@ -1815,7 +1667,7 @@ def _et(stamp: str) -> str:
 
 
 _OUTCOME = {"refused": "b-bad", "restarted": "b-good", "started": "b-good", "sent": "b-good", "done": "b-good",
-            "failed": "b-bad", "waiting": "b-warn", "expired": "b-bad"}
+            "failed": "b-bad", "waiting": "b-warn", "expired": "b-bad", "dismissed": "b-na"}
 
 
 def actions_page(src: views.Sources, q: dict, now: datetime) -> str:
@@ -1923,13 +1775,17 @@ def whoami_text(who: Any) -> str:
             f"pinned owner: {who.owner or 'not set'}\n")
 
 
+def trades_page(src: views.Sources, q: dict, now: datetime) -> str:
+    return scrub(trades_tab.page(src, q, now))
+
+
 def today_page(src: views.Sources, q: dict, now: datetime) -> str:
     """The Today tab (the overhaul's stage 1), scrubbed like every page."""
     return scrub(today.page(src, q, now))
 
 
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
-    "/": today_page, "/inbox": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/case": case, "/returns": returns,
+    "/": today_page, "/inbox": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades_page, "/case": lambda src, q, now: scrub(case(src, q, now)), "/returns": returns,
     "/momentum": momentum, "/learning": learning, "/health": health, "/more": more, "/controls": controls,
     "/actions": actions_page, "/investigation": investigation,
 }
