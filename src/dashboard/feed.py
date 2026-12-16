@@ -612,11 +612,11 @@ def selfheal_section(feed: dict, days: int = 14, paths: tuple[Path, ...] = (FIXE
 def actions_section(feed: dict, days: int = 2, path: Optional[Path] = None,
                     results: Optional[Path] = None) -> None:
     """What the fixer decided about the dashboard's requests (steps 5b-5c),
-    newest first: the Digest shows a refused high-risk request red and every
+    newest first: the Inbox shows a refused high-risk request red and every
     action taken grey. A missing log is no gap (no request yet). Never the
     code: the fixer does not write it. A request the fixer STARTED carries
     the executor's result when there is one (``exit``, ``finished_at`` and
-    the output's last line): a non-zero exit is red on the Digest, once, as
+    the output's last line): a non-zero exit is red on the Inbox, once, as
     the request that did not go through, never also as a stopped program
     (human ruling 2026-12-15)."""
     from dashboard.actions import AUDIT, RESULTS, read_audit, read_result
@@ -701,7 +701,7 @@ def ruling_subjects(since: date) -> list[str]:
 
 
 def letter_section(feed: dict, directory: Path, now: datetime, *, send: bool) -> None:
-    """The week's letter for the Digest, sent to #reports once after
+    """The week's letter for Today, sent to #reports once after
     Friday's close. Not sent while a section it reads failed (the next run
     retries), nor by a hand run into another directory."""
     from lab.account import corrected

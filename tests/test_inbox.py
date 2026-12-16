@@ -68,6 +68,29 @@ def test_the_inbox_speaks_no_code():
     assert plain.code_speak(html) == [], plain.code_speak(html)
 
 
+def test_the_grey_notes_speak_no_code():
+    """The notes the real feed carried on 2026-12-16: a finished install from the phone (two commit ids
+    and an ET time), plus a self-repair, a waiting request and a section that failed to load."""
+    feed = _feed()
+    feed["actions"] = [
+        {"at": _at(30), "id": "c" * 32, "action": "deploy", "target": "fix/0b37c83b2c63 at bdb5b720bbac",
+         "outcome": "started", "why": "approved", "result": {"exit": 0, "last": "deployed"}},
+        {"at": _at(25), "id": "d" * 32, "action": "deploy", "target": "fix/1234567890ab at bdb5b720bbac",
+         "outcome": "waiting", "why": "outside the window"}]
+    feed["selfheal"] = [{"at": _at(15), "outcome": "fixed", "text": "agentic-weekly.service restarted"}]
+    feed["errors"] = ["board_section: KeyError 'x'"]
+    feed["github"] = {"behind": 2}
+    html = _page(feed)
+    assert plain.code_speak(html) == [], plain.code_speak(html)
+    assert "Your request to install a fix went through (today 12:30 PM)." in html
+    assert "Your request to install a fix is waiting for its time window" in html
+    assert "A program that had stopped was restarted and is running again." in html
+    assert "Part of the dashboard&#x27;s data failed to load" in html
+    # a note with no plain version that reads as code sits under Details, never on the page itself
+    odd = inbox._note(dg.Item("unit agentic-x.service at 19:25 ET", "/health"))
+    assert "A small note; nothing to do." in odd and plain.code_speak(odd) == []
+
+
 def test_the_inbox_on_the_fixture_site_speaks_no_code(server):
     status, html = _get(server, "/inbox")
     assert status == 200 and ">Inbox</h1>" in html
@@ -109,7 +132,7 @@ def test_a_dismissal_in_the_fixers_log_clears_at_once(monkeypatch, tmp_path):
     monkeypatch.setattr(actions, "AUDIT", log)
     html = _page()
     assert "The company-filings feed missed data" not in html.split('class="card fold"', 1)[0]
-    assert "you dismissed 1 item" in html
+    assert "You dismissed 1 item" in html
     assert "8 things to review" in html
     # the count the tab bar and Today show is the same number
     assert len(dg.live_status(_feed(), NOW).red) == 8
@@ -168,12 +191,7 @@ def test_an_investigators_summary_with_code_stays_under_details(monkeypatch, tmp
 def test_nothing_red_says_so():
     html = _page({"written_at": NOW.isoformat(), "alerts": [], "kill": [], "units": {}, "actions": []})
     assert "Nothing needs you." in html and "Nothing to review" in html
-    assert "Fixed itself" in html and "Notes" in html and 'href="/digest"' in html
-
-
-def test_the_old_digest_lives_on_at_its_own_address(server):
-    status, html = _get(server, "/digest")
-    assert status == 200 and "Where the money stands" in html
+    assert "Fixed itself" in html and "Notes" in html
 
 
 def test_the_recommended_button_is_the_blue_one():

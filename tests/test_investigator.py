@@ -340,14 +340,24 @@ def test_a_vanished_item_costs_nothing_and_a_spent_day_is_reported(paths):
 
 # -- the dashboard and the fixer -----------------------------------------------------------------
 
+def _inbox_card(item, report=None, fix=None, waiting=False):
+    from dashboard import inbox
+
+    card = inbox.card_for(item, NOW)
+    inbox.with_report(card, report, fix, waiting)
+    inbox.buttons(card, item, report, fix, waiting)
+    return inbox._card_html(card, item, NOW)
+
+
 def test_the_inbox_item_offers_investigate_then_shows_the_diagnosis():
     item = dg.Item("agentic-weekly.service failed (exit-code)", "/health", key=KEY)
-    assert f"do=investigate&amp;incident={KEY}" in pages._inbox_item(item, {}, set())
-    assert "Investigating" in pages._inbox_item(item, {}, {KEY})
+    assert f"do=investigate&amp;incident={KEY}" in _inbox_card(item)
+    assert "The investigator is looking into it" in _inbox_card(item, waiting=True)
+    assert "do=investigate" not in _inbox_card(item, waiting=True)
     report = {"id": "e" * 32, "summary": "<b>timeout</b>"}
-    html = pages._inbox_item(item, {KEY: report}, set())
-    assert f"/investigation?id={'e' * 32}" in html and "&lt;b&gt;timeout" in html and "<b>timeout" not in html
-    assert "Investigate" not in pages._inbox_item(dg.Item("3 more", "/"), {}, set())
+    html = _inbox_card(item, report)
+    assert f"/investigation?id={'e' * 32}" in html and "<b>timeout" not in html and "Read the report" in html
+    assert "Investigate" not in _inbox_card(dg.Item("3 more", "/"))
 
 
 def test_the_report_page_escapes_the_model_text(tmp_path, monkeypatch):
@@ -676,7 +686,8 @@ def test_the_report_page_shows_the_fix_escaped(tmp_path, monkeypatch):
     listing = pages.investigation(src, {}, NOW)
     assert "$0.60" in listing and "fix proposed, the tests passed" in listing
     item = dg.Item("agentic-weekly.service failed (exit-code)", "/health", key=KEY)
-    assert "fix proposed" in pages._inbox_item(item, {KEY: {"id": rid, "summary": "s"}}, set())
+    card = _inbox_card(item, {"id": rid, "summary": "s"}, investigations.read_fix(rid))
+    assert "cannot be installed from the phone" in card and "do=deploy" not in card
 
 
 def test_the_suite_unit_holds_untrusted_code():

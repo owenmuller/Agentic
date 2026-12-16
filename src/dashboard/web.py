@@ -8,7 +8,10 @@ nothing). The one POST route, ``/action/confirm`` (human rulings
 2026-12-10, items 7-9; steps 5b-5c), writes one signed request file into the
 queue and executes NOTHING: the fixer, a separate user, re-checks it and
 acts. Every other method is 405; no file is served by path; query
-parameters are whitelisted by name and shape.
+parameters are whitelisted by name and shape. Settings (stage 5) keeps its
+three choices in one cookie in the browser (``dashboard.prefs``): a GET of
+``/settings`` with a whitelisted choice sets it, and the server writes
+nothing. The old Digest's address redirects to the Inbox.
 
 A POST is accepted only from the pinned owner through the Unix socket (the
 Tailscale identity, ``dashboard.identity``), from the dashboard's own page
@@ -33,7 +36,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, urlsplit
 
-from dashboard import actions, identity, investigations, pages, shell, views
+from dashboard import actions, identity, investigations, pages, prefs, shell, views
 
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 #: the live-update probe: when the feed was written, and the red count
@@ -42,6 +45,10 @@ API_DIGEST = "/api/digest"
 WHOAMI = "/whoami"
 #: an action's preview (GET, renders only) and its confirmation (the one POST)
 PREVIEW, CONFIRM = "/action", "/action/confirm"
+#: Settings (stage 5): a GET there with a choice sets the browser's preference cookie
+SETTINGS = "/settings"
+#: retired addresses, answered with a permanent redirect (the old Digest's parts moved, stage 5)
+MOVED = {"/digest": "/inbox"}
 MAX_FORM_BYTES = 8192
 #: query parameters a page may receive, and the shape each must have
 PARAMS = {
@@ -69,6 +76,8 @@ PARAMS = {
     # step 6c: a proposed fix (its report id) and the exact commit to deploy
     "fix": investigations.ID_RE,
     "commit": actions.SHA_RE,
+    # stage 5: Settings' appearance (account and range reuse "acct" and "range")
+    "look": re.compile(r"^(auto|light|dark)$"),
 }
 #: the time a page is rendered at (tests pin it)
 CLOCK = lambda: datetime.now(timezone.utc)  # noqa: E731
@@ -151,6 +160,18 @@ class Handler(BaseHTTPRequestHandler):
         value = morsel.value if morsel else ""
         return value if actions.SESSION_RE.match(value) else None
 
+    def _prefs(self) -> prefs.Prefs:
+        """Settings, from the browser's own cookie (stage 5); the defaults
+        when there is none or it is not three whitelisted words."""
+        if getattr(self, "_chosen", None) is not None:
+            return self._chosen
+        try:
+            jar = SimpleCookie(self.headers.get("Cookie") or "")
+        except CookieError:
+            return prefs.Prefs()
+        morsel = jar.get(prefs.COOKIE)
+        return prefs.parse(morsel.value if morsel else "")
+
     @staticmethod
     def _cookie(session: str) -> dict:
         return {"Set-Cookie": f"{actions.SESSION_COOKIE}={session}; Path=/; Secure; HttpOnly; SameSite=Strict; "
@@ -158,6 +179,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status: int, body: bytes, content_type: str = "text/html; charset=utf-8",
               head: bool = False, extra: Optional[dict] = None) -> None:
+        if content_type.startswith("text/html") and body.startswith(b"<!DOCTYPE html>"):
+            body = prefs.apply_look(body.decode("utf-8"), self._prefs().look).encode("utf-8")
         self.send_response(status)
         for k, v in {**HEADERS, **(extra or {})}.items():
             self.send_header(k, v)
@@ -193,17 +216,29 @@ class Handler(BaseHTTPRequestHandler):
             kind, make = shell.STATIC[parts.path]
             self._send(200, make(), kind, head, extra={"Cache-Control": "max-age=86400"})
             return
+        if parts.path in MOVED:
+            self._send(301, b"", "text/plain; charset=utf-8", head, extra={"Location": MOVED[parts.path]})
+            return
         page = pages.PAGES.get(parts.path)
         if page is None:
             self._send(404, b"not found", "text/plain; charset=utf-8", head)
             return
+        q = clean_query(parts.query)
+        mine, extra = self._prefs(), {}
+        if parts.path == SETTINGS:
+            # a tap on a choice: the browser keeps it; the server writes nothing
+            chosen = prefs.choose(mine, q)
+            if chosen != mine:
+                extra = {"Set-Cookie": prefs.cookie(chosen)}
+                self._chosen = mine = chosen
+        q["_prefs"] = mine                       # never from the address: "_prefs" is no parameter name
         try:
-            html = page(self.sources, clean_query(parts.query), CLOCK())
+            html = page(self.sources, q, CLOCK())
         except Exception:  # noqa: BLE001 - one page's failure is that page's 500, never a crash
             traceback.print_exc(file=sys.stderr)
             self._send(500, b"this page failed; the error is in the unit's journal", "text/plain; charset=utf-8", head)
             return
-        self._send(200, html.encode("utf-8"), head=head)
+        self._send(200, html.encode("utf-8"), head=head, extra=extra)
 
     # -- the action preview (GET: renders, changes nothing) ------------------------------------
 

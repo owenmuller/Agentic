@@ -40,6 +40,7 @@ from lab import scoreboard as board_mod
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py", "digest.py", "explain.py", "experiments.py", "letter.py",
+               "more.py", "prefs.py",
                "plain.py", "shell.py", "today.py", "trades_tab.py", "rewrite.py",
                "identity.py", "actions.py")
 
@@ -261,9 +262,9 @@ def test_head_is_answered_without_a_body(server):
 
 
 def test_only_the_pages_exist_and_one_post_route():
-    assert set(pages.PAGES) == {"/", "/inbox", "/digest", "/guide", "/experiments", "/home", "/report-card", "/plan", "/trades", "/case",
+    assert set(pages.PAGES) == {"/", "/inbox", "/guide", "/experiments", "/home", "/report-card", "/plan", "/trades", "/case",
                                 "/returns", "/momentum", "/learning", "/health", "/more", "/controls", "/actions",
-                                "/investigation"}
+                                "/investigation", "/settings"}
     for name in ("do_PUT", "do_PATCH", "do_DELETE", "do_OPTIONS", "do_TRACE", "do_CONNECT"):
         assert getattr(web.Handler, name) is web.Handler._refuse
     assert (web.PREVIEW, web.CONFIRM) == ("/action", "/action/confirm")
@@ -526,54 +527,62 @@ def test_momentum_holdings_come_from_the_audit_log_as_written(tmp_path, monkeypa
     assert h["symbol"] == "TGT" and h["quantity"] == 6 and h["cost"] == 580 and h["value"] == pytest.approx(660)
 
 
-# -- the Digest (the landing page) ----------------------------------------------------------
+# -- the old Digest's parts, in their new homes (the overhaul, stage 5) -----------------------
 
-def _digest_body(html: str) -> str:
-    return html.split('<div class="digest">', 1)[1].split("<script>", 1)[0]
+def test_the_old_digest_address_moves_to_the_inbox(server):
+    import http.client
+
+    port = int(server.rsplit(":", 1)[1])
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    conn.request("GET", "/digest")
+    response = conn.getresponse()
+    assert response.status == 301 and response.getheader("Location") == "/inbox"
+    assert "/digest" not in pages.PAGES and all(href != "/digest" for href, _ in pages.NAV)
 
 
-def test_the_digest_is_the_landing_page_in_plain_words(server, site):
+def test_today_tells_the_ai_traders_session_and_the_next_one(server, site):
+    from dashboard import plain
+
     sources, feed = site
     pinned = datetime(DAYS[-1].year, DAYS[-1].month, DAYS[-1].day, 18, 55, tzinfo=timezone.utc)
     sources.feed_path.write_text(json.dumps(dict(feed, written_at=pinned.isoformat()), default=str), encoding="utf-8")
-    status, html = _get(server, "/digest")
-    assert status == 200 and "<title>Digest" in html
-    body = _digest_body(html)
-    # 1. status: the #urgent card and the data gap of the last 24 hours, each linked to its detail
-    assert "2 things need you" in body
-    assert "Live mirror: bought XLE" in body and 'href="/health?channel=urgent"' in body
-    assert "Data gap (main): Data gap: quotes" in body and 'href="/health?channel=data"' in body
-    # 2. three tiles, 3. today, 4. tomorrow, 5. report card, 6. one chart, 7. lesson
-    assert body.count('<a class="dtile') == 3 and "Live account (Robinhood)" in body
-    assert body.count('class="spark"') == 3
-    assert "No trades: nothing set up. The plan watched 2 setups; none led to a trade." in body
-    assert "The next session's plan is written at 18:30 ET." in body
-    assert "Beat SPY" in body and "Judge these quarterly" in body
-    assert "-0.10 per unit of risk" in body
-    assert body.count('class="plot"') == 1 and "Growth of 100" in body
-    assert "Nothing new yet." in body
-    for href in ("/trades", "/plan", "/report-card", "/returns", "/learning"):
-        assert f'href="{href}"' in body
+    status, html = _get(server, "/?acct=ai")
+    assert status == 200 and "Step by step" in html
+    assert "<ul class=\"card tl\">" in html and "No trades: nothing set up" not in html     # the Today card says it once
+    assert "The plan for the next session is written at 3:30 PM the evening before." in html
+    assert plain.code_speak(html) == []
+    # the live account's view keeps to the live account
+    _, live = _get(server, "/?acct=live")
+    assert "Step by step" not in live and "Next session" not in live
 
 
-def test_the_digest_never_says_r(server):
-    import re
+def test_today_all_shows_growth_since_each_start_and_the_week_so_far(server, site):
+    from dashboard import plain
 
-    _, html = _get(server, "/digest")
-    text = re.sub(r"<[^>]+>", " ", _digest_body(html))
-    assert not re.search(r"\d\s?R\b", text), re.search(r".{40}\d\s?R\b.{20}", text)
+    _, html = _get(server, "/?acct=all")
+    assert "Growth since each started" in html and html.count('class="plot"') == 1
+    assert '<i class="sw sp"></i>S&amp;P 500' in html
+    assert "This week so far" in html and "It closed no trades." in html
+    assert html.index("This week so far") > html.index("Growth since each started")
+    assert plain.code_speak(html) == []
+    sources, feed = site
+    feed = dict(feed, letter=dict(feed["letter"], final=True, sent=True))
+    sources.feed_path.write_text(json.dumps(feed, default=str), encoding="utf-8")
+    _, html = _get(server, "/?acct=all")
+    assert "This week&#x27;s letter" in html and "This week so far" not in html
+    assert html.index("This week&#x27;s letter") < html.index("Since each started")
+    _, ai = _get(server, "/?acct=ai")                       # the finished letter leads every account's view
+    assert "This week&#x27;s letter" in ai
+
+
+def test_progress_carries_this_weeks_lesson(server):
+    _, html = _get(server, "/report-card")
+    assert "This week&#x27;s lesson" in html and "Nothing new this week." in html and 'href="/learning"' in html
+
+
+def test_the_moved_parts_never_say_r():
     assert dg.plain("mean +0.84R over 3, -1.00 R once") == "mean +0.84 per unit of risk over 3, -1.00 per unit of risk once"
-
-
-def test_the_digest_tiles_are_the_home_rows():
-    feed = {"home": [{"key": "ai", "today": 0.01, "since": -0.03, "today_spy": 0.002, "since_spy": -0.06,
-                      "start": "2026-10-13"},
-                     {"key": "live", "today": 0.0, "since": -0.07, "start": "2026-11-05"}],
-            "series": {"live_close": {"2026-12-08": 970.0, "2026-12-09": 976.6}}}
-    live, ai, spy = dg.tiles(feed)
-    assert (live["value"], live["today"], live["since"], live["start"]) == (976.6, 0.0, -0.07, "2026-11-05")
-    assert (ai["today"], ai["since"]) == (0.01, -0.03)
-    assert (spy["today"], spy["since"], spy["start"]) == (0.002, -0.06, "2026-10-13")
+    assert dg._result({"r": 0.5}) == "made 50¢ per $1 risked" and dg._result({"pnl": -12.5}) == "lost $12.50"
 
 
 def _now() -> datetime:
@@ -689,11 +698,11 @@ def test_each_account_joins_the_spy_line_at_its_own_start():
               "live_index": {x.isoformat(): 1000.0 * (1 + 0.02 * i) for i, x in enumerate(d[4:10])}}
     lines, marks = dg.chart(series)
     by = {label: pts for label, _, pts in lines}
-    assert by["SPY"][d[0]] == 100.0 and by["AI trader (paper)"][d[0]] == pytest.approx(100.0)
+    assert by["S&P 500"][d[0]] == 100.0 and by["AI trader"][d[0]] == pytest.approx(100.0)
     # the live account starts ON the SPY line at its own first day, not at 100
-    assert by["Live account"][d[4]] == pytest.approx(by["SPY"][d[4]]) == pytest.approx(104.0)
+    assert by["Live account"][d[4]] == pytest.approx(by["S&P 500"][d[4]]) == pytest.approx(104.0)
     # so the gap at the end is its return relative to SPY since its start
-    assert by["Live account"][d[9]] / by["SPY"][d[9]] == pytest.approx((1.10 / 1.0) / (1.09 / 1.04))
+    assert by["Live account"][d[9]] / by["S&P 500"][d[9]] == pytest.approx((1.10 / 1.0) / (1.09 / 1.04))
     assert [(m[1], round(m[2], 6), m[3]) for m in marks] == [(d[4], 104.0, f"Live {d[4]:%b} {d[4].day}"),
                                                          (d[0], 100.0, f"AI trader {d[0]:%b} {d[0].day}")]
     html = svg.line_chart("g", lines, fmt="index", marks=marks)
@@ -726,35 +735,24 @@ def test_tomorrow_reads_the_evening_draft_in_words():
     tm = dg.tomorrow({"2026-12-09": {"for_session": "2026-12-09"}, "2026-12-10": draft}, date(2026, 12, 9))
     assert tm["regime"] == "For Thursday, the plan expects a falling market, with investors cautious."
     assert tm["count"] == 4 and tm["scenarios"] == [
-        "If LLY opens flat: buy shares if it dips to its 20-day average and turns back up.",
-        "If QQQ opens lower: buy a put (a bet it falls) if it breaks below its first-15-minutes low.",
-        "SPY: buy the fund if it breaks above yesterday's high and quickly turns back.",
+        "If Eli Lilly opens flat: buy shares if it dips to its 20-day average and turns back up.",
+        "If the Nasdaq 100 fund opens lower: buy a put (a bet it falls) if it breaks below its first-15-minutes low.",
+        "The S&P 500 fund: buy the fund if it breaks above yesterday's high and quickly turns back.",
     ]
     assert dg.tomorrow({"2026-12-09": {"for_session": "2026-12-09"}}, date(2026, 12, 9)) is None
-
-
-def test_the_report_card_reads_in_plain_words():
-    feed = {"goals": [{"account": "AI trader (paper)", "label": "month to date", "start": "2026-12-01", "goals": [
-        {"name": "return vs SPY", "met": False, "value": "-0.22 pts (-1.24% vs SPY -1.03%)"},
-        {"name": "mean R", "met": False, "value": "-0.04R over 8 closed (goal above +0.2R)"},
-        {"name": "chasing", "met": True, "value": "0% (0 of 5 entries over 1x ATR; goal under 10%)"},
-        {"name": "rule breaches", "met": True, "value": "0 (5 entries checked)"},
-        {"name": "max drawdown", "met": True, "value": "3.27% (goal under 8%)"}]},
-        {"account": "Live mirror", "label": "month to date", "goals": [
-            {"name": "return vs SPY", "met": True}, {"name": "mean R", "met": False}, {"name": "chasing", "met": None}]},
-        {"account": "AI trader (paper)", "label": "November 2026", "goals": []}]}
-    rc = dg.report_card(feed)
-    assert [(g["name"], g["value"]) for g in rc["goals"]] == [
-        ("Beat SPY", "-0.22 points"), ("Average result above +0.2 per unit of risk", "-0.04 per unit of risk over 8 trades"),
-        ("Chased under 10% of entries", "0%"), ("No rule broken", "0"), ("Worst drop under 8%", "3.27%")]
-    assert rc["live"] == "Live account: 1 of 2 goals met this month."
+    # a planned entry time reads in Pacific; a code-worded catalyst reads as "its scheduled event"
+    s = {"symbol": "NVDA", "setup": "catalyst_positioning", "instrument": "call", "entry_time": "10:00",
+         "catalyst": "earnings_release"}
+    assert dg.scenario_sentence(s, None, date(2026, 12, 10)) == (
+        "Nvidia: buy a call (a bet it rises) ahead of its scheduled event, at 7:00 AM.")
 
 
 def test_this_weeks_lesson_is_new_or_nothing():
     today = date(2026, 12, 9)
     cell = {"kind": "decline", "key": [["instrument", "stock"], ["source", "form_8k"]], "n": 84, "mean": -4.5}
     assert dg.lesson({"new_this_week": [cell]}, today) == (
-        "Ideas the research passed on in stocks and from form 8k went on to trail SPY by 4.5 points on average "
+        "Ideas the research passed on in stocks and from a company filing went on to trail the S&P 500 by 4.5 points "
+        "on average "
         "(84 cases): passing on them was right.")
     assert dg.lesson({"playbook": [{"lesson": "Skip calls bought after a gap up (+0.3R)", "promoted": "2026-12-08"}],
                       "new_this_week": [cell]}, today) == "New lesson: Skip calls bought after a gap up (+0.3 per unit of risk)"
@@ -777,26 +775,31 @@ def test_new_patterns_are_those_not_flagged_a_week_ago():
 
 
 def test_the_timeline_tells_the_session_in_order_with_green_and_red_only_for_results(site):
+    from dashboard import plain
+
     sources, _ = site
     paper, live = sources.ledger("ai-trader"), sources.ledger("live-mirror")
     rows = views.trades(paper, live)
     days = {p.day: p for p in views.plan_days(paper, sources.drafts(), {})}
-    # the plan day: the evening draft, the morning update with its call, a setup that expired
+    # the plan day: the evening draft, the morning update with its call, a setup that was never reached;
+    # times in Pacific
     events = dg.timeline(rows, days[DAYS[-1]], live, DAYS[-1])
     assert [(ev.when, ev.text, ev.tone) for ev in events] == [
-        (f"{DAYS[-2]:%a} 18:00", "The evening plan drafted 1 scenario.", "flat"),
-        ("09:00", "Morning update: expects a falling market, investors cautious; 2 setups armed.", "flat"),
-        ("13:00", "The LLY pullback expired without firing.", "flat")]
+        (f"{DAYS[-2]:%a} 3:00 PM", "The evening before, the AI drafted 1 possible trade.", "flat"),
+        ("6:00 AM", "Morning update: market falling, investors cautious; watching 2 setups.", "flat"),
+        ("10:00 AM", "Eli Lilly: the planned setup (dip in an uptrend) was never reached.", "flat")]
     # the entry day: bought, and the live account's skip at its own time
     opened = dg.timeline(rows, None, live, DAYS[30])
     assert [(ev.when, ev.text) for ev in opened] == [
-        ("10:00", "Bought the XLE fund, on a break out of its opening range. Why: energy breakout."),
-        ("10:00", "The live account did not copy XLE: the copy would have been more than 5 minutes late.")]
-    # the exit day: green for a win, per unit of risk, never "R"
+        ("7:00 AM", "Bought the Energy stocks fund: broke above the opening range. Why: energy breakout."),
+        ("7:00 AM", "The live account did not copy it: the copy would have been more than 5 minutes late.")]
+    # the exit day: green for a win, per $1 risked, never "R"
     closed = dg.timeline(rows, None, live, DAYS[31])
     assert [(ev.text, ev.tone) for ev in closed] == [
-        (f"The XLE fund (bought {DAYS[30]:%a %b} {DAYS[30].day}) closed at its profit target: "
-         "+0.50 per unit of risk.", "up")]
+        (f"The Energy stocks fund (bought {DAYS[30]:%b} {DAYS[30].day}) reached its profit target: "
+         "made 50¢ per $1 risked.", "up")]
+    for ev in events + opened + closed:
+        assert plain.code_speak(ev.text) == [], ev.text
 
 
 def test_the_timeline_keeps_the_newest_count_and_says_how_many_more(site):
@@ -807,7 +810,7 @@ def test_the_timeline_keeps_the_newest_count_and_says_how_many_more(site):
                                             for i in range(20)])
     events = dg.timeline([], plan_day, [], day)
     assert len(events) == dg.TIMELINE_SHOWN
-    assert events[-1].text == f"And {20 - dg.TIMELINE_SHOWN + 1} more on the Plan and Trades tabs."
+    assert events[-1].text == f"And {20 - dg.TIMELINE_SHOWN + 1} more on the Trades tab."
 
 
 def test_a_flat_figure_reads_unsigned():
@@ -833,17 +836,8 @@ def test_sparklines_and_rings_carry_their_sign_and_their_share():
     assert ".ringarc.good{stroke:var(--good)}" in pages.CSS
 
 
-def test_the_digest_rings_show_goals_met_and_the_nearest_decisions(server):
-    _, html = _get(server, "/digest")
-    body = _digest_body(html)
-    assert 'aria-label="1 of 2 goals met"' in body and ">1/2<" in body
-    # the fund book is due ahead; the wider-stops card has no due date
-    assert "Fund ideas against single names: 35% of the way" in body and ">35%<" in body
-    assert body.count('<svg class="ring"') == 2
-
-
 def test_the_phone_has_a_bottom_nav_with_the_red_count_and_more_holds_the_rest(server):
-    _, html = _get(server, "/digest")
+    _, html = _get(server, "/home")
     nav = html.split('<nav class="bottom"', 1)[1].split("</nav>", 1)[0]
     assert [label for _, label, _ in pages.PHONE_NAV] == ["Today", "Trades", "Progress", "Inbox", "More"]
     for href, label, _ in pages.PHONE_NAV:
@@ -851,10 +845,14 @@ def test_the_phone_has_a_bottom_nav_with_the_red_count_and_more_holds_the_rest(s
     assert '<span class="n" aria-label="2 need you">2</span>' in nav
     _, more = _get(server, "/more")
     for href, label in pages.MORE:
-        assert f'href="{href}"><b>{label}</b>' in more
-    assert {label for _, label in pages.MORE} == {"Digest", "Guide", "Experiments", "Home", "Plan", "Returns", "Momentum",
+        assert f'href="{href}"' in more and f"<b>{label}</b>" in more
+    assert {label for _, label in pages.MORE} == {"Guide", "Experiments", "Overview", "Plan", "Returns", "Momentum",
                                                   "Learning", "Health", "Controls", "Actions",
-                                                  "Investigations"}
+                                                  "Investigations", "Settings"}
+    # the More page lists exactly those, each with its plain line (stage 5)
+    from dashboard import more as more_tab
+
+    assert {href for href, *_ in more_tab.ROWS} == {href for href, _ in pages.MORE}
     # every page with a route is reachable from the phone: the bottom nav or More
     # (a case file opens from Trades; /whoami and /action are not pages to browse to)
     reachable = {href for href, _, _ in pages.PHONE_NAV} | {href for href, _ in pages.MORE}
@@ -923,8 +921,8 @@ def test_every_help_text_is_two_or_three_plain_sentences_saying_what_good_looks_
         sentences = [s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z'])", text.strip()) if s]
         assert 2 <= len(sentences) <= 3, (key, len(sentences))
         assert "good looks like" in text.lower(), key
-    # the Digest's own help never says "R" (the Digest speaks in units of risk)
-    for key in (k for k in explain.HELP if k.startswith("digest_")):
+    # the overhauled tabs' help never says "R" (it reads "per $1 risked")
+    for key in (k for k in explain.HELP if k.startswith(("today_", "progress_", "inbox_", "more_", "settings_"))):
         assert not re.search(r"\bR\b", explain.HELP[key]), key
 
 
@@ -952,20 +950,6 @@ def test_the_experiments_page_shows_each_card_with_its_bar_and_the_closed_verdic
     assert "Fund ideas against single names" in html and "session 7 of 20, about Dec 30" in html
     assert 'aria-valuenow="35"' in html and 'class="full"' in html and "Waiting for your ruling." in html
     assert "Closed, with their verdicts" in html and "Ended flat." in html
-
-
-def test_the_digest_shows_the_week_so_far_and_leads_with_the_finished_letter(server, site):
-    _, html = _get(server, "/digest")
-    body = _digest_body(html)
-    assert "This week so far" in body and "It closed no trades." in body
-    assert body.index("This week so far") > body.index("Nothing new yet.")
-    sources, feed = site
-    feed = dict(feed, letter=dict(feed["letter"], final=True, sent=True))
-    sources.feed_path.write_text(json.dumps(feed, default=str), encoding="utf-8")
-    _, html = _get(server, "/digest")
-    body = _digest_body(html)
-    assert "Friday letter" in body and "sent to #reports" in body
-    assert body.index("Friday letter") < body.index("Since each start, against SPY")
 
 
 # -- the experiments' progress ----------------------------------------------------------------
@@ -1085,8 +1069,8 @@ def test_the_letter_is_at_most_five_plain_sentences_from_the_weeks_facts():
     lt = _letter()
     assert lt["final"] is True and lt["week"] == "2026-12-07" and len(lt["sentences"]) <= letter_mod.MAX_SENTENCES
     text = " ".join(lt["sentences"])
-    assert text.startswith("This week the AI trader (paper) +") and "against SPY's" in text
-    assert "It closed 3 trades (2 won), averaging" in text
+    assert text.startswith("This week the AI trader (paper) +") and "against the S&P 500's" in text
+    assert "It closed 3 trades (2 won), averaging a gain of 67% of what each risked" in text
     assert "What changed: 1 ruling: wide quotes are one card a day." in text
     assert letter_mod.ruling_topics(["Ruling 2026-12-08: first (with a note); x", "Rulings 2026-12-09 (night): second one (cut"]) == ["second one", "first"]
     assert "Next decision: Fund ideas against single names (session 8 of 20, about Dec 30)." in text

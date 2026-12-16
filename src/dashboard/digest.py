@@ -1,12 +1,13 @@
-"""The Digest: the landing page's content in plain English, readable on a
-phone in 30 seconds.
+"""What the old Digest computed, now read by the overhauled tabs: the red
+items (``status``, the Inbox's and the investigator's), the session's
+timeline and the next session's plan (Today), the chart since each start
+and the weekly letter's lesson (Today and Progress).
 
 Pure functions over what the other pages already read: the feed, the AI
 trader's and the live mirror's ledgers, and the evening drafts. No model
 call and no new source: every sentence is a template filled from the
-record. The digest never says "R": a trade's result reads "per unit of risk"
-(``plain`` rewrites any figure that slips through, including model-worded
-lesson text).
+record, never "R" (``plain`` rewrites any figure that slips through,
+including model-worded lesson text).
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
-from dashboard import actions, investigations, views
+from dashboard import actions, investigations, plain as words, views
 
 #: a switch is NEAR once the equity has used three quarters of its room:
 #: within a quarter of the switch's own span of the level where it trips
@@ -40,6 +41,22 @@ class Item:
     facts: tuple = field(default=(), compare=False)
     #: a grey note's fold on the Inbox (stage 4): "fixed" for what fixed itself, else a note
     group: str = ""
+    #: the same note in plain words, for the Inbox (the overhaul's language rules); empty: ``text`` is plain
+    simple: str = ""
+
+
+#: a dashboard request in words, for the Inbox's grey notes
+ASKED = {"restart": "restart a stopped program", "halt": "pause an account", "resume": "resume an account",
+         "deploy": "install a fix", "install": "install a fix", "tighten": "tighten a limit",
+         "investigate": "ask the investigator", "reply": "reply to the investigator"}
+DONE = {"restarted": "went through", "started": "started", "waiting": "is waiting for its time window",
+        "expired": "expired before it could run"}
+
+
+def _asked(a: dict, outcome: str, when: datetime, now: datetime) -> str:
+    at = words.when(when, now)
+    return (f"Your request to {ASKED.get(str(a.get('action')), 'do something')} {outcome} "
+            f"({at[:1].lower() + at[1:]}).")
 
 
 _R = re.compile(r"([+\-−]?\d+(?:\.\d+)?)\s?R\b")
@@ -317,31 +334,36 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
             red.append(Item(f"Your dashboard request to {what} did not finish: started at "
                             f"{when.astimezone(views.NY):%H:%M} ET with no result", "/actions", key=key, facts=(a,)))
         elif a.get("outcome") == "started" and done is not None:
-            notes.append(Item(f"dashboard: {what} done at {when.astimezone(views.NY):%H:%M} ET", "/actions"))
+            notes.append(Item(f"dashboard: {what} done at {when.astimezone(views.NY):%H:%M} ET", "/actions",
+                              simple=_asked(a, "went through", when, now)))
         elif a.get("action") == "dismiss":
             continue     # a dismissal: counted once below, beside the items it cleared
         elif a.get("outcome") in ("restarted", "started", "waiting", "expired"):
             notes.append(Item(f"dashboard: {what} {a.get('outcome')} at {when.astimezone(views.NY):%H:%M} ET",
-                              "/actions"))
+                              "/actions", simple=_asked(a, DONE[str(a.get("outcome"))], when, now)))
     # step 6c: commits made on the server (a deploy or a tightening from the phone) that GitHub lacks
     behind = (feed.get("github") or {}).get("behind")
     if behind:
         notes.append(Item(f"GitHub behind by {_plural(int(behind), 'commit')} made on the server; the laptop's "
-                          "next session pulls them", "/actions", int(behind)))
+                          "next session pulls them", "/actions", int(behind),
+                          simple="Changes made from the phone are waiting for the laptop to copy them."))
     # grey notes
     for name, (cards, done) in sorted(fixed.items(), key=lambda kv: str(kv[1][1].get("at")), reverse=True):
         when = _at(done.get("at"))
         notes.append(Item(f"fixed itself: {name} data back at {when.astimezone(views.NY):%H:%M} ET"
                           + (f" after {_plural(len(cards), 'card')}" if len(cards) > 1 else ""),
-                          "/health?channel=data", group="fixed"))
+                          "/health?channel=data", group="fixed",
+                          simple=f"A data feed that had stopped came back ({words.when(when, now).lower()})."))
     for action in feed.get("selfheal") or []:          # T1-restart and T1-recheck, newest first
         when = _at(action.get("at"))
         if when is None or when <= since:
             continue
         if action.get("outcome") == "fixed":
-            notes.append(Item(f"fixed itself: {action.get('text')}", "/health", group="fixed"))
+            notes.append(Item(f"fixed itself: {action.get('text')}", "/health", group="fixed",
+                              simple="A program that had stopped was restarted and is running again."))
         elif action.get("outcome") == "refused":
-            notes.append(Item(f"self-healing: {action.get('text')}", "/health"))
+            notes.append(Item(f"self-healing: {action.get('text')}", "/health",
+                              simple="A program stopped and was not restarted on its own; see Health."))
     if wide:
         n = wide_quote_count(wide)
         notes.append(Item(f"wide quotes on {_plural(n, 'holding')}, handled by the rules", "/health?channel=data",
@@ -356,7 +378,8 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
     if test_gaps:
         notes.append(Item(_plural(test_gaps, "test-run data gap"), "/health?channel=data"))
     if test_urgent:
-        notes.append(Item(_plural(test_urgent, "test-run #urgent card"), "/health?channel=urgent"))
+        notes.append(Item(_plural(test_urgent, "test-run #urgent card"), "/health?channel=urgent",
+                          simple=_plural(test_urgent, "urgent alert") + " from test runs, nothing live"))
     failed = [a for a in recent if not a.get("delivered")]
     if failed:
         notes.append(Item(f"{_plural(len(failed), 'alert card')} failed to deliver", "/health?channel=failed"))
@@ -368,7 +391,8 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
         if age > (20 if feed.get("market_open") else 90):
             notes.append(Item(f"the dashboard's data is {age:.0f} minutes old", "/health"))
     for error in feed.get("errors") or []:
-        notes.append(Item(f"part of the dashboard's data failed to load ({str(error).split(':')[0]})", "/health"))
+        notes.append(Item(f"part of the dashboard's data failed to load ({str(error).split(':')[0]})", "/health",
+                          simple="Part of the dashboard's data failed to load; the rest is current."))
     # Dismiss (the overhaul, decision 2): an item the human dismissed leaves the red list for one grey
     # line. Its key carries its own day, so the same problem on another day is red again; a safety
     # stop is never dismissable (the fixer and the web refuse it), so it is never filtered here either.
@@ -417,39 +441,13 @@ def dismissed(feed: dict) -> set[str]:
             if a.get("action") == "dismiss" and a.get("outcome") == "dismissed"}
 
 
-# -- 2. tiles --------------------------------------------------------------------------------
-
-def _from(points: dict, start: Any) -> dict[date, float]:
-    """A feed series from ``start`` on (all of it when there is no start)."""
-    s = _dated(points)
-    try:
-        first = date.fromisoformat(str(start)[:10]) if start else None
-    except ValueError:
-        first = None
-    return {d: v for d, v in s.items() if first is None or d >= first}
-
-
-def tiles(feed: dict) -> list[dict]:
-    """Live account $ value with today and since start; the AI trader today
-    and since start; SPY today and since the AI trader's start. Each carries
-    its trend line since that start (``spark``): the live account's
-    time-weighted index (so a deposit is not a jump), the AI trader's equity,
-    SPY's closes."""
-    home = {h.get("key"): h for h in feed.get("home") or []}
-    live, ai = home.get("live") or {}, home.get("ai") or {}
-    series = feed.get("series") or {}
-    closes = series.get("live_close") or {}
-    value = float(closes[max(closes)]) if closes else None
-    return [
-        {"title": "Live account (Robinhood)", "value": value, "today": live.get("today"),
-         "since": live.get("since"), "start": live.get("start"), "href": "/returns",
-         "spark": _from(series.get("live_index"), live.get("start"))},
-        {"title": "AI trader (paper)", "value": None, "today": ai.get("today"), "since": ai.get("since"),
-         "start": ai.get("start"), "href": "/returns", "spark": _from(series.get("ai"), ai.get("start"))},
-        {"title": "SPY", "value": None, "today": ai.get("today_spy"), "since": ai.get("since_spy"),
-         "start": ai.get("start"), "href": "/returns", "spark": _from(series.get("spy"), ai.get("start"))},
-    ]
-
+# -- the parts that moved to Today and Progress (DASHBOARD OVERHAUL, stage 5) ---------------
+#
+# The old Digest page is gone; its parts live on: the session's timeline and
+# tomorrow's plan on Today (the AI trader), the chart since each start and the
+# weekly letter on Today (All), this week's lesson on Progress. Every sentence
+# here is in plain words (``dashboard.plain``): times in Pacific, results per
+# $1 risked, names as people say them.
 
 def tone(value: Optional[float]) -> str:
     """up, down or flat: the colour role of a signed figure (flat inside half
@@ -459,65 +457,41 @@ def tone(value: Optional[float]) -> str:
     return "up" if value > 0 else "down"
 
 
-# -- 3. today --------------------------------------------------------------------------------
+# -- the session, on Today ---------------------------------------------------------------------
 
-SETUP_WORDS = {
-    "scheduled_catalyst": "ahead of a scheduled event",
-    "consolidation_continuation": "a breakout after a pause",
-    "trend_pullback": "a dip within its trend",
-    "extended_negative_put": "a bet against a stretched stock with bad news",
-    "news_reaction": "a reaction to news",
-    "orb": "a break out of its opening range",
-    "vwap_gap": "a gap that turned back through the day's average price",
-    "failed_breakout": "a failed breakout",
-    "catalyst_positioning": "positioning before a scheduled event",
-}
-
-EXIT_WORDS = {
-    "stop": "at its stop-loss", "target": "at its profit target", "horizon_end": "when its time ran out",
-    "option_expiry_close": "before the option expired", "intraday_close": "at the end of the day",
-}
-
-SKIP_WORDS = {
-    "kill switch": "its kill switch was on",
-    "daily loss limit": "it had hit its daily loss limit",
-    "operator halt": "it was halted by hand",
-    "path tests not finished": "its start-up tests were not finished",
-    "an untracked holding": "it held a position it did not recognise",
-    "copy too late": "the copy would have been more than 5 minutes late",
-    "leveraged or inverse fund": "leveraged and inverse funds are not allowed live",
-    "put over the premium cap, no stand-in": "the put cost too much for the account and has no stand-in fund",
-    "option over the premium cap": "the option cost too much for the account",
-    "refused by the broker": "Robinhood refused the order",
-    "live order not filled": "the live order did not fill",
-    "no skip recorded": "no reason was recorded",
-}
+def _named(symbol: Any, names: Optional[dict] = None) -> str:
+    """A name inside a sentence: "Eli Lilly", "the Nasdaq 100 fund"."""
+    who = words.name(symbol, names)
+    return f"the {who}" if "fund" in who.lower() else who
 
 
-def _money(v: Optional[float]) -> str:
-    if v is None:
-        return "n/a"
-    return f"-${-v:,.2f}" if v < 0 else f"+${v:,.2f}"
-
-
-def _what(row: dict) -> str:
-    sym, kind = row.get("symbol") or "?", row.get("instrument") or "stock"
-    return {"call": f"a call option on {sym} (a bet it rises)", "put": f"a put option on {sym} (a bet it falls)",
-            "etf": f"the {sym} fund"}.get(kind, f"{sym} shares")
+def _what(row: dict, names: Optional[dict] = None) -> str:
+    """"a call option on Nvidia (a bet it rises)", "the Energy stocks fund", "Cisco shares"."""
+    who, kind = words.name(row.get("symbol"), names), row.get("instrument") or "stock"
+    if kind == "etf":
+        return f"the {who}" if "fund" in who.lower() else f"the {who} fund"
+    if kind in words.BET:
+        return f"a {kind} option on {who} ({words.BET[kind]})"
+    return f"{who} shares"
 
 
 def _reason(thesis: str, limit: int = 110) -> str:
+    """The thesis's first sentence, shortened; empty when it is not plain
+    words (the case page has the whole thesis)."""
     first = re.split(r"(?<=[.;!?])\s", (thesis or "").strip(), maxsplit=1)[0].rstrip(".;!? ")
     if len(first) > limit:
         first = first[:limit].rsplit(" ", 1)[0].rstrip(",;: ") + "..."
-    return plain(first)
+    first = plain(first)
+    return "" if words.code_speak(first) else first
 
 
 def _result(row: dict) -> str:
-    out = _money(row.get("pnl"))
     if row.get("r") is not None:
-        out += f", {row['r']:+.2f} per unit of risk"
-    return out
+        return words.per_dollar(row["r"])
+    pnl = row.get("pnl")
+    if pnl is None:
+        return ""
+    return f"{'made' if pnl >= 0 else 'lost'} {words.money(abs(pnl), cents=True)}"
 
 
 def session_day(paper: list[dict], today: date) -> Optional[date]:
@@ -547,17 +521,16 @@ def today_sentences(rows: list[dict], plan_day: Optional[views.PlanDay], day: da
 
 TIMELINE_SHOWN = 12
 
-SETUP_SHORT = {"orb": "opening-range break", "vwap_gap": "gap turn", "trend_pullback": "pullback",
-               "failed_breakout": "failed breakout", "catalyst_positioning": "pre-event position"}
-OUTCOME_WORDS = {"expired": "expired without firing", "refused": "fired but the rules refused the trade",
-                 "skipped": "fired but was skipped (the move had already run)", "missed": "fired too late and was let go",
-                 "cancelled": "was cancelled"}
+#: what became of a planned setup that led to no trade
+OUTCOME_WORDS = {"expired": "was never reached", "refused": "was reached, but the rules said no",
+                 "skipped": "was reached after the price had already run, so it was let go",
+                 "missed": "was reached but seen too late, so it was let go", "cancelled": "was cancelled"}
 
 
 @dataclass(frozen=True)
 class Event:
-    at: datetime        # New York time
-    when: str           # "09:52", or "Wed 18:30" for the evening before
+    at: datetime        # New York time (the session's own day)
+    when: str           # Pacific: "6:52 AM", or "Wed 3:00 PM" for the evening before
     text: str
     tone: str           # up, down or flat: the dot's colour (green, red, grey)
 
@@ -576,22 +549,33 @@ def _pass_name(scan: Any) -> str:
     if scan == "morning":
         return "Morning update"
     if scan in ("pre-open", "09:21", "premarket"):
-        return "Plan"
-    return f"Re-plan {scan}"
+        return "Plan before the open"
+    if scan.startswith("12"):
+        return "Midday re-plan"
+    if scan.startswith(("14", "15")):
+        return "Afternoon re-plan"
+    return "Re-plan"
 
 
-def timeline(rows: list[dict], plan_day: Optional[views.PlanDay], live: list[dict], day: date) -> list[Event]:
+def _market(regime: Any) -> str:
+    text = words.market_words(regime)
+    return text[:1].lower() + text[1:] if text else ""
+
+
+def timeline(rows: list[dict], plan_day: Optional[views.PlanDay], live: list[dict], day: date,
+             names: Optional[dict] = None) -> list[Event]:
     """The session in order, one line an event: the evening draft, each plan
-    pass with its call and the setups it armed, each entry and its live copy
-    or skip, each exit with its result per unit of risk, and each setup that
-    ended without a trade. Green and red only for a closed trade's result;
-    everything else grey."""
+    pass with its market call and the setups it watched, each entry and its
+    live copy or skip, each exit with its result per $1 risked, and each
+    setup that ended without a trade. Green and red only for a closed trade's
+    result; everything else grey. Times in Pacific."""
     out: list[Event] = []
 
     def add(at: Optional[datetime], text: str, tone_: str = "flat") -> None:
         if at is None:
             return
-        when = f"{at:%H:%M}" if at.date() == day else f"{at:%a %H:%M}"
+        local = at.astimezone(words.PT)
+        when = words.clock(at) if at.date() == day else f"{local:%a} {words.clock(at)}"
         out.append(Event(at, when, text, tone_))
 
     if plan_day is not None:
@@ -599,28 +583,24 @@ def timeline(rows: list[dict], plan_day: Optional[views.PlanDay], live: list[dic
         if draft:
             n = len([s for s in views._obj(draft.get("scenarios")) or [] if isinstance(s, dict)])
             add(_ny(draft.get("written_at")),
-                f"The evening plan drafted {n} scenario{'s' if n != 1 else ''}." if n else
-                "The evening plan drafted no scenario.")
+                f"The evening before, the AI drafted {words.count(n, 'possible trade')}." if n else
+                "The evening before, the AI drafted no trades.")
         for p in plan_day.passes:
             regime = views._obj(p.get("regime")) or {}
-            call = ""
-            if isinstance(regime, dict) and TREND_WORDS.get(str(regime.get("trend"))):
-                call = f": expects {TREND_WORDS[str(regime.get('trend'))]}"
-                if RISK_WORDS.get(str(regime.get("risk"))):
-                    call += f", {RISK_WORDS[str(regime.get('risk'))]}"
-            armed = sum(1 for t in plan_day.triggers if str(t.get("plan")) == str(p.get("scan")))
+            call = _market(regime)
+            watched = sum(1 for t in plan_day.triggers if str(t.get("plan")) == str(p.get("scan")))
             cancelled = len(views._obj(p.get("cancel")) or []) if p.get("cancel") else 0
-            tail = f"; {armed} setup{'s' if armed != 1 else ''} armed" if armed else "; nothing armed"
+            tail = f"watching {words.count(watched, 'setup')}" if watched else "nothing to watch"
             if cancelled:
-                tail += f", {cancelled} cancelled"
-            add(_ny(p.get("at")), f"{_pass_name(p.get('scan'))}{call}{tail}.")
+                tail += f", {cancelled} dropped"
+            add(_ny(p.get("at")), f"{_pass_name(p.get('scan'))}: " + (f"{call}; " if call else "") + f"{tail}.")
         for t in plan_day.triggers:
             outcome = str(t.get("outcome"))
             if outcome in OUTCOME_WORDS and t.get("done"):
                 hh, mm = (int(x) for x in str(t["done"]).split(":"))
                 at = datetime(day.year, day.month, day.day, hh, mm, tzinfo=views.NY)
-                setup = SETUP_SHORT.get(str(t.get("setup")), " ".join(str(t.get("setup") or "setup").split("_")))
-                add(at, f"The {t.get('symbol') or '?'} {setup} {OUTCOME_WORDS[outcome]}.")
+                setup = words.setup(t.get("setup"), t.get("direction")).lower()
+                add(at, _capital(f"{_named(t.get('symbol'), names)}: the planned setup ({setup}) {OUTCOME_WORDS[outcome]}."))
     copies: dict[str, datetime] = {}
     for e in live:
         pid = e.get("pid")
@@ -631,46 +611,51 @@ def timeline(rows: list[dict], plan_day: Optional[views.PlanDay], live: list[dic
                 copies[pid] = at
     for r in rows:
         if r["opened"].date() == day:
-            setup = SETUP_WORDS.get(r.get("setup") or "")
+            setup = words.setup(r.get("setup"), r.get("direction") or r.get("instrument")) if r.get("setup") else ""
             reason = _reason(r.get("thesis") or "")
-            add(r["opened"], f"Bought {_what(r)}" + (f", on {setup}." if setup else ".")
+            add(r["opened"], f"Bought {_what(r, names)}" + (f": {setup.lower()}." if setup else ".")
                 + (f" Why: {reason}." if reason else ""))
             lv = r.get("live") or {}
             skip = lv.get("skip")
             if skip != "before mirroring began":
                 at = copies.get(r["pid"]) or r["opened"]
                 if skip:
-                    why = SKIP_WORDS.get(skip, lv.get("why") or skip)
-                    add(at, f"The live account did not copy {r['symbol']}: {why}.")
+                    add(at, f"The live account did not copy it: {words.SKIP.get(skip, 'no reason was recorded')}.")
                 else:
-                    add(at, f"The live account copied {r['symbol']}.")
+                    how = words.COPY.get(str(lv.get("copy") or ""), "copied")
+                    add(at, "The live account copied it." if how == "copied" else f"The live account {how}.")
         if r.get("closed") and r["closed"].date() == day:
-            how = EXIT_WORDS.get(r.get("exit_reason"), "")
-            result = (f": {r['r']:+.2f} per unit of risk" if r.get("r") is not None else
-                      f": {_money(r.get('pnl'))}" if r.get("pnl") is not None else "")
-            bought = f" (bought {r['opened']:%a %b} {r['opened'].day})" if r["opened"].date() != day else ""
-            add(r["closed"], _capital(f"{_what(r)}{bought} closed{' ' + how if how else ''}{result}."),
+            how = words.EXIT.get(r.get("exit_reason"), "closed")
+            result = _result(r)
+            bought = f" (bought {words.short_day(r['opened'].date())})" if r["opened"].date() != day else ""
+            add(r["closed"], _capital(f"{_what(r, names)}{bought} {how}" + (f": {result}." if result else ".")),
                 tone(r["r"] if r.get("r") is not None else r.get("pnl")))
     out.sort(key=lambda ev: ev.at)
     if len(out) > TIMELINE_SHOWN:
         extra = len(out) - TIMELINE_SHOWN + 1
         last = out[TIMELINE_SHOWN - 2]
-        out = out[:TIMELINE_SHOWN - 1] + [Event(last.at, "", f"And {extra} more on the Plan and Trades tabs.", "flat")]
+        out = out[:TIMELINE_SHOWN - 1] + [Event(last.at, "", f"And {extra} more on the Trades tab.", "flat")]
     return out
 
 
-# -- 4. tomorrow -----------------------------------------------------------------------------
+# -- the next session's plan, on Today ---------------------------------------------------------
 
 TREND_WORDS = {"trend_up": "a rising market", "trend_down": "a falling market", "range": "a sideways market"}
 RISK_WORDS = {"risk_on": "investors leaning in", "risk_off": "investors cautious"}
 BRANCH_WORDS = {"gap_up": "opens higher", "gap_down": "opens lower", "flat": "opens flat"}
-LEVEL_WORDS = {"sma20": "its 20-day average", "vwap": "the day's average price", "prior_high": "yesterday's high",
-               "prior_low": "yesterday's low", "or_high": "its opening-range high", "or_low": "its opening-range low"}
 
 
-def trigger_words(s: dict) -> str:
+def _entry_time(text: Any, day: date) -> str:
+    """A planned entry time (New York, "HH:MM") as Pacific clock words."""
+    m = re.match(r"^(\d{1,2}):(\d{2})", str(text or ""))
+    if not m:
+        return ""
+    return words.clock(datetime(day.year, day.month, day.day, int(m.group(1)), int(m.group(2)), tzinfo=views.NY))
+
+
+def trigger_words(s: dict, day: Optional[date] = None) -> str:
     setup, up = s.get("setup"), s.get("direction") != "down"
-    level = LEVEL_WORDS.get(str(s.get("level")))
+    level = words.LEVEL.get(str(s.get("level")))
     if setup == "orb":
         minutes = s.get("or_minutes") or 15
         return f"if it breaks {'above' if up else 'below'} its first-{minutes}-minutes {'high' if up else 'low'}"
@@ -680,24 +665,26 @@ def trigger_words(s: dict) -> str:
         return (f"if it {'dips' if up else 'rises'} to {level or 'its 20-day average'} and turns "
                 f"{'back up' if up else 'back down'}")
     if setup == "failed_breakout":
-        default = LEVEL_WORDS["prior_low"] if up else LEVEL_WORDS["prior_high"]
+        default = words.LEVEL["prior_low"] if up else words.LEVEL["prior_high"]
         return f"if it breaks {'below' if up else 'above'} {level or default} and quickly turns back"
     if setup == "catalyst_positioning":
-        return (f"ahead of {s.get('catalyst') or 'its scheduled event'}"
-                + (f", at {s['entry_time']}" if s.get("entry_time") else ""))
-    return f"on {SETUP_WORDS.get(str(setup), ' '.join(str(setup).split('_')))}"
+        at = _entry_time(s.get("entry_time"), day) if day else ""
+        catalyst = str(s.get("catalyst") or "")
+        catalyst = catalyst if catalyst and not words.code_speak(catalyst) else "its scheduled event"
+        return f"ahead of {catalyst}" + (f", at {at}" if at else "")
+    return f"on {words.setup(setup, s.get('direction')).lower()}"
 
 
-def scenario_sentence(s: dict) -> str:
-    sym = s.get("symbol") or "?"
+def scenario_sentence(s: dict, names: Optional[dict] = None, day: Optional[date] = None) -> str:
+    who = _named(s.get("symbol"), names)
     verb = {"call": "buy a call (a bet it rises)", "put": "buy a put (a bet it falls)",
             "etf": "buy the fund"}.get(str(s.get("instrument")), "buy shares")
     branch = BRANCH_WORDS.get(str(s.get("branch")))
-    lead = f"If {sym} {branch}: {verb}" if branch else f"{sym}: {verb}"
-    return f"{lead} {trigger_words(s)}."
+    lead = f"If {who} {branch}: {verb}" if branch else _capital(f"{who}: {verb}")
+    return f"{lead} {trigger_words(s, day)}."
 
 
-def tomorrow(drafts: dict[str, dict], today: date) -> Optional[dict]:
+def tomorrow(drafts: dict[str, dict], today: date, names: Optional[dict] = None) -> Optional[dict]:
     """The evening draft for the next session after ``today``, in words."""
     future = sorted(k for k in drafts if k > today.isoformat())
     if not future:
@@ -716,45 +703,23 @@ def tomorrow(drafts: dict[str, dict], today: date) -> Optional[dict]:
             regime = f"For {day:%A}, the plan expects {trend}" + (f", with {risk}." if risk else ".")
     scenarios = [s for s in views._obj(draft.get("scenarios")) or [] if isinstance(s, dict)]
     top = sorted(scenarios, key=lambda s: -float(s.get("confidence") or 0))[:SCENARIOS_SHOWN]
-    return {"day": day, "regime": regime, "scenarios": [scenario_sentence(s) for s in top],
-            "count": len(scenarios), "none_reason": draft.get("no_scenario_reason") or ""}
+    reason = str(draft.get("no_scenario_reason") or "")
+    return {"day": day, "regime": regime, "scenarios": [scenario_sentence(s, names, day) for s in top],
+            "count": len(scenarios), "none_reason": "" if words.code_speak(reason) else reason}
 
 
-# -- 5. report card --------------------------------------------------------------------------
-
-GOAL_WORDS = {"return vs SPY": "Beat SPY", "mean R": "Average result above +0.2 per unit of risk",
-              "chasing": "Chased under 10% of entries", "rule breaches": "No rule broken",
-              "max drawdown": "Worst drop under 8%"}
-
-
-def goal_value(value: str) -> str:
-    short = str(value).split(" (")[0]
-    short = re.sub(r"over (\d+) closed$", r"over \1 trades", short)
-    return plain(re.sub(r" pts\b", " points", short))
+#: how a main-book judged trade closed, for its case page (kept for ``pages.case_cards``)
+EXIT_WORDS = {
+    "stop": "at its stop-loss", "target": "at its profit target", "horizon_end": "when its time ran out",
+    "option_expiry_close": "before the option expired", "intraday_close": "at the end of the day",
+}
 
 
-def report_card(feed: dict) -> Optional[dict]:
-    cards = feed.get("goals") or []
-    paper = next((c for c in cards if c.get("label") == "month to date" and "paper" in str(c.get("account")).lower()),
-                 None)
-    live = next((c for c in cards if c.get("label") == "month to date" and "live" in str(c.get("account")).lower()),
-                None)
-    if paper is None:
-        return None
-    goals = [{"name": GOAL_WORDS.get(g["name"], g["name"]), "met": g.get("met"), "value": goal_value(g.get("value"))}
-             for g in paper.get("goals") or []]
-    live_line = None
-    if live is not None:
-        met = sum(1 for g in live.get("goals") or [] if g.get("met") is True)
-        judged = sum(1 for g in live.get("goals") or [] if g.get("met") is not None)
-        live_line = f"Live account: {met} of {judged} goals met this month."
-    return {"start": paper.get("start"), "goals": goals, "live": live_line}
+# -- the chart since each start, on Today (All) -------------------------------------------------
 
-
-# -- 6. chart --------------------------------------------------------------------------------
-
-CHART_LINES = (("Live account", 1, "live_index", "Live"), ("AI trader (paper)", 2, "ai", "AI trader"),
-               ("Momentum sleeve", 3, "momentum", "Momentum"))
+CHART_LINES = (("Live account", 1, "live_index", "Live"), ("AI trader", 2, "ai", "AI trader"),
+               ("Momentum rules", 3, "momentum", "Momentum"))
+BENCH = "S&P 500"
 
 
 def _dated(points: dict) -> dict[date, float]:
@@ -768,10 +733,11 @@ def _dated(points: dict) -> dict[date, float]:
 
 
 def chart(series: dict) -> tuple[list, list]:
-    """SPY at 100 on the earliest account start; each account JOINS the SPY
-    line at its own first day (human ruling 2026-12-09, later), so the
-    vertical gap is its performance relative to SPY since it started.
-    Returns (lines, start marks); a mark is (slot, day, level, label)."""
+    """The S&P 500 at 100 on the earliest account start; each account JOINS
+    its line at its own first day (human ruling 2026-12-09, later), so the
+    vertical gap is its performance relative to the S&P 500 since it started.
+    Returns (lines, start marks); a line is (label, slot, {day: level}) with
+    the S&P 500 last, a mark is (slot, day, level, label)."""
     spy = _dated(series.get("spy"))
     accounts = [(label, slot, short, s) for label, slot, key, short in CHART_LINES
                 if len(s := _dated(series.get(key))) >= 2]
@@ -794,11 +760,11 @@ def chart(series: dict) -> tuple[list, list]:
         level = 100.0 * spy_at(start) / base
         lines.append((label, slot, {d: level * v / s[start] for d, v in s.items()}))
         marks.append((slot, start, level, f"{short} {start:%b} {start.day}"))
-    lines.append(("SPY", 4, spy_line))
+    lines.append((BENCH, 4, spy_line))
     return lines, marks
 
 
-# -- 7. lesson -------------------------------------------------------------------------------
+# -- this week's lesson, on Progress ----------------------------------------------------------
 
 KIND_SUBJECT = {"trade": "Trades", "decline": "Ideas the research passed on",
                 "veto": "Momentum names the AI vetoed", "refusal": "Ideas the AI trader's rules refused"}
@@ -809,18 +775,30 @@ NOUNS = {"etf": "fund"}
 TAG_WORDS = {"sector": "in {v}", "setup": "on {v} setups", "catalyst": "after {v} news", "regime": "in a {v} market",
              "confidence_band": "at {v} confidence", "source": "from {v}", "instrument": "in {v}s",
              "entry": "entered {v}"}
+REGIME_WORDS = {"trend_up": "rising", "trend_down": "falling", "range": "sideways", "risk_on": "confident",
+                "risk_off": "cautious"}
+
+
+def _tag_value(tag: str, value: Any) -> str:
+    if tag == "source":
+        return words.source(value)
+    if tag == "setup":
+        return words.setup(value).lower()
+    if tag == "regime" and str(value) in REGIME_WORDS:
+        return REGIME_WORDS[str(value)]
+    return " ".join(NOUNS.get(str(value), str(value)).split("_"))
 
 
 def pattern_sentence(cell: dict) -> str:
     kind = str(cell.get("kind"))
-    words = " and ".join(TAG_WORDS.get(tag, tag + " {v}").format(v=" ".join(NOUNS.get(str(value), str(value)).split("_")))
-                         for tag, value in cell.get("key") or [])
+    tags = " and ".join(TAG_WORDS.get(tag, tag + " {v}").format(v=_tag_value(tag, value))
+                        for tag, value in cell.get("key") or [])
     mean = float(cell.get("mean") or 0)
     if kind == "trade":
         verb = "beat" if mean > 0 else "trailed"
     else:
         verb = "went on to beat" if mean > 0 else "went on to trail"
-    text = (f"{KIND_SUBJECT.get(kind, kind.title() + 's')} {words} {verb} SPY by {abs(mean):.1f} points on "
+    text = (f"{KIND_SUBJECT.get(kind, kind.title() + 's')} {tags} {verb} the S&P 500 by {abs(mean):.1f} points on "
             f"average ({cell.get('n')} cases)")
     if kind in KIND_RIGHT:
         text += ": " + (KIND_WRONG if mean > 0 else KIND_RIGHT)[kind]

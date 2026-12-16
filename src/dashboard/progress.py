@@ -16,6 +16,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
+from dashboard import digest as dg
 from dashboard import plain, shell, today, views
 
 ACCOUNTS = (("ai", "AI trader"), ("live", "Live"))
@@ -327,6 +328,24 @@ def details(feed: dict, acct: str) -> str:
             + ("".join(parts) or "<p>No scorecard in the feed.</p>") + "</div></details>")
 
 
+def lesson_card(feed: dict, day: date) -> str:
+    """This week's lesson (the old Digest's, stage 5): a lesson approved this
+    week, else a pattern newly found, else a rule newly under test. Model-
+    worded text that is not plain words waits under Details."""
+    text = dg.lesson(feed.get("learning") or {}, day)
+    link = f'<li><a href="/learning"><span class="nm">Everything it has learned</span>{shell.chev()}</a></li>'
+    if text is None:
+        lead, held = "Nothing new this week.", ""
+    elif plain.code_speak(text):
+        lead = "Something new came out of the learning loop this week."
+        held = ('<details class="details"><summary>Details</summary><div class="det"><p>'
+                f'{shell.e(text)}</p></div></details>')
+    else:
+        lead, held = text, ""
+    return shell.section("This week's lesson", f'<ul class="card list"><li><p class="nm" style="margin:0">'
+                         f'{shell.e(lead)}</p></li>{link}</ul>{held}', "progress_lesson")
+
+
 def page(src: views.Sources, q: dict, now: datetime) -> str:
     feed = src.feed()
     acct = q.get("acct") if q.get("acct") in dict(ACCOUNTS) else "ai"
@@ -343,6 +362,7 @@ def page(src: views.Sources, q: dict, now: datetime) -> str:
         hl = highlights(acct, month, prior, process)
         if hl:
             body.append(shell.section("Highlights", f'<div class="hcards">{"".join(hl)}</div>', "progress_highlights"))
+    body.append(lesson_card(feed, now.astimezone(views.NY).date()))
     body.append(shell.section("Experiments", experiment_rows(feed, now.astimezone(views.NY).date()),
                               "progress_experiments"))
     body.append('<p class="foot">Judge these over three months, not one.</p>')

@@ -2,7 +2,7 @@
 sentences on the week, built by fixed templates from the week's facts (no
 model writes it): what happened, what we learned, what changed, what's next.
 
-The feed computes it on every run (the Digest shows the week so far) and
+The feed computes it on every run (Today shows the week so far) and
 sends it to #reports once a week after Friday's close. It is for the human
 only: nothing outside ``src/dashboard/`` imports this module, and it imports
 no prompt builder, brief, engine or sizing code, so the letter can never be
@@ -56,6 +56,14 @@ def _pct(v: Optional[float]) -> str:
     return "0.0%" if abs(v) < 0.0005 else f"{v:+.1%}"
 
 
+def _risked(r: float) -> str:
+    """The average result per unit of risk as a share of what was risked: the
+    letter is percentages only (ruling 2026-12-09), so never "per $1"."""
+    if round(abs(r) * 100) == 0:
+        return "about even on what each risked"
+    return f"{'a gain' if r > 0 else 'a loss'} of {abs(r):.0%} of what each risked"
+
+
 def _week_return(series: dict[date, float], start: date, end: date) -> Optional[float]:
     from lab import goals
 
@@ -74,15 +82,15 @@ def build(*, series: dict[str, dict[date, float]], rows: list[dict], learning: d
     start = monday(today)
     end = start + timedelta(days=4)
     sentences: list[str] = []
-    # 1. what happened: the week's returns against SPY
+    # 1. what happened: the week's returns against the S&P 500
     spy = series.get("spy") or {}
     parts = [f"the AI trader (paper) {_pct(_week_return(series.get('ai') or {}, start, end))}"]
-    for key, label in (("live_index", "the live account"), ("momentum", "the momentum sleeve")):
+    for key, label in (("live_index", "the live account"), ("momentum", "the momentum rules")):
         r = _week_return(series.get(key) or {}, start, end)
         if r is not None:
             parts.append(f"{label} {_pct(r)}")
     sentences.append(f"This week {', '.join(parts[:-1]) + ' and ' + parts[-1] if len(parts) > 1 else parts[0]}, "
-                     f"against SPY's {_pct(_week_return(spy, start, end))}.")
+                     f"against the S&P 500's {_pct(_week_return(spy, start, end))}.")
     # ... and its trades
     closed = [r for r in rows if r.get("closed") is not None and start <= _local(r["closed"]) <= end]
     if closed:
@@ -90,7 +98,7 @@ def build(*, series: dict[str, dict[date, float]], rows: list[dict], learning: d
         rs = [r["r"] for r in closed if r.get("r") is not None]
         copied = sum(1 for r in closed if (r.get("live") or {}).get("closed") is not None)
         text = (f"It closed {len(closed)} trade{'s' if len(closed) != 1 else ''} ({won} won)"
-                + (f", averaging {sum(rs) / len(rs):+.2f} per unit of risk" if rs else ""))
+                + (f", averaging {_risked(sum(rs) / len(rs))}" if rs else ""))
         sentences.append(text + f"; the live account copied {copied} of them.")
     else:
         sentences.append("It closed no trades.")
@@ -111,7 +119,8 @@ def build(*, series: dict[str, dict[date, float]], rows: list[dict], learning: d
 
     nxt = ex.nearest(experiments, today)
     if nxt is not None:
-        sentences.append(f"Next decision: {nxt['title'].rstrip('?.')} ({nxt['count']}).")
+        ask = str(nxt.get('question') or nxt['title']).rstrip('?.')
+        sentences.append(f"Next decision: {ask} ({nxt['count']}).")
     sentences = [dg.plain(s) for s in sentences[:MAX_SENTENCES]]
     return {"week": start.isoformat(), "final": final(now), "sentences": sentences,
             "title": f"Week of {start:%b} {start.day}"}

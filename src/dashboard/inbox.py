@@ -197,6 +197,8 @@ def with_report(card: Card, report: Optional[dict], fix: Optional[dict], waiting
     kind = str((report.get("recommended_fix") or {}).get("kind") or "")
     if fix is not None and investigations.deploy_problem(fix) is None:
         card.rec = "Install the fix: its tests passed, and it touches nothing that needs the laptop."
+    elif fix is not None:
+        card.rec = "Look at the fix it proposed on the laptop; this one cannot be installed from the phone."
     elif kind in FIX_SAYS:
         card.rec = FIX_SAYS[kind]
 
@@ -243,18 +245,25 @@ def page(src: views.Sources, q: dict, now: datetime) -> str:
     notes = [i for i in st.notes if i.group != "fixed"]
     settled = [f"{shell.e(card_for(i, now).head)}: the investigator found nothing to do. "
                f'<a href="/investigation?id={shell.e(r.get("id"))}">Its report</a>' for i, r in st.settled]
-    fixed_lines = settled + [f'<a href="{shell.e(i.href)}">{shell.e(i.text)}</a>' for i in fixed
-                             if "(the investigator found nothing to do)" not in i.text]
-    note_lines = [f'<a href="{shell.e(i.href)}">{shell.e(i.text)}</a>' for i in notes]
+    fixed_lines = settled + [_note(i) for i in fixed if "(the investigator found nothing to do)" not in i.text]
+    note_lines = [_note(i) for i in notes]
     body = (shell.section("Needs you", "".join(cards), "inbox_cards")
             + _fold("Fixed itself", f"{plain.count(len(fixed_lines), 'thing')} in the last day" if fixed_lines
                     else "Nothing in the last day", fixed_lines)
             + _fold("Notes", f"{plain.count(len(note_lines), 'small thing')}, no action" if note_lines
-                    else "Nothing", note_lines)
-            + '<p class="foot"><a href="/digest">The old Digest</a>: the day, tomorrow\'s plan, the chart and '
-              "the Friday letter, until they move.</p>")
+                    else "Nothing", note_lines))
     updated = f"{plain.count(count, 'thing')} to review" if count else "Nothing to review"
     return shell.app("/inbox", "Inbox", body, feed, now, count=count, live=False, updated=updated)
+
+
+def _note(item: Any) -> str:
+    """A grey note in plain words: its plain version, else its text when that passes the
+    code-speak check, else a plain line with the original under Details."""
+    text = item.simple or item.text
+    if not plain.code_speak(text):
+        return f'<a href="{shell.e(item.href)}">{shell.e(text[:1].upper() + text[1:])}</a>'
+    return (f'<a href="{shell.e(item.href)}">A small note; nothing to do.</a>'
+            f'<details class="details"><summary>Details</summary>{shell.e(item.text)}</details>')
 
 
 def _when(stamp: Any, now: datetime) -> str:

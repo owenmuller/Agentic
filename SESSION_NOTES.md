@@ -4167,6 +4167,30 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-16 (01:15 ET) — stage 5 (More and Settings) built; the old Digest's parts moved; the overhaul's five stages done
+
+- **Root steps from the last session, done (the human):** the fixer was re-installed (the typed word is "install") and the web restarted. The auto-grey rule (decision 5) was APPROVED as described.
+- **Stage 5** (CLAUDE.md § DASHBOARD OVERHAUL, "Stage 5"):
+  - More: Tools, then Advanced; each row has a plain description and a figure where one helps.
+  - Settings: kept in one browser cookie. A choice is a whitelisted GET link. The server writes nothing; a bad cookie gives the defaults.
+  - Light and Dark force the look on every page, old ones included.
+  - The old Digest is retired, and `/digest` answers 301 to `/inbox`. Where each part went is in CLAUDE.md.
+- **Found on the real feed and fixed:**
+  - An Inbox note for the 12-15 install showed two commit ids and "19:25 ET". Notes now carry plain versions, with a Details fallback.
+  - At 9 PM Pacific, Tuesday's session was titled "Yesterday" (the day was taken in New York). Day words are now taken in Pacific.
+  - After midnight in New York, Wednesday's draft went missing from "Next session": it was dated "today". The next plan is now the first draft after the last session that ran.
+  - The timeline repeated the Today card's "No trades" line. It is said once now.
+  - "the planned opening jump faded was reached" now reads "the planned setup (opening jump faded) was reached".
+  - The letter's average had become "+67¢ per $1 risked", against its percentages-only ruling. It now reads "a gain of 67% of what each risked".
+  - Stage 4 had dropped the Inbox's "fix proposed" for a fix that needs the laptop. The card now recommends looking at it on the laptop.
+- **Code-speak on production's feed (a scratch server):** Today (all three accounts), Trades, Progress, Inbox, More and Settings read clean. Not plain yet:
+  - Controls: 18 hits, its "Halt" and "kill switch" wording shared with the typed confirmations.
+  - Guide: its glossary defines R.
+  - The Advanced pages: Health 402 hits, Learning 176, Returns 79, Plan 46, Overview 42, Actions 27, Momentum 15, Experiments 12.
+  - Flagged for the human: a stage 6 to plain-word them, or leave them technical by design.
+- At 390 px, light and dark: no page wider than the screen. Screenshots: `scratchpad/measure/{_more,_settings,__acct_ai,__acct_all,_report_card,_inbox}-390.png` and the `_dark` versions.
+- **Root step:** restart the web (`trading-dashboard.service`). The fixer is unchanged.
+
 ### 2026-12-16 (00:30 ET) — dismissals landed; the reasoning flag on Progress; stage 4 (Inbox) built
 
 - **Dismissals landed (04:47 UTC):** the 8-K gap (twice), the contract-awards gap and the refused test install, each `dismissed` in the fixer's log. The first try never reached the web (its log had only the 00:25 UTC deploy confirm), so it was not sent.

@@ -13,46 +13,6 @@ from __future__ import annotations
 
 #: section key -> 2-3 plain sentences (what it is; why it matters; what good looks like)
 HELP: dict[str, str] = {
-    # -- Digest --
-    "digest_status": (
-        "The inbox: everything that needs you, one line each, and \"All clear\" when nothing does. It lists only "
-        "what you must act on (a safety switch that stopped trading or is close to it, an urgent alert, a failed "
-        "program, or missing data that blocks a trade); grey notes beneath are things the rules already handle. "
-        "Good looks like \"All clear\", with at most a few grey notes."),
-    "digest_tiles": (
-        "Where the money stands: the live account in dollars, and the paper AI trader and SPY (the S&P 500 index "
-        "fund, the market) as percentage changes, each with a small line of its path since its start (the end dot "
-        "is green when up since the start, red when down). Today runs from yesterday's close; since start runs from "
-        "each account's first day. Good looks like the accounts ahead of SPY since their start, not on any single day."),
-    "digest_today": (
-        "The latest session as a timeline, each event told once: the plans, each entry with its one-line reason, "
-        "what the live account copied or skipped, and each exit with its result per unit of risk (the gain or "
-        "loss divided by what the trade stood to lose at its stop), green for a win and red for a loss. Good "
-        "looks like losses near one unit of risk or less, and some wins "
-        "of two or more."),
-    "digest_tomorrow": (
-        "The plan written the evening before the next session: the market call and the top setups the AI trader "
-        "will wait for (a setup is a named pattern, such as a break above the opening range). Planning ahead means "
-        "it trades its own levels instead of chasing the news. Good looks like a few clear setups, or none on a "
-        "day with nothing worth trading."),
-    "digest_report": (
-        "The rings: the paper AI trader's goals met this month (green), and how far the nearest experiments are "
-        "toward their decision (blue); below them the five goals in words: beat SPY, a positive average result per "
-        "unit of risk, little chasing (buying after the move already happened), no broken rules, and a drawdown "
-        "(fall from its peak) under 8%. A month is short and noisy, so judge the goals by the quarter. Good looks "
-        "like all five met over three months."),
-    "digest_chart": (
-        "Growth of 100 since each account started, against SPY. SPY starts at 100 on the earliest start, and each "
-        "account joins SPY's line on its own first day, so the gap between a line and SPY is how it has done "
-        "against the market since it began. Good looks like lines that end above SPY's."),
-    "digest_lesson": (
-        "The newest thing the learning loop found this week: a lesson you approved, a new pattern in the record, or "
-        "a new rule being tested in software. Lessons need at least 20 cases and your approval before they reach "
-        "a decision. Good looks like a steady trickle of tested lessons, not one per week."),
-    "digest_letter": (
-        "A five-sentence summary of the week, built from the week's records by fixed templates (no AI writes it): "
-        "what happened, what we learned, what changed, and what is next. It is sent to #reports on Friday after "
-        "the close. Good looks like a week you could explain to someone else from these lines alone."),
     # -- Home --
     "home_accounts": (
         "Every account's return today, this month and since it started, each beside SPY over the same days, with "
@@ -350,10 +310,6 @@ HELP: dict[str, str] = {
         "Tailscale adds your login to every request, and it must remove any login header your device sent "
         "itself, or anyone on the tailnet could claim to be you. This page shows every value that arrived. Good "
         "looks like a request carrying a made-up login still showing only yours."),
-    "more": (
-        "Every tab the phone's bottom bar does not carry, each with the question it answers. The bottom bar keeps "
-        "the three you need most: the Digest, the trades and the experiments. Good looks like finding any figure "
-        "in two taps."),
     "guide_tabs": (
         "What each tab of the dashboard is for, in one line. Good looks like finding any number in one tap."),
     "guide_glossary": (
@@ -392,6 +348,48 @@ HELP: dict[str, str] = {
     "today_since": (
         "How far each account is up or down since it started, and how that compares with simply holding the S&P "
         "500 over the same days. Good looks like being ahead of the S&P 500, with the gap growing."),
+    # -- the old Digest's parts, in their new homes (the overhaul, stage 5) --
+    "today_timeline": (
+        "The session in order, each event told once: the plans, each purchase with its reason, what the live "
+        "account copied or skipped, and each sale with what it made or lost per $1 risked. A green dot is a gain, "
+        "a red dot a loss, and grey is just news. Good looks like small losses, some bigger wins, and quiet days "
+        "when nothing sets up."),
+    "today_tomorrow": (
+        "The plan the AI wrote the evening before the next session: what it expects of the market and the few "
+        "setups it will wait for, each with the price that would start it. Planning ahead means it buys at its own "
+        "prices instead of chasing the news. Good looks like a few clear setups, or none on a day with nothing "
+        "worth trading."),
+    "today_chart": (
+        "How each account has grown since it started, against the S&P 500. Each account's line begins on the S&P "
+        "500's line on its own first day, so the gap between the two is how it has done since. Good looks like "
+        "lines that end above the dashed S&P 500 line."),
+    "today_letter": (
+        "A five-sentence summary of the week, built from the week's records by fixed templates (no AI writes it): "
+        "what happened, what we learned, what changed and what is next. The finished letter arrives after "
+        "Friday's close and is also sent to your reports channel. Good looks like a week you could explain to "
+        "someone else from these lines alone."),
+    "progress_lesson": (
+        "The newest thing the learning loop found this week: a lesson you approved, a new pattern in the record, or "
+        "a new rule being tested in software. A lesson needs at least 20 cases and your approval before it can "
+        "change a decision. Good looks like a steady trickle of tested lessons, not one every week."),
+    # -- More and Settings (the overhaul, stage 5) --
+    "more_top": (
+        "The controls, the guide and your settings. Controls send a request that is checked before anything "
+        "happens; nothing here places a trade. Good looks like rarely needing the controls."),
+    "more_advanced": (
+        "Every other page, with the full detail behind the main tabs: programs and alerts, what the system has "
+        "learned, the momentum rules, every experiment, the investigator's reports and each day's plan. These pages "
+        "show more figures and fewer words. Good looks like finding any figure in two taps."),
+    "settings_open": (
+        "Which account Today opens on when you tap its tab. You can still switch accounts at the top of Today. "
+        "Good looks like opening on the account you check most."),
+    "settings_range": (
+        "How far back the chart on Today reaches when it opens: one day, a week, a month, three months or since "
+        "the account started. The buttons under the chart still change it. Good looks like a range long enough "
+        "that one day's noise does not decide how you feel."),
+    "settings_look": (
+        "Light, dark, or following your phone. It changes the colours only, in this browser only. Good looks like "
+        "whatever is easiest to read where you use it."),
 }
 
 #: the Guide tab, part (a): the three experiments
@@ -400,7 +398,7 @@ EXPERIMENTS = (
      "A paper account of about $100,000 where an AI plans each session the evening before, arms price triggers, "
      "and trades stocks, funds and options within fixed rules: 2% of the account at risk a trade, a stop on every "
      "trade, at most five positions, and a 12% kill switch. It is graded against SPY and per unit of risk.",
-     "Report card, Plan, Trades and Learning."),
+     "Progress, Plan, Trades and Learning."),
     ("Momentum sleeve: can rules beat SPMO?",
      "Part of the main paper book holds the 15 strongest large US stocks by a fixed score, re-ranked monthly. No "
      "AI decides the trades (an AI may only veto a name for a specific reason). The binding test is SPMO, a "
@@ -410,17 +408,16 @@ EXPERIMENTS = (
      "A small live Robinhood account (about $1,000) copies the paper AI trader's trades at its own size, with the "
      "same risk rules, cash only. It tests fills, fees, skipped trades and the plumbing with real money, trade by "
      "trade against the same paper trades.",
-     "Digest, Trades and Home."),
+     "Today, Trades and Overview."),
 )
 
 #: the Guide tab, part (b): what each tab answers
 TABS = (
     ("Today", "How are the accounts doing, and how did today go? The 30-second read."),
     ("Inbox", "Does anything need me? What happened, and what to do about it."),
-    ("Digest", "The old landing page: the day as a timeline, tomorrow's plan, one chart and the Friday letter."),
     ("Guide", "What does all this mean? The three experiments, what each tab answers, and every term defined."),
     ("Experiments", "What are we testing, how close is each decision, and what has already been decided?"),
-    ("Home", "How is every account doing against SPY, and how close is each safety switch?"),
+    ("Overview", "Every account in one table against SPY, the safety switches, the armed triggers and the weekly memo."),
     ("Report card", "Is the AI trader meeting its five goals this month and over three months?"),
     ("Plan", "What did the AI plan for each session, and what happened to each trigger?"),
     ("Trades", "Every trade, its reasoning, its result, and what the live account did with it."),
@@ -432,6 +429,7 @@ TABS = (
                  "before it runs."),
     ("Actions", "Everything asked from this dashboard: what the fixer decided and what the command did."),
     ("Investigations", "What the investigator found behind a red item, and any fix it proposed with its tests."),
+    ("Settings", "Which account Today opens on, how far back its chart reaches, and light or dark."),
 )
 
 #: the Guide tab, part (c): the glossary (term, one sentence, good looks like)

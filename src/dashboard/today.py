@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 from dashboard import digest as dg
-from dashboard import plain, shell, views
+from dashboard import plain, prefs, shell, views
 
 ACCOUNTS = (("live", "Live"), ("ai", "AI trader"), ("all", "All"))
 RANGES = (("1d", "1D"), ("1w", "1W"), ("1m", "1M"), ("3m", "3M"), ("all", "ALL"))
@@ -529,6 +529,99 @@ def _highlights_card(items: list[Highlight]) -> str:
     return shell.section("Today", f'<ul class="card hl">{li}</ul>', "today_highlights")
 
 
+# -- the old Digest's parts (stage 5): the session step by step, the next session, the letter --
+
+def session_card(src: views.Sources, now: datetime, names: dict) -> str:
+    """The AI trader's latest session in order (``digest.timeline``). A day with
+    no purchase is said once, on the Today card above, never again here."""
+    paper, live = src.ledger("ai-trader"), src.ledger("live-mirror")
+    day = dg.session_day(paper, now.astimezone(views.NY).date())
+    if day is None:
+        return ""
+    rows = views.trades(paper, live)
+    plan_day = next((p for p in views.plan_days(paper, src.drafts(), {}) if p.day == day), None)
+    events = dg.timeline(rows, plan_day, live, day, names)
+    if not events:
+        return ""
+    items = "".join(f'<li><span class="tm">{shell.e(ev.when)}</span><i class="{ev.tone}"></i>'
+                    f'<span>{shell.e(ev.text)}</span></li>' for ev in events)
+    here = now.astimezone(plain.PT).date()          # day words where the reader is (the times are Pacific)
+    said = plain.day_words(day, here)
+    title = ("Step by step" if day == here else "Yesterday, step by step" if said == "Yesterday"
+             else f"Last session, {said}")
+    return shell.section(title, f'<ul class="card tl">{items}</ul>', "today_timeline")
+
+
+#: when the evening plan is written (18:30 New York), for the line shown before it exists
+PLAN_WRITTEN = (18, 30)
+
+
+def tomorrow_card(src: views.Sources, now: datetime, names: dict) -> str:
+    today = now.astimezone(views.NY).date()
+    # the next session is the first one after the last session that ran: after midnight in New York the
+    # coming session's draft is dated "today", and it is still the plan to show until that session starts
+    last = dg.session_day(src.ledger("ai-trader"), today)
+    tm = dg.tomorrow(src.drafts(), last or today, names)
+    if tm is None:
+        at = datetime(today.year, today.month, today.day, *PLAN_WRITTEN, tzinfo=views.NY)
+        return shell.section("Next session", f'<div class="card plain"><p>The plan for the next session is written '
+                                             f'at {plain.clock(at)} the evening before.</p></div>', "today_tomorrow")
+    here = now.astimezone(plain.PT).date()
+    title = ("Tomorrow" if tm["day"] == here + timedelta(days=1) else "Today's plan" if tm["day"] == here
+             else f"Next session, {tm['day']:%A}")
+    ps = [f"<p>{shell.e(tm['regime'])}</p>"] if tm["regime"] else []
+    if tm["scenarios"]:
+        more = f" ({len(tm['scenarios'])} of {tm['count']})" if tm["count"] > len(tm["scenarios"]) else ""
+        ps.append(f'<p class="sub">The setups it will wait for{more}:</p>')
+        ps += [f"<p>{shell.e(s)}</p>" for s in tm["scenarios"]]
+    else:
+        reason = tm["none_reason"].rstrip(".")
+        ps.append(f"<p>No setups planned{': ' + shell.e(reason) if reason else ''}.</p>")
+    return shell.section(title, f'<div class="card plain">{"".join(ps)}</div>', "today_tomorrow")
+
+
+def letter_card(feed: dict, today: date) -> Optional[tuple[bool, str]]:
+    """The week's letter: (final, html). Final from Friday 17:00 New York until
+    the next Monday, else the week so far; None without a letter this week.
+    A sentence that is not plain words (a model-worded lesson) waits under
+    Details."""
+    lt = feed.get("letter") or {}
+    week = _d(lt.get("week"))
+    sentences = [str(s) for s in lt.get("sentences") or []]
+    if not sentences or week is None or not week <= today < week + timedelta(days=7):
+        return None
+    final = bool(lt.get("final"))
+    shown = [s for s in sentences if not plain.code_speak(s)]
+    held = [s for s in sentences if plain.code_speak(s)]
+    sub = ("The week's summary, written from its records after Friday's close." if final
+           else "The week so far, from its records. The finished letter comes after Friday's close.")
+    body = (f'<div class="card plain"><p class="sub">{shell.e(sub)}</p>'
+            + "".join(f"<p>{shell.e(s)}</p>" for s in shown) + "</div>")
+    if held:
+        body += ('<details class="details"><summary>Details</summary><div class="det">'
+                 + "".join(f"<p>{shell.e(s)}</p>" for s in held) + "</div></details>")
+    return final, shell.section("This week's letter" if final else "This week so far", body, "today_letter")
+
+
+def growth_card(feed: dict, today: date) -> str:
+    """Each account since it started against the S&P 500, every line joining
+    the S&P 500's at its own first day (``digest.chart``)."""
+    lines, _ = dg.chart(feed.get("series") or {})
+    if len(lines) < 2:
+        return ""
+    *accounts, (bench_label, _, bench) = lines
+    days = sorted({d for _, _, pts in lines for d in pts})
+    grow = [(label, slot, {d: v / 100.0 - 1 for d, v in pts.items()}) for label, slot, pts in accounts]
+    chart = shell.multi_chart(days, grow, (bench_label, {d: v / 100.0 - 1 for d, v in bench.items()}),
+                              lambda d: plain.short_day(d, today))
+    if not chart:
+        return ""
+    note = ('<p class="foot">Each line starts on the S&amp;P 500\'s dashed line on its own first day, so the gap '
+            'between them is how it has done since.</p>')
+    return shell.section("Growth since each started", f'<div class="card" style="padding:8px 12px">{chart}</div>'
+                         + note, "today_chart")
+
+
 def account(acct: str, src: views.Sources, feed: dict, rng: str, now: datetime, count: int) -> str:
     paper, live = src.ledger("ai-trader"), src.ledger("live-mirror")
     line = live_line(live, feed, rng, now) if acct == "live" else ai_line(paper, feed, rng, now)
@@ -537,8 +630,11 @@ def account(acct: str, src: views.Sources, feed: dict, rng: str, now: datetime, 
     names = src.asset_names()
     items = highlights(acct, paper, live, feed, line, names, now)
     today = now.astimezone(views.NY).date()
-    return (_hero(acct, line, rng, feed) + banner(count) + (_highlights_card(items) if items else "")
-            + goals_card(feed, acct, today) + safety_card(feed, acct))
+    letter = letter_card(feed, today)
+    lead = letter[1] if letter and letter[0] else ""             # the finished letter leads, Friday evening to Monday
+    session = (session_card(src, now, names) + tomorrow_card(src, now, names)) if acct == "ai" else ""
+    return (_hero(acct, line, rng, feed) + banner(count) + lead + (_highlights_card(items) if items else "")
+            + session + goals_card(feed, acct, today) + safety_card(feed, acct))
 
 
 ALL_ROWS = (("live", "Live account", "Robinhood · real money", "live_index"),
@@ -583,18 +679,24 @@ def all_accounts(src: views.Sources, feed: dict, now: datetime, count: int) -> s
     spy_today = _spy_between(spy, today - timedelta(days=1), max(spy)) if spy else None
     sp = (f'<p class="note">S&amp;P 500 today <b class="{plain.tone(spy_today)}">{plain.pct(spy_today, 2)}</b></p>'
           if spy_today is not None else "")
-    return (sp + banner(count)
+    letter = letter_card(feed, today)
+    return (sp + banner(count) + (letter[1] if letter and letter[0] else "")
             + shell.section("Today", f'<ul class="card list">{"".join(rows)}</ul>'
                             '<p class="foot">Lines: the past month. The main book is as of its last close.</p>',
                             "today_accounts")
             + (shell.section("Since each started", f'<ul class="card list">{"".join(since)}</ul>', "today_since")
-               if since else ""))
+               if since else "")
+            + growth_card(feed, today)
+            + (letter[1] if letter and not letter[0] else ""))
 
 
 def page(src: views.Sources, q: dict, now: datetime) -> str:
+    """Today. With no account or range in the address, Settings' choices
+    (``prefs``, from the browser's own cookie) pick them."""
     feed = src.feed()
-    acct = q.get("acct") if q.get("acct") in dict(ACCOUNTS) else "live"
-    rng = q.get("range") if q.get("range") in dict(RANGES) else "1d"
+    mine = q.get("_prefs") or prefs.Prefs()
+    acct = q.get("acct") if q.get("acct") in dict(ACCOUNTS) else mine.acct
+    rng = q.get("range") if q.get("range") in dict(RANGES) else mine.rng
     count = red_count(feed, now)
     seg = shell.seg([(f"/?acct={key}" + (f"&range={rng}" if key != "all" else ""), label)
                      for key, label in ACCOUNTS], dict(ACCOUNTS)[acct])

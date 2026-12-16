@@ -17,6 +17,7 @@ script only GETs this site, as the old one did.
 from __future__ import annotations
 
 import json
+import re
 import math
 import struct
 import zlib
@@ -26,8 +27,7 @@ from typing import Any, Optional
 
 from dashboard import explain, plain
 
-#: the five tabs: (href, label, icon strokes). Progress is the Report card and
-#: Inbox the old Digest until their own stages are built.
+#: the five tabs: (href, label, icon strokes), the same on every page, old and new.
 TABS = (
     ("/", "Today", '<path d="M3 17l5-5 4 3 8-9"/><path d="M15 6h5v5"/>'),
     ("/trades", "Trades", '<path d="M4 6h16M4 12h16M4 18h10"/>'),
@@ -43,11 +43,11 @@ CSS = """
 :root{color-scheme:light dark;--bg:#f2f2f7;--card:#fff;--ink:#000;--ink2:#6c6c70;--ink3:#8e8e93;--sep:#e5e5ea;
 --fill:#e9e9eb;--seg:#fff;--green:#248a3d;--gfill:#34c759;--red:#d70015;--rfill:#ff3b30;--blue:#007aff;
 --gt:rgba(52,199,89,.14);--rt:rgba(255,59,48,.11);--nt:rgba(120,120,128,.12);--bar:rgba(249,249,249,.94);
---sk:#e3e3e8;--sk2:#f0f0f4}
+--sk:#e3e3e8;--sk2:#f0f0f4;--s1:#257de0;--s2:#f47230;--s3:#00b894}
 @media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--ink:#fff;--ink2:#98989f;--ink3:#8e8e93;
 --sep:#38383a;--fill:#2c2c2e;--seg:#636366;--green:#30d158;--gfill:#30d158;--red:#ff453a;--rfill:#ff453a;
 --blue:#0a84ff;--gt:rgba(48,209,88,.18);--rt:rgba(255,69,58,.18);--nt:rgba(120,120,128,.24);
---bar:rgba(22,22,24,.94);--sk:#2c2c2e;--sk2:#3a3a3c}}
+--bar:rgba(22,22,24,.94);--sk:#2c2c2e;--sk2:#3a3a3c;--s1:#338ced;--s2:#e76624;--s3:#00a888}}
 @view-transition{navigation:auto}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{background:var(--bg)}
@@ -200,7 +200,42 @@ animation:sk 1.1s linear infinite}
 .loading main .chart *{visibility:hidden}
 @keyframes sk{from{background-position:200% 0}to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){@view-transition{navigation:none}.loading main *{animation:none!important}}
+.tl li{display:grid;grid-template-columns:74px 10px 1fr;gap:10px;padding:10px 14px;border-bottom:1px solid var(--sep);
+font-size:15px;line-height:1.38}.tl li:last-child{border:0}
+.tl .tm{color:var(--ink2);font-size:13px;font-variant-numeric:tabular-nums;padding-top:1px}
+.tl i{width:8px;height:8px;border-radius:4px;margin-top:6px;background:var(--ink3)}
+.tl i.up{background:var(--gfill)}.tl i.down{background:var(--rfill)}
+.plain p{margin:0;padding:12px 14px;font-size:15px;line-height:1.4;border-bottom:1px solid var(--sep)}
+.plain p:last-child{border:0}.plain .sub{color:var(--ink2);font-size:13px;padding-bottom:0;border:0}
+.more .tile{width:30px;height:30px;border-radius:7px;background:#8e8e93;display:flex;align-items:center;
+justify-content:center;flex:none}
+.more .tile svg{width:19px;height:19px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.more .val{font-size:15px;color:var(--ink2);white-space:nowrap}.more .val.down{color:var(--red)}
+.opts li{padding:0}.opts a{display:flex!important;align-items:center;gap:12px;padding:11px 14px;min-height:48px;
+color:var(--ink);flex:1}.opts a span{flex:1;font-size:16px}
+.opts .ck{width:18px;height:18px;fill:none;stroke:var(--blue);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.chart .line.s1{stroke:var(--s1)}.chart .line.s2{stroke:var(--s2)}.chart .line.s3{stroke:var(--s3)}
+.dot.s1{fill:var(--s1)}.dot.s2{fill:var(--s2)}.dot.s3{fill:var(--s3)}
+.sw.s1{border-color:var(--s1)}.sw.s2{border-color:var(--s2)}.sw.s3{border-color:var(--s3)}
+.legend.wrap{flex-wrap:wrap;gap:6px 14px}
 """
+
+
+def with_looks(css: str) -> str:
+    """Settings' appearance (stage 5): ``html[data-look=light|dark]`` holds the
+    page's own light or dark colours whatever the phone asks; without it the
+    phone decides (``prefers-color-scheme``). The colours are read from the
+    stylesheet's own two blocks, so the forced looks can never drift from
+    them."""
+    light = re.search(r":root\{(.*?)\}", css, re.S)
+    dark = re.search(r"@media \(prefers-color-scheme:dark\)\{:root\{(.*?)\}\}", css, re.S)
+    if not light or not dark:
+        raise ValueError("the stylesheet has no light and dark colour blocks")
+    return (css + f"html[data-look=light]{{{light.group(1)};color-scheme:light}}"
+            f"html[data-look=dark]{{{dark.group(1)};color-scheme:dark}}\n")
+
+
+CSS = with_looks(CSS)
 
 #: (1) the chart's hover (crosshair and tooltip; touch too); (2) live updates
 #: in market hours: the page asks /api/digest once a minute and swaps its main
@@ -342,6 +377,51 @@ def spark(values: list[float], w: int = 64, h: int = 28) -> str:
     tone_ = plain.tone(values[-1] / values[0] - 1 if values[0] else None)
     return (f'<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" aria-hidden="true"><path d="'
             f'{_d(_path(values, w, h, min(values), max(values), 3))}" class="line thin {tone_}"/></svg>')
+
+
+def multi_chart(days: list, lines: list[tuple[str, int, dict]], bench: tuple[str, dict], day_label,
+                w: int = 358, h: int = 190) -> str:
+    """One axis, several accounts and the S&P 500 (dashed grey). ``lines``:
+    (label, colour slot 1-3, {day: growth from the chart's start, as a
+    fraction}); each line is drawn over its own days only and starts with a
+    dot. Colour names a line, never grades it (the dataviz palette's fixed
+    order); a legend is always shown. The hover shows every line's figure on
+    the day under the finger."""
+    if len(days) < 2:
+        return ""
+    index = {d: i for i, d in enumerate(days)}
+    allv = [v for _, _, pts in lines for v in pts.values()] + list(bench[1].values()) + [0.0]
+    lo, hi = min(allv), max(allv)
+    pad = (hi - lo) * 0.06 or 0.001
+    lo, hi = lo - pad, hi + pad
+    n = len(days) - 1
+
+    def xy(d, v) -> tuple[float, float]:
+        return 6 + (w - 12) * index[d] / n, 6 + (h - 12) * (1 - (v - lo) / (hi - lo))
+
+    zero = xy(days[0], 0.0)[1]
+    out = [f'<svg class="chart" viewBox="0 0 {w} {h}" role="img" aria-label="{e(bench[0])} and each account '
+           f'since it started">', f'<line x1="0" x2="{w}" y1="{zero:.1f}" y2="{zero:.1f}" class="zero"/>']
+    bpts = [xy(d, bench[1][d]) for d in days if d in bench[1]]
+    if len(bpts) >= 2:
+        out.append(f'<path d="{_d(bpts)}" class="bench"/>')
+    for _, slot, pts in lines:
+        ordered = [xy(d, pts[d]) for d in days if d in pts]
+        if len(ordered) >= 2:
+            out.append(f'<path d="{_d(ordered)}" class="line s{slot}"/>')
+        if ordered:
+            x0, y0 = ordered[0]
+            out.append(f'<circle cx="{x0:.1f}" cy="{y0:.1f}" r="3.5" class="dot s{slot}"/>')
+    out.append(f'<line class="cross" x1="0" x2="0" y1="0" y2="{h}" visibility="hidden"/>')
+    out.append(f'<rect class="hit" x="0" y="0" width="{w}" height="{h}"/></svg>')
+    series = [{"label": label, "text": [plain.pct(pts[d], 1) if d in pts else "" for d in days]}
+              for label, _, pts in lines]
+    series.append({"label": bench[0], "text": [plain.pct(bench[1][d], 1) if d in bench[1] else "" for d in days]})
+    data = json.dumps({"w": w, "labels": [day_label(d) for d in days], "series": series})
+    legend = ('<div class="legend wrap">'
+              + "".join(f'<span><i class="sw s{slot}"></i>{e(label)}</span>' for label, slot, _ in lines)
+              + f'<span><i class="sw sp"></i>{e(bench[0])}</span></div>')
+    return f'<div class="plot" data-chart="{e(data)}">{"".join(out)}<div class="tip" hidden></div></div>{legend}'
 
 
 def tabbar(path: str, count: int) -> str:

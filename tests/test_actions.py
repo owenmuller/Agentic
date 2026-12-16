@@ -968,11 +968,17 @@ def test_a_dismissed_item_turns_grey_and_a_safety_stop_stays_red():
 
 
 def test_the_inbox_offers_dismiss_on_every_red_item_but_a_safety_stop():
+    from dashboard import inbox
+
+    def hrefs(item):
+        card = inbox.card_for(item, NOW)
+        inbox.buttons(card, item, None, None, False)
+        return " ".join(href for _, _, href in card.buttons)
     item = dg.Item("agentic-weekly.service failed (exit-code)", "/health", key=UNIT_KEY)
-    assert f"do=dismiss&amp;incident={UNIT_KEY}" in pages._inbox_item(item, {}, set())
+    assert f"do=dismiss&incident={UNIT_KEY}" in hrefs(item)
     stop = dg.Item("AI trader kill switch tripped", "/health", key="kill:ai-kill:2026-12-15")
-    assert "do=dismiss" not in pages._inbox_item(stop, {}, set())
-    assert "Dismiss" not in pages._inbox_item(dg.Item("3 more", "/"), {}, set())
+    assert "do=dismiss" not in hrefs(stop)
+    assert "do=dismiss" not in hrefs(dg.Item("3 more", "/"))
 
 
 def test_each_data_source_is_its_own_inbox_item_so_one_dismissal_never_hides_another():

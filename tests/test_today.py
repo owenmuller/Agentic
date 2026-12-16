@@ -157,3 +157,25 @@ def test_tap_targets_are_at_least_44_points():
     for rule in (".seg a{", ".chips a{", ".list li{"):
         block = shell.CSS.split(rule, 1)[1].split("}", 1)[0]
         assert "min-height:44px" in block, rule
+
+
+def test_after_midnight_in_new_york_the_coming_sessions_plan_still_shows():
+    """2026-12-16, 00:30 in New York (9:30 PM Tuesday in Pacific): Wednesday's draft is dated "today" in
+    New York, and it is still the plan to show, as "Tomorrow" where the reader is; the session that ran
+    is today's, not "Yesterday"."""
+    class Src:
+        def ledger(self, name):
+            return [{"event": "snapshot", "at": "2026-12-15T20:55:00+00:00"}] if name == "ai-trader" else []
+
+        def drafts(self):
+            return {"2026-12-16": {"outlook": {"trend": "trend_down", "risk": "risk_off"}, "scenarios": []}}
+
+    now = datetime(2026, 12, 16, 5, 30, tzinfo=timezone.utc)
+    html = today.tomorrow_card(Src(), now, {})
+    assert ">Tomorrow<" in html and "For Wednesday, the plan expects" in html
+    assert "is written at" not in html
+    # once Wednesday's session has run, the next plan is Thursday's, not yet written
+    class Ran(Src):
+        def ledger(self, name):
+            return [{"event": "snapshot", "at": "2026-12-16T20:55:00+00:00"}] if name == "ai-trader" else []
+    assert "is written at 3:30 PM the evening before" in today.tomorrow_card(Ran(), now + timedelta(hours=18), {})

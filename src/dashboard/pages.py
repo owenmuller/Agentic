@@ -15,12 +15,12 @@ from html import escape, unescape
 from typing import Any, Callable, Optional
 
 from dashboard import digest as dg
-from dashboard import actions, explain, inbox, investigations, progress, shell, svg, today, trades_tab, views
+from dashboard import actions, explain, inbox, investigations, more as more_tab, plain, progress, shell, svg, today, trades_tab, views
 
-NAV = (("/", "Today"), ("/inbox", "Inbox"), ("/digest", "Digest"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
+NAV = (("/", "Today"), ("/inbox", "Inbox"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Overview"),
        ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"), ("/returns", "Returns"),
        ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"), ("/controls", "Controls"),
-       ("/actions", "Actions"), ("/investigation", "Investigations"))
+       ("/actions", "Actions"), ("/investigation", "Investigations"), ("/settings", "Settings"))
 REFRESH_SECONDS = 180
 
 #: secret shapes no page may carry, whatever a ledger holds (the web knows no
@@ -187,6 +187,7 @@ line-height:1.5;color:var(--ink);font-weight:400}
 dl.terms dt{font-weight:700;margin-top:12px}dl.terms dd{margin:2px 0 0}dl.terms .good{color:var(--ink-2)}
 """ + "".join(f".line.s{i}{{stroke:var(--s{i})}}.area.s{i},.bar.s{i},.sw.s{i},.dot.s{i}{{fill:var(--s{i});"
               f"background:var(--s{i})}}" for i in range(1, 9))
+CSS = shell.with_looks(CSS)    # Settings: appearance (stage 5)
 
 #: the one script (human ruling 2026-12-10, item 16), progressive: with it
 #: off every page is complete as served. (1) chart hover; (2) live updates in
@@ -321,7 +322,7 @@ def freshness(feed: dict, now: datetime, live: bool) -> tuple[str, str]:
         return (f'<span class="fresh" title="written {local:%Y-%m-%d %H:%M} ET"><i class="stale"></i>'
                 f'data {age:.0f} min old</span>'), failed
     return (f'<span class="fresh" title="written {local:%Y-%m-%d %H:%M} ET"><i class="{"live" if live else ""}"></i>'
-            f'{"live &middot; " if live else ""}updated {local:%H:%M} ET</span>'), failed
+            f'{"live &middot; " if live else ""}updated {plain.clock(at)}</span>'), failed
 
 
 #: the phone's bottom nav: the overhaul's five tabs (DASHBOARD OVERHAUL, human
@@ -380,8 +381,6 @@ def _series(feed: dict, key: str) -> dict[date, float]:
     return {date.fromisoformat(k): float(v) for k, v in ((feed.get("series") or {}).get(key) or {}).items()}
 
 
-# -- the Digest (the landing page) -----------------------------------------------------------
-
 def _signed(value: Optional[float]) -> str:
     """A signed percentage, green or red (the sign carries it too)."""
     if value is None:
@@ -389,173 +388,6 @@ def _signed(value: Optional[float]) -> str:
     if abs(value) < 5e-5:
         return "0.00%"                # never "-0.00%": flat is grey and unsigned
     return f'<span class="{"up" if value > 0 else "down"}">{value:+.2%}</span>'
-
-
-def _start(text: Any) -> str:
-    d = _d(text)
-    return f"{d:%b} {d.day}" if d else "start"
-
-
-def _section(title: str, href: str, link: str, body: str, help_key: str) -> str:
-    return (f'<section class="dcard"><h2>{e(title)}<a href="{href}">{e(link)} &rarr;</a></h2>{qmark(help_key)}'
-            f'{body}</section>')
-
-
-def _inbox_item(i: dg.Item, found: dict, waiting: set) -> str:
-    """A red item, its action, and (step 6a) the investigator's diagnosis,
-    "Investigating", or the link that asks for one."""
-    out = (f'<div class="item"><a href="{i.href}">{e(i.text)}</a>'
-           + (f' <a class="act" href="{e(i.action)}">{e(i.action_label)}</a>' if i.action else ""))
-    report = found.get(i.key) if i.key else None
-    if i.key and i.key in waiting:
-        out += "<div class='diag'>Investigating: the diagnosis appears here within a few minutes.</div>"
-    elif report is not None:
-        fixed = investigations.fix_line(investigations.read_fix(str(report.get("id", ""))))
-        out += (f"<div class='diag'>Diagnosis: <a href='/investigation?id={e(report.get('id'))}'>"
-                f"{e(report.get('summary') or 'read the report')}</a>"
-                + (f" &middot; {e(fixed)}" if fixed else "") + "</div>")
-    elif i.key:
-        out += f' <a class="act" href="/action?do=investigate&amp;incident={e(i.key)}">Investigate</a>'
-    if i.key and actions.dismissable(i.key):
-        out += f' <a class="act" href="/action?do=dismiss&amp;incident={e(i.key)}">Dismiss</a>'
-    return out + "</div>"
-
-
-def digest(src: views.Sources, q: dict, now: datetime) -> str:
-    feed = src.feed()
-    today = now.astimezone(views.NY).date()
-    out = []
-    # 1. the inbox: red only for what the human must act on (kill switches, production #urgent cards,
-    #    failed units, production data gaps); grey notes beneath; "All clear" when empty
-    st = dg.live_status(feed, now)
-    reports = investigations.read_reports(now=now)
-    found, waiting = investigations.latest(reports), investigations.pending(actions.read_audit(), reports, now)
-    notes = ("<p class='note'>" + " &middot; ".join(f'<a href="{i.href}">{e(i.text)}</a>' for i in st.notes) + "</p>"
-             if st.notes else "")
-    if st.red:
-        n = sum(i.count for i in st.red)
-        out.append(f'<section class="status inbox bad"><h2 class="head">Inbox &middot; {n} thing{"s" if n != 1 else ""} '
-                   f'need{"s" if n == 1 else ""} you</h2>{qmark("digest_status")}'
-                   + "".join(_inbox_item(i, found, waiting) for i in st.red)
-                   + f"{notes}</section>")
-    else:
-        out.append('<section class="status inbox ok"><h2 class="head">&#10003; All clear</h2>'
-                   f'{qmark("digest_status")}'
-                   '<p class="clear muted">Nothing needs you: no kill switch tripped or near, and no #urgent card, '
-                   f'failed program or data gap from production in the last 24 hours.</p>{notes}</section>')
-    # 2. tiles, each with its trend line since its start
-    tiles = []
-    for k, t in enumerate(dg.tiles(feed)):
-        big = f'<div class="big">{usd(t["value"])}</div>' if t["value"] is not None else ""
-        spark = svg.sparkline(t["spark"], dg.tone(t["since"]), label=f"{t['title']} since {_start(t['start'])}")
-        tiles.append(f'<a class="dtile{" wide" if k == 0 else ""}" href="{t["href"]}"><div class="lbl">{e(t["title"])}</div>'
-                     f'{big}{spark}<div class="row"><span><small>Today</small>{_signed(t["today"])}</span>'
-                     f'<span><small>Since {e(_start(t["start"]))}</small>{_signed(t["since"])}</span></div></a>')
-    out.append(f'<section class="dgroup"><h2 class="dsub">Where the money stands</h2>{qmark("digest_tiles")}'
-               f'<div class="dtiles">{"".join(tiles)}</div></section>')
-    letter = _letter(feed, today)
-    if letter and letter[0]:                     # the finished week's letter leads, Friday evening to Monday
-        out.append(letter[1])
-    # 3. today: the sentences, then the session as a timeline
-    paper = src.ledger("ai-trader")
-    live = src.ledger("live-mirror")
-    day = dg.session_day(paper, today) or today
-    rows = views.trades(paper, live)
-    plan_day = next((p for p in views.plan_days(paper, src.drafts(), {}) if p.day == day), None)
-    sentences = dg.today_sentences(rows, plan_day, day)
-    events = dg.timeline(rows, plan_day, live, day)
-    line = ("<ol class='tl'>" + "".join(f"<li><span class='tm'>{e(ev.when)}</span><i class='tdot {ev.tone}'></i>"
-                                         f"<span>{e(ev.text)}</span></li>" for ev in events) + "</ol>" if events else "")
-    title = "Today" if day == today else f"Last session, {day:%a %b} {day.day}"
-    out.append(_section(title, "/trades", "Trades", "".join(f"<p>{e(s.text)}</p>" for s in sentences) + line,
-                        "digest_today"))
-    # 4. tomorrow
-    tm = dg.tomorrow(src.drafts(), today)
-    if tm is None:
-        body = "<p class='muted'>The next session's plan is written at 18:30 ET.</p>"
-        head = "Tomorrow"
-    else:
-        head = "Tomorrow" if tm["day"] == today + timedelta(days=1) else f"Next session, {tm['day']:%a %b} {tm['day'].day}"
-        body = (f"<p>{e(tm['regime'])}</p>" if tm["regime"] else "")
-        if tm["scenarios"]:
-            body += ("<p class='small muted'>Its top setups"
-                     + (f" ({len(tm['scenarios'])} of {tm['count']})" if tm["count"] > len(tm["scenarios"]) else "")
-                     + ":</p><ul class='plain'>" + "".join(f"<li>{e(s)}</li>" for s in tm["scenarios"]) + "</ul>")
-        else:
-            body += f"<p>No setups planned{': ' + e(tm['none_reason']) if tm['none_reason'] else '.'}</p>"
-    out.append(_section(head, "/plan", "Plan", body, "digest_tomorrow"))
-    # 5. report card
-    rc = dg.report_card(feed)
-    rings = _rings(rc, feed, today)
-    if rc is None:
-        body = rings + "<p class='muted'>No report card in the data yet.</p>"
-    else:
-        body = (rings + "<p class='small muted'>AI trader (paper), this month so far</p><ul class='goals'>"
-                + "".join(f'<li><span class="mark {"met" if g["met"] else "na" if g["met"] is None else "missed"}">'
-                          f'{"&#10003;" if g["met"] else "&ndash;" if g["met"] is None else "&#10007;"}</span>'
-                          f'<span class="gname">{e(g["name"])}</span><span class="gval">{e(g["value"])}</span></li>'
-                          for g in rc["goals"]) + "</ul>"
-                + (f"<p>{e(rc['live'])}</p>" if rc["live"] else "")
-                + "<p class='small muted'>Judge these quarterly: a month is mostly noise.</p>")
-    out.append(_section("Report card and experiments", "/report-card", "Report card", body, "digest_report"))
-    # 6. one chart: each account joins the SPY line at its own start
-    lines, marks = dg.chart(feed.get("series") or {})
-    note = ""
-    if marks:
-        note = ("<p class='small muted'>SPY starts at 100 on " + e(_start(min(m[1] for m in marks)))
-                + ". Each account joins the SPY line on its own first day, so the gap between a line and SPY is how "
-                "it has done against SPY since it started.</p>")
-    out.append(_section("Since each start, against SPY", "/returns", "Returns",
-                        svg.line_chart("Growth of 100", lines, fmt="index", chart_id="digest", marks=marks) + note,
-                        "digest_chart"))
-    # 7. lesson
-    text = dg.lesson(feed.get("learning") or {}, today)
-    out.append(_section("This week's lesson", "/learning", "Learning",
-                        f"<p>{e(text)}</p>" if text else "<p class='muted'>Nothing new yet.</p>", "digest_lesson"))
-    # 8. the week so far (the finished week's letter leads instead, above)
-    if letter and not letter[0]:
-        out.append(letter[1])
-    return layout("/digest", "Digest", f'<div class="digest">{"".join(out)}</div>', feed, now)
-
-
-RINGS_EXPERIMENTS = 2
-
-
-def _rings(rc: Optional[dict], feed: dict, today: date) -> str:
-    """Goals met this month (green: good) and the nearest decisions' way to
-    their decision point (blue: progress), each a ring with its label."""
-    out = []
-    if rc is not None:
-        judged = [g for g in rc["goals"] if g["met"] is not None]
-        met = sum(1 for g in judged if g["met"])
-        if judged:
-            n = len(judged)
-            ring = svg.ring(met / n, f"{met}/{n}", "good", label=f"{met} of {n} goals met")
-            out.append(f'<a href="/report-card">{ring}goals met</a>')
-    cards = [c for c in (feed.get("experiments") or {}).get("active") or []
-             if c.get("fraction") is not None and c.get("due") and str(c["due"]) >= today.isoformat()]
-    for c in sorted(cards, key=lambda c: str(c["due"]))[:RINGS_EXPERIMENTS]:
-        frac = float(c["fraction"])
-        title = str(c.get("title") or "")
-        ring = svg.ring(frac, f"{min(frac, 1.0):.0%}", "progress", label=f"{title}: {frac:.0%} of the way")
-        out.append(f'<a href="/experiments">{ring}{e(title)}</a>')
-    return f'<div class="rings">{"".join(out)}</div>' if out else ""
-
-
-def _letter(feed: dict, today: date) -> Optional[tuple[bool, str]]:
-    """The week's letter as a Digest section: (final, html). Final from
-    Friday 17:00 ET until the next Monday; before that it is the week so far.
-    None when the feed has no letter for this week."""
-    lt = feed.get("letter") or {}
-    week = _d(lt.get("week"))
-    if not lt.get("sentences") or week is None or not week <= today < week + timedelta(days=7):
-        return None
-    final = bool(lt.get("final"))
-    title = "Friday letter" if final else "This week so far"
-    sub = (f"<p class='small muted'>{e(lt.get('title'))}" + (", sent to #reports" if lt.get("sent") else "")
-           + ". Built from the week's records by fixed templates.</p>")
-    body = sub + "".join(f"<p>{e(s)}</p>" for s in lt["sentences"])
-    return final, _section(title, "/experiments", "Experiments", body, "digest_letter")
 
 
 # -- a. Home ---------------------------------------------------------------------------------
@@ -612,7 +444,7 @@ def home(src: views.Sources, q: dict, now: datetime) -> str:
           '<span class="badge b-good">yes</span>' if a.get("delivered") else f'<span class="badge b-bad">FAILED</span> {e(a.get("reason"))}']
          for a in urgent]) + '<p class="small muted">There is no acknowledgement in the card system, so "open" here '
         'means every #urgent card (and every failed delivery) of the last 72 hours.</p>', "home_urgent")
-    return layout("/home", "Home", accounts + kill + today_card + memo_card(feed.get("memo")) + alerts, feed, now)
+    return layout("/home", "Overview", accounts + kill + today_card + memo_card(feed.get("memo")) + alerts, feed, now)
 
 
 def _w(value: Optional[float]) -> str:
@@ -1242,17 +1074,6 @@ def experiments(src: views.Sources, q: dict, now: datetime) -> str:
     return layout("/experiments", "Experiments", '<div class="prose">' + "".join(out) + "</div>", feed, now)
 
 
-# -- More (the phone's fourth tab) -----------------------------------------------------------
-
-def more(src: views.Sources, q: dict, now: datetime) -> str:
-    """Every tab the phone's bottom nav does not carry, with what it answers."""
-    feed = src.feed()
-    answers = dict(explain.TABS)
-    items = "".join(f'<li><a href="{href}"><b>{e(label)}</b><span>{e(answers[label])}</span></a></li>'
-                    for href, label in MORE)
-    return layout("/more", "More", card("The other tabs", f"<ul class='more'>{items}</ul>", "more"), feed, now)
-
-
 # -- Actions (steps 5b-5c): the preview, the refusal, what happened, the controls -------------
 
 #: a kill-switch row's label prefix -> the account a button acts on
@@ -1785,7 +1606,7 @@ def progress_page(src: views.Sources, q: dict, now: datetime) -> str:
 
 
 def inbox_page(src: views.Sources, q: dict, now: datetime) -> str:
-    """The Inbox tab (the overhaul's stage 4); the old Digest moved to /digest."""
+    """The Inbox tab (the overhaul's stage 4)."""
     return scrub(inbox.page(src, q, now))
 
 
@@ -1794,10 +1615,22 @@ def today_page(src: views.Sources, q: dict, now: datetime) -> str:
     return scrub(today.page(src, q, now))
 
 
+def more_page(src: views.Sources, q: dict, now: datetime) -> str:
+    """More (the overhaul's stage 5), scrubbed like every page."""
+    return scrub(more_tab.page(src, q, now))
+
+
+def settings_page(src: views.Sources, q: dict, now: datetime) -> str:
+    """Settings (stage 5): the choices live in the browser's own cookie."""
+    return scrub(more_tab.settings_page(src, q, now))
+
+
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
-    "/": today_page, "/inbox": inbox_page, "/digest": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": progress_page, "/plan": plan, "/trades": trades_page, "/case": lambda src, q, now: scrub(case(src, q, now)), "/returns": returns,
-    "/momentum": momentum, "/learning": learning, "/health": health, "/more": more, "/controls": controls,
-    "/actions": actions_page, "/investigation": investigation,
+    "/": today_page, "/inbox": inbox_page, "/guide": guide, "/experiments": experiments, "/home": home,
+    "/report-card": progress_page, "/plan": plan, "/trades": trades_page,
+    "/case": lambda src, q, now: scrub(case(src, q, now)), "/returns": returns, "/momentum": momentum,
+    "/learning": learning, "/health": health, "/more": more_page, "/settings": settings_page,
+    "/controls": controls, "/actions": actions_page, "/investigation": investigation,
 }
 
 
