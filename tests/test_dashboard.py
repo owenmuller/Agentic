@@ -40,7 +40,7 @@ from lab import scoreboard as board_mod
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py", "digest.py", "explain.py", "experiments.py", "letter.py",
-               "more.py", "prefs.py",
+               "more.py", "prefs.py", "tools.py", "summary.py",
                "plain.py", "shell.py", "today.py", "trades_tab.py", "rewrite.py",
                "identity.py", "actions.py")
 
@@ -935,14 +935,20 @@ def test_the_guide_covers_the_experiments_the_tabs_and_every_term(server):
     _, html = _get(server, "/guide")
     for title in ("can AI planning beat the market", "can rules beat SPMO", "does it work with real money"):
         assert title in html
-    for _, name in pages.NAV:
-        assert f">{name}</a></dt>" in html
-    terms = [t for t, _, _ in explain.GLOSSARY]
-    for want in ("R (result per unit of risk)", "vs SPY", "Drawdown", "Kill switch", "Regime", "Trigger", "Setup",
-                 "Contrarian", "Chasing", "Shadow", "Proxy / stand-in", "Calibration", "Process", "Selection",
+    from dashboard import more, plain, shell
+
+    for href, label, _ in shell.TABS:                       # every page the phone reaches, under its own label
+        assert f'href="{href}"><span class="nm"><b>{label}</b>' in html
+    for href, label, _, _ in more.ROWS:
+        assert f'href="{href}"><span class="nm"><b>{label}</b>' in html
+    # each term under its plain name, the detailed pages' name behind Details (stage 6)
+    tech = " ".join(t for _, t, _, _ in explain.GLOSSARY)
+    for want in ("R, the result per unit of risk", "vs SPY", "Drawdown", "Kill switch", "Regime", "Trigger", "Setup",
+                 "Contrarian", "Chasing", "Shadow", "Proxy", "stand-in", "Calibration", "Process", "Selection",
                  "Timing", "Modified Dietz"):
-        assert want in terms
-    assert html.count("Good looks like:") == len(explain.GLOSSARY)
+        assert want in tech
+    assert html.count('<p class="sub">Good looks like: ') == len(explain.GLOSSARY)
+    assert plain.code_speak(html) == [], plain.code_speak(html)
 
 
 def test_the_experiments_page_shows_each_card_with_its_bar_and_the_closed_verdicts(server):

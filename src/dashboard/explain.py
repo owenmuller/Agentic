@@ -196,18 +196,17 @@ HELP: dict[str, str] = {
         "The three questions this whole system is asking. Every account and report exists to answer one of them. "
         "Good looks like knowing which question a number answers before reading it."),
     "controls_accounts": (
-        "Halt stops an account opening anything; resume clears a halt or a tripped kill switch (a trip also "
-        "re-bases the high-water mark; lifting a halt alone keeps it). Both are high risk: each asks for the account name, a reason and a code from your "
-        "authenticator, and runs the same command you would type on the server. Good looks like every account "
-        "clear, and this page rarely used."),
+        "Pause stops an account buying anything new; resume lets it buy again. Both ask you to type the account's "
+        "name, a reason and the code from your authenticator app, and show you what will happen first. Good looks "
+        "like every account trading normally, and this page rarely used."),
     "controls_units": (
-        "The background programs the fixer may restart, and their state. It restarts a failed one once a day by "
-        "itself; after that a restart waits for your approval here. Good looks like every program active or "
-        "inactive with a clean result, and nothing to approve."),
+        "The background programs you may restart from here, and how each is doing. A program that stops with a "
+        "fault is restarted once a day on its own; after that, a restart waits for you here. Good looks like every "
+        "program running or waiting for its next run, and nothing to restart."),
     "controls_limits": (
-        "The risk limits the phone may lower: risk per trade, position caps, kill switches and the daily loss "
-        "limit. Each change is a dated commit that takes effect when the program next starts; raising a limit "
-        "again is a laptop ruling. Good looks like rarely needing it, and every change written down."),
+        "The limits you may lower from the phone: risk per trade, the largest position, the safety stops and the "
+        "daily loss limit. Each change is written down with the date and takes effect when the program next starts; "
+        "raising one again is done on the laptop. Good looks like rarely needing it."),
     "action_tighten": (
         "The first step of lowering a limit: its value now and the new one you want, in percent. The next page "
         "shows what it changes and asks for the account name, a reason and a code. Good looks like a value below "
@@ -311,10 +310,10 @@ HELP: dict[str, str] = {
         "itself, or anyone on the tailnet could claim to be you. This page shows every value that arrived. Good "
         "looks like a request carrying a made-up login still showing only yours."),
     "guide_tabs": (
-        "What each tab of the dashboard is for, in one line. Good looks like finding any number in one tap."),
+        "What each page is for, in one line. Good looks like finding any number in one or two taps."),
     "guide_glossary": (
-        "The terms the dashboard uses, each in one sentence with what a good reading looks like. Good looks like "
-        "never needing a term explained twice."),
+        "The words the dashboard uses, each in one sentence with what a good reading looks like; the name the "
+        "detailed pages use is under Details. Good looks like never needing a word explained twice."),
     # -- Today (the overhaul, stage 1): plain words only, no codes or abbreviations --
     "today_highlights": (
         "The day in a few sentences: how the market moved, what was bought or why nothing was, what was sold "
@@ -387,112 +386,117 @@ HELP: dict[str, str] = {
         "How far back the chart on Today reaches when it opens: one day, a week, a month, three months or since "
         "the account started. The buttons under the chart still change it. Good looks like a range long enough "
         "that one day's noise does not decide how you feel."),
+    "summary": (
+        "The page in two or three sentences: whether everything is okay, and anything you should know. The "
+        "detail below is the full record, unchanged. Good looks like a summary that leaves nothing to look up."),
     "settings_look": (
         "Light, dark, or following your phone. It changes the colours only, in this browser only. Good looks like "
         "whatever is easiest to read where you use it."),
 }
 
-#: the Guide tab, part (a): the three experiments
+#: the Guide, part (a): the three experiments (plain words: stage 6)
 EXPERIMENTS = (
     ("AI trader (paper): can AI planning beat the market?",
-     "A paper account of about $100,000 where an AI plans each session the evening before, arms price triggers, "
-     "and trades stocks, funds and options within fixed rules: 2% of the account at risk a trade, a stop on every "
-     "trade, at most five positions, and a 12% kill switch. It is graded against SPY and per unit of risk.",
+     "A paper account of about $100,000 where an AI plans each session the evening before, sets the prices at which "
+     "it will act, and trades stocks, funds and options within fixed rules: 2% of the account at risk a trade, a "
+     "planned exit on every trade, at most five positions, and a safety stop at a 12% fall. It is graded against "
+     "the S&P 500 and per $1 risked.",
      "Progress, Plan, Trades and Learning."),
-    ("Momentum sleeve: can rules beat SPMO?",
-     "Part of the main paper book holds the 15 strongest large US stocks by a fixed score, re-ranked monthly. No "
-     "AI decides the trades (an AI may only veto a name for a specific reason). The binding test is SPMO, a "
-     "momentum fund anyone can buy: if the sleeve trails it after 12 months, replacing it with SPMO is considered.",
+    ("Momentum rules: can rules beat SPMO?",
+     "Part of the main paper account holds the 15 strongest large US stocks by a fixed score, re-ranked each month. "
+     "No AI picks the trades; an AI may only turn a name down for a stated reason. The test is SPMO, a momentum "
+     "fund anyone can buy: if the rules trail it after 12 months, switching to the fund is considered.",
      "Momentum and Returns."),
-    ("Live mirror: does it work with real money?",
-     "A small live Robinhood account (about $1,000) copies the paper AI trader's trades at its own size, with the "
-     "same risk rules, cash only. It tests fills, fees, skipped trades and the plumbing with real money, trade by "
+    ("Live account: does it work with real money?",
+     "A small Robinhood account (about $1,000) copies the paper AI trader's trades at its own size, with the same "
+     "rules, cash only. It tests prices paid, fees, skipped trades and the machinery with real money, trade by "
      "trade against the same paper trades.",
      "Today, Trades and Overview."),
 )
 
-#: the Guide tab, part (b): what each tab answers
+#: the Guide, part (b): what each page answers, by its label on the tab bar and in More
 TABS = (
     ("Today", "How are the accounts doing, and how did today go? The 30-second read."),
-    ("Inbox", "Does anything need me? What happened, and what to do about it."),
-    ("Guide", "What does all this mean? The three experiments, what each tab answers, and every term defined."),
-    ("Experiments", "What are we testing, how close is each decision, and what has already been decided?"),
-    ("Overview", "Every account in one table against SPY, the safety switches, the armed triggers and the weekly memo."),
-    ("Report card", "Is the AI trader meeting its five goals this month and over three months?"),
-    ("Plan", "What did the AI plan for each session, and what happened to each trigger?"),
-    ("Trades", "Every trade, its reasoning, its result, and what the live account did with it."),
-    ("Returns", "How have the accounts grown and fallen over time, and how are trade results spread?"),
-    ("Momentum", "How is the momentum sleeve doing against SPMO and its own variants, and what does it hold?"),
-    ("Learning", "What has the system learned from its own record, and what is being tested?"),
-    ("Health", "Are all the programs running, and did every alert arrive?"),
-    ("Controls", "Halt or resume an account, restart a failed program, or tighten a risk limit: each checked "
-                 "before it runs."),
-    ("Actions", "Everything asked from this dashboard: what the fixer decided and what the command did."),
-    ("Investigations", "What the investigator found behind a red item, and any fix it proposed with its tests."),
+    ("Trades", "What was bought or passed on, why, how it ended and what it taught."),
+    ("Progress", "Are the five goals being met this month, better or worse than last month?"),
+    ("Inbox", "Does anything need you? Each item with what happened and what to do."),
+    ("More", "Every other page, and Settings."),
+    ("Controls", "Pause or resume an account, tighten a limit, or restart a stopped program, each checked before "
+                 "it runs."),
+    ("Guide", "What everything means: this page."),
     ("Settings", "Which account Today opens on, how far back its chart reaches, and light or dark."),
+    ("Health", "Are all the programs running, and did every alert arrive?"),
+    ("Learning", "What has the system learned from its own record, and what is still being tested?"),
+    ("Momentum", "How are the momentum rules doing against SPMO and their own variants, and what do they hold?"),
+    ("Experiments", "Every test in full: what it measures, how it is decided and how far along it is."),
+    ("Investigations", "What the investigator found behind a problem, and any fix it proposed with its tests."),
+    ("Actions", "Everything asked from this dashboard, and what happened to each request."),
+    ("Returns", "Each account over time against the market, its falls from a peak, and its results per $1 "
+                "risked."),
+    ("Plan", "Each day's plan: what the AI expected, what it watched for and what came of it."),
+    ("Overview", "Every account in one table, each safety stop, today's plan and the weekly memo."),
 )
 
-#: the Guide tab, part (c): the glossary (term, one sentence, good looks like)
+#: the Guide, part (c): the glossary: (plain term, the detailed pages' name, one sentence, good looks like)
 GLOSSARY = (
-    ("R (result per unit of risk)",
-     "A trade's gain or loss divided by the amount it stood to lose at its stop when it was entered, so a trade "
-     "stopped out as planned is about -1R and one that made twice its risk is +2R.",
-     "An average above +0.2R over many trades, and few losses worse than -1R."),
-    ("vs SPY",
-     "The return minus SPY's return over the same days; SPY is the fund that tracks the S&P 500, the cost-free "
-     "alternative of simply holding the market.",
-     "Positive over months: the account earned more than holding the market would have."),
-    ("Drawdown",
-     "How far an account sits below its own highest value so far, as a percentage.",
-     "Shallow and short: under 8% for the AI trader, with recoveries in weeks."),
-    ("Kill switch",
-     "A rule that stops all new buying when an account falls a set share from its peak (12% for most accounts); "
-     "selling to reduce risk still works, and only you can reset it.",
-     "Never tripped, with the account well above its trip level."),
-    ("Regime",
-     "The AI trader's call on the market each session: trend up, trend down or range, and risk on or risk off, "
-     "from SPY's averages, the VIX (the market's fear gauge) and breadth.",
+    ("Per $1 risked", "R, the result per unit of risk",
+     "Every trade has a planned exit if it goes wrong, and what it would lose there is what it risked. A trade "
+     "that made twice that made $2 per $1 risked; one that hit its planned exit lost about $1 per $1 risked.",
+     "An average above 20¢ per $1 risked over many trades, and few losses worse than $1."),
+    ("Against the S&P 500", "vs SPY (SPY is the fund that tracks the S&P 500)",
+     "An account's return minus the S&P 500's over the same days: what it earned beyond simply holding the "
+     "market.",
+     "Above zero over months."),
+    ("Worst drop", "Drawdown, max DD",
+     "How far an account has fallen below its own best value so far, as a percentage.",
+     "Shallow and short: under 8% for the AI trader, recovered in weeks."),
+    ("Safety stop", "Kill switch; a pause by hand is a halt",
+     "A rule that stops all new buying when an account falls a set share from its best value (12% for most "
+     "accounts). Selling to reduce risk still works, and only you can start buying again.",
+     "Never reached, with every account well clear of its line."),
+    ("Market call", "Regime (trend up, trend down or range; risk on or risk off)",
+     "The AI trader's read of the market each session: rising, falling or sideways, and whether investors are "
+     "leaning in or cautious.",
      "Calls that match what the market then did, and trades that follow them."),
-    ("Trigger",
-     "A price condition the AI trader sets in its plan, such as 'buy if the stock closes a minute above its "
-     "opening range', which the engine then acts on automatically with no new AI call.",
-     "Most triggers fire or expire cleanly; few are refused or missed."),
-    ("Setup",
-     "The named pattern a trade is based on, from a fixed list (for example an opening-range breakout, a "
-     "pullback to an average, a failed breakout, positioning before a scheduled event).",
-     "Each setup positive per unit of risk after 20 trades; a losing setup is flagged for retirement."),
-    ("Contrarian",
-     "A trade against the AI's own market call, such as a buy when it called the trend down; allowed only when "
-     "tagged and explained.",
+    ("Planned setup", "Trigger",
+     "A price at which the AI's plan says to act, written ahead of time, such as 'buy if the stock moves above "
+     "its first-15-minutes high'. The rules then act on it with no new AI call.",
+     "Most are reached or end cleanly; few are refused or missed."),
+    ("Kind of trade", "Setup",
+     "The named pattern a trade is based on, from a fixed list: a breakout from the first minutes' range, a dip in "
+     "an uptrend, a breakout that failed, a position before a scheduled event.",
+     "Each kind ahead per $1 risked after 20 trades; a losing kind is flagged to retire."),
+    ("Against its own call", "Contrarian",
+     "A trade against the AI's own market call, such as buying when it called the market falling. It is allowed "
+     "only when marked and explained.",
      "Rare, each with a stated reason, and graded as its own group."),
-    ("Chasing",
-     "Buying after the move has already happened: measured as how far the price had moved since the prior close, "
-     "in units of the stock's normal daily range (ATR, the average true range of 14 days).",
-     "Under 10% of entries more than one normal day's range after the move."),
-    ("Shadow",
-     "A software-only copy of a strategy with one rule changed, run on live prices with no orders, so a change "
-     "can be tested before it touches money.",
-     "A shadow replaces the live rule only after it stays ahead on new data, and only with your approval."),
-    ("Proxy / stand-in",
-     "What the live account buys when the paper trade's option is too expensive for it: the stock for a call "
-     "(a proxy), or a 1x inverse index fund for an index put (a stand-in, such as SH for a SPY put).",
-     "Results per unit of risk close to the paper option they replace."),
-    ("Calibration",
-     "Whether the AI's higher-confidence ideas actually do better than its lower-confidence ones.",
-     "Hit rate and gain against SPY rising with each confidence band."),
-    ("Process",
-     "The share of closed trades judged right for the right reason (the thesis played out), rather than lucky "
-     "(the market carried it).",
-     "A rising share; a win with the wrong reason teaches nothing."),
-    ("Selection",
-     "Whether the ideas the AI trader takes beat the ideas it proposes but passes on or that the rules refuse.",
-     "Taken ideas ahead of untaken ones, with the 95% interval above zero."),
-    ("Timing",
-     "How much of a move had already happened when a trade was entered, since the prior close and since the "
-     "news became public.",
-     "A small median: entries before the move, not after it."),
-    ("Modified Dietz",
-     "A way to measure return when money is deposited or withdrawn, so a deposit is never counted as profit; the "
-     "live account's daily returns are chained with it into one time-weighted return.",
+    ("Late entry", "Chasing (measured in ATR, a stock's normal daily move)",
+     "Buying after the move has already happened, measured by how far the price had moved since the day before, "
+     "compared with that stock's normal day.",
+     "Under 10% of entries more than a normal day's move late."),
+    ("Practice copy", "Shadow",
+     "A copy of a strategy with one rule changed, run on live prices with no money, so a change is tested before "
+     "it touches money.",
+     "It replaces the real rule only after staying ahead on new data, and only with your approval."),
+    ("Bought the stock instead", "Proxy (for a call) or stand-in (for an index put)",
+     "When the paper trade's option costs too much for the small live account, it buys the stock instead of a "
+     "call, or a fund that rises when the index falls instead of an index put.",
+     "Results per $1 risked close to the option they replace."),
+    ("Confidence check", "Calibration",
+     "Whether the AI's more confident ideas actually do better than its less confident ones.",
+     "Wins and gains against the market rising with confidence."),
+    ("Reasoning held up", "Process",
+     "The share of closed trades where the reason given for the trade is what actually happened, rather than the "
+     "market carrying it.",
+     "A rising share; a win for the wrong reason teaches nothing."),
+    ("Picking", "Selection",
+     "Whether the ideas the AI trader takes do better than the ones it passes on or the rules refuse.",
+     "The ideas taken ahead, by more than chance."),
+    ("Timing", "Timing",
+     "How much of a move had already happened when a trade was bought, since the day before and since the news "
+     "came out.",
+     "A small amount: buying before the move, not after it."),
+    ("Return with deposits taken out", "Modified Dietz (time-weighted return)",
+     "A way to measure return when money is added or taken out, so a deposit never counts as profit.",
      "A return that moves only with trading results, never with deposits."),
 )

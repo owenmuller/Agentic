@@ -15,7 +15,8 @@ from html import escape, unescape
 from typing import Any, Callable, Optional
 
 from dashboard import digest as dg
-from dashboard import actions, explain, inbox, investigations, more as more_tab, plain, progress, shell, svg, today, trades_tab, views
+from dashboard import actions, explain, inbox, investigations, more as more_tab, plain, progress, shell, svg
+from dashboard import summary, today, tools, trades_tab, views
 
 NAV = (("/", "Today"), ("/inbox", "Inbox"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Overview"),
        ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"), ("/returns", "Returns"),
@@ -187,6 +188,7 @@ line-height:1.5;color:var(--ink);font-weight:400}
 dl.terms dt{font-weight:700;margin-top:12px}dl.terms dd{margin:2px 0 0}dl.terms .good{color:var(--ink-2)}
 """ + "".join(f".line.s{i}{{stroke:var(--s{i})}}.area.s{i},.bar.s{i},.sw.s{i},.dot.s{i}{{fill:var(--s{i});"
               f"background:var(--s{i})}}" for i in range(1, 9))
+CSS += ".summary p{font-size:16px;line-height:1.45;margin:6px 0}.summary h2{margin-top:0}"   # "In short" (stage 6)
 CSS = shell.with_looks(CSS)    # Settings: appearance (stage 5)
 
 #: the one script (human ruling 2026-12-10, item 16), progressive: with it
@@ -1022,25 +1024,6 @@ def health(src: views.Sources, q: dict, now: datetime) -> str:
     return layout("/health", "System health", "".join(out), feed, now)
 
 
-# -- Guide -----------------------------------------------------------------------------------
-
-def guide(src: views.Sources, q: dict, now: datetime) -> str:
-    """Plain English: the three experiments, what each tab answers, and the
-    glossary (static text from ``explain``)."""
-    feed = src.feed()
-    exps = "".join(f"<h3>{e(title)}</h3><p>{e(what)}</p><p class='small muted'>See: {e(where)}</p>"
-                   for title, what, where in explain.EXPERIMENTS)
-    answers = dict(explain.TABS)
-    tabs = "".join(f"<dt><a href='{href}'>{e(name)}</a></dt><dd>{e(answers[name])}</dd>" for href, name in NAV)
-    terms = "".join(f"<dt>{e(term)}</dt><dd>{e(what)}</dd><dd class='good'>Good looks like: {e(good)}</dd>"
-                    for term, what, good in explain.GLOSSARY)
-    body = ('<div class="prose">'
-            + card("The three experiments", exps, "guide_experiments")
-            + card("What each tab answers", f"<dl class='terms'>{tabs}</dl>", "guide_tabs")
-            + card("Glossary", f"<dl class='terms'>{terms}</dl>", "guide_glossary") + "</div>")
-    return layout("/guide", "Guide", body, feed, now)
-
-
 # -- Experiments -----------------------------------------------------------------------------
 
 def experiments(src: views.Sources, q: dict, now: datetime) -> str:
@@ -1528,39 +1511,6 @@ def actions_page(src: views.Sources, q: dict, now: datetime) -> str:
     return layout("/actions", "Actions", "".join(out), feed, now)
 
 
-def controls(src: views.Sources, q: dict, now: datetime) -> str:
-    """Halt or resume an account (high risk: the code), restart a failed
-    program (the fixer's own list). Each link opens a preview first."""
-    feed = src.feed()
-    states = account_states(feed)
-    rows = []
-    for account, label in actions.ACCOUNTS.items():
-        s = states.get(account)
-        links = (f'<a href="/action?do=halt&amp;account={account}">Halt</a> &middot; '
-                 f'<a href="/action?do=resume&amp;account={account}">Resume</a>')
-        rows.append([f"{e(label)}<br><span class='muted'>{e(account)}</span>", _state_badge(s), links])
-    accounts = card("Accounts", table(["Account", "State", "Act"], rows), "controls_accounts")
-    unit_rows = []
-    for unit in actions.UNITS:
-        u = _unit_row(feed, unit)
-        failed = bool(u) and u.get("ActiveState") == "failed"
-        state = f"{u.get('ActiveState')} ({u.get('Result')})" if u else "not in the data"
-        act = (f'<a href="/action?do=restart&amp;unit={unit}">Restart</a>' if failed
-               else "<span class='muted'>only when failed</span>")
-        unit_rows.append([e(unit.removesuffix(".service")), e(state), act])
-    units = card("Programs the fixer may restart", table(["Program", "State", "Act"], unit_rows), "controls_units")
-    limit_rows = []
-    for lid, spec in actions.LIMITS.items():
-        current = actions.current_pct(lid)
-        limit_rows.append([f"{e(spec.label)}<br><span class='muted'>{e(spec.account)}</span>",
-                           f"{e(current)}%" if current is not None else "unreadable",
-                           f'<a href="/action?do=tighten&amp;limit={lid}">Tighten</a>'])
-    limits = card("Risk limits (tighten only)", table(["Limit", "Now", "Act"], limit_rows), "controls_limits")
-    log = ("<p><a href='/actions'>Every request and what happened</a> &middot; "
-           "<a href='/investigation'>The investigator's reports</a></p>")
-    return layout("/controls", "Controls", accounts + limits + units + log, feed, now)
-
-
 # -- Who am I (the identity probe, step 5a) ---------------------------------------------------
 
 def _values(values: tuple) -> str:
@@ -1625,13 +1575,39 @@ def settings_page(src: views.Sources, q: dict, now: datetime) -> str:
     return scrub(more_tab.settings_page(src, q, now))
 
 
+def guide_page(src: views.Sources, q: dict, now: datetime) -> str:
+    return scrub(tools.guide(src, q, now))
+
+
+def controls_page(src: views.Sources, q: dict, now: datetime) -> str:
+    return scrub(tools.controls(src, q, now))
+
+
+def _with_summary(path: str, fn: Callable[[views.Sources, dict, datetime], str]
+                  ) -> Callable[[views.Sources, dict, datetime], str]:
+    """An Advanced page with its "In short" card first (stage 6); the page's
+    own content below is unchanged."""
+    def page(src: views.Sources, q: dict, now: datetime) -> str:
+        html = fn(src, q, now)
+        at = html.find("<main>")
+        if at < 0:
+            return html
+        at += len("<main>")
+        return scrub(html[:at] + summary.card(path, src, now) + html[at:])
+    page.__name__ = getattr(fn, "__name__", "page")
+    return page
+
+
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
-    "/": today_page, "/inbox": inbox_page, "/guide": guide, "/experiments": experiments, "/home": home,
+    "/": today_page, "/inbox": inbox_page, "/guide": guide_page, "/experiments": experiments, "/home": home,
     "/report-card": progress_page, "/plan": plan, "/trades": trades_page,
     "/case": lambda src, q, now: scrub(case(src, q, now)), "/returns": returns, "/momentum": momentum,
     "/learning": learning, "/health": health, "/more": more_page, "/settings": settings_page,
-    "/controls": controls, "/actions": actions_page, "/investigation": investigation,
+    "/controls": controls_page, "/actions": actions_page, "/investigation": investigation,
 }
+#: every Advanced page opens with its "In short" card (stage 6)
+for _path in summary.SUMMARIES:
+    PAGES[_path] = _with_summary(_path, PAGES[_path])
 
 
 def api_digest(src: views.Sources, now: datetime) -> dict:

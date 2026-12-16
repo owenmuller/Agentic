@@ -338,7 +338,9 @@ CODE_SPEAK = (
                           r"high-water mark|Modified Dietz|NAV|ATR|VWAP|trend_\w+|risk_o(n|ff))\b", re.I)),
 )
 
-_SKIP_BLOCKS = re.compile(r"<(script|style|head)\b.*?</\1>", re.S | re.I)
+#: never checked: code, and a <kbd> key, which shows a command word or an account name exactly as the system
+#: names it (stage 6: Controls keeps the words you type; a test holds each key to that list)
+_SKIP_BLOCKS = re.compile(r"<(script|style|head|kbd)\b.*?</\1>", re.S | re.I)
 _TAGS = re.compile(r"<[^>]+>")
 
 

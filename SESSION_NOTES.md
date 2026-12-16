@@ -4167,6 +4167,22 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-16 (12:30 ET) — stage 6, light: Controls and the Guide plain; "In short" on every Advanced page; overhaul closed
+
+- **From the human:** the web was restarted after stage 5. The Settings cookie was APPROVED as within the read-only rule. Stage 6 was ruled in its light version.
+- **Built** (CLAUDE.md § DASHBOARD OVERHAUL, "Stage 6, light"):
+  - Controls in plain words. The command words and the account names you type stay, shown as keys. Each action carries what it does, what could go wrong and when you'd use it.
+  - The Guide in plain words, with the detailed pages' names under Details.
+  - An "In short" card on all nine Advanced pages.
+- **Production's feed, on a scratch server:** Controls, the Guide, More, Inbox and Today read clean. All nine cards read clean. Fixed on the way:
+  - The ladder's alert row (its label says "no kill switch") was read as "the closest safety stop".
+  - "The ai trader": the capitalisation was lost.
+  - A dismissal read as "do something".
+  - The plan's sentence read "read the market as market falling".
+- **Not done (the light version, as ruled):** the Advanced pages' own tables keep their technical wording under the card. The action previews behind Controls' buttons are unchanged.
+- At 390 px, light and dark: no page wider than the screen. Screenshots: `scratchpad/measure/{_controls,_guide,_health,_returns,_plan,_home}-390.png` and `_controls_dark-390.png`.
+- **Root step:** restart the web. The fixer is unchanged.
+
 ### 2026-12-16 (01:15 ET) — stage 5 (More and Settings) built; the old Digest's parts moved; the overhaul's five stages done
 
 - **Root steps from the last session, done (the human):** the fixer was re-installed (the typed word is "install") and the web restarted. The auto-grey rule (decision 5) was APPROVED as described.

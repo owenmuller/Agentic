@@ -896,7 +896,7 @@ def test_the_executor_rechecks_a_tightening_order(tmp_path):
 
 def test_the_controls_list_each_limit_with_its_value(env):
     status, _, html, = call(env.sock, "GET", "/controls", [(LOGIN, OWNER)])
-    assert status == 200 and "Risk limits (tighten only)" in html
+    assert status == 200 and "Limits you can tighten" in html
     for lid in actions.LIMITS:
         assert f"/action?do=tighten&amp;limit={lid}" in html
 

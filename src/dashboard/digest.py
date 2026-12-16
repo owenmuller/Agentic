@@ -48,7 +48,7 @@ class Item:
 #: a dashboard request in words, for the Inbox's grey notes
 ASKED = {"restart": "restart a stopped program", "halt": "pause an account", "resume": "resume an account",
          "deploy": "install a fix", "install": "install a fix", "tighten": "tighten a limit",
-         "investigate": "ask the investigator", "reply": "reply to the investigator"}
+         "investigate": "ask the investigator", "reply": "reply to the investigator", "dismiss": "dismiss an item"}
 DONE = {"restarted": "went through", "started": "started", "waiting": "is waiting for its time window",
         "expired": "expired before it could run"}
 

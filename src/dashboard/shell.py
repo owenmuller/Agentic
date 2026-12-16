@@ -218,6 +218,18 @@ color:var(--ink);flex:1}.opts a span{flex:1;font-size:16px}
 .dot.s1{fill:var(--s1)}.dot.s2{fill:var(--s2)}.dot.s3{fill:var(--s3)}
 .sw.s1{border-color:var(--s1)}.sw.s2{border-color:var(--s2)}.sw.s3{border-color:var(--s3)}
 .legend.wrap{flex-wrap:wrap;gap:6px 14px}
+/* stage 6: the tools pages in plain words */
+kbd{font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--fill);color:var(--ink);border-radius:6px;
+padding:2px 7px;border:1px solid var(--sep)}.btn kbd{background:transparent;border:0;padding:0;font-size:15px}
+.lead{font-size:15px;color:var(--ink2);margin:4px 4px 12px}
+.ctl{padding:12px 14px;margin:0 0 10px}.ctl-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.ctl-top b{font-size:17px}.st{font-size:13px;color:var(--ink2);white-space:nowrap}.st.good{color:var(--green)}
+.st.bad{color:var(--red);font-weight:600}.ctl-act{border-top:1px solid var(--sep);margin-top:10px;padding-top:10px}
+.ctl-act .btn{min-width:96px}.btn.off{background:var(--fill);color:var(--ink3);cursor:default}
+.ctl-act .off{font-size:13px;color:var(--ink2);margin:6px 0 0}
+dl.why{margin:8px 0 0;font-size:14px;line-height:1.4}dl.why dt{color:var(--ink2);font-size:12px;margin-top:6px}
+dl.why dd{margin:1px 0 0}.ctl .type{font-size:13px;color:var(--ink2);margin:10px 0 0}
+.term{margin:0 0 10px}.term .details{padding:0 14px 10px}
 """
 
 

@@ -317,7 +317,8 @@ def test_only_the_cli_imports_the_memo():
 def test_nothing_but_the_memo_the_cli_and_the_dashboard_reads_the_memo_files():
     # a prompt builder, a plan or sizing reading data/memo would make the memo an input
     allowed = {"orchestrator/memo.py", "orchestrator/__main__.py", "orchestrator/config.py",
-               "dashboard/feed.py", "dashboard/pages.py"}
+               "dashboard/feed.py", "dashboard/pages.py",
+               "dashboard/summary.py"}  # reads the feed's memo key, never the files
     readers = [p.relative_to(SRC).as_posix() for p in SRC.rglob("*.py")
                if p.relative_to(SRC).as_posix() not in allowed
                and re.search(r"""["']memo["'/]|/\s*["']memo""", p.read_text(encoding="utf-8"))]
