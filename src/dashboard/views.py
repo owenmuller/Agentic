@@ -76,6 +76,12 @@ class Sources:
             return corrected(rows)
         return rows
 
+    def asset_names(self) -> dict[str, str]:
+        """The broker's asset names the feed keeps beside its file (symbol ->
+        name), for plain names on the pages."""
+        names = cached(self.feed_path.parent / "asset_names.json", json.loads, {}) or {}
+        return {str(k): str(v) for k, v in names.items() if v} if isinstance(names, dict) else {}
+
     def drafts(self) -> dict[str, dict]:
         out = {}
         for path in sorted((self.root / "data-lab" / "ai-prep").glob("draft-*.json")):

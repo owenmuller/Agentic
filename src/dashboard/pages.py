@@ -15,9 +15,9 @@ from html import escape, unescape
 from typing import Any, Callable, Optional
 
 from dashboard import digest as dg
-from dashboard import actions, explain, investigations, svg, views
+from dashboard import actions, explain, investigations, shell, svg, today, views
 
-NAV = (("/", "Digest"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
+NAV = (("/", "Today"), ("/inbox", "Inbox"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
        ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"), ("/returns", "Returns"),
        ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"), ("/controls", "Controls"),
        ("/actions", "Actions"), ("/investigation", "Investigations"))
@@ -324,14 +324,10 @@ def freshness(feed: dict, now: datetime, live: bool) -> tuple[str, str]:
             f'{"live &middot; " if live else ""}updated {local:%H:%M} ET</span>'), failed
 
 
-#: the phone's bottom nav (human ruling 2026-12-10, UX item 1); the desktop
-#: keeps the full tab row (``NAV``). Icons are inline strokes, no font.
-PHONE_NAV = (
-    ("/", "Digest", '<path d="M4 11l8-7 8 7v9H4z"/>'),
-    ("/trades", "Trades", '<path d="M4 18l5-6 4 3 7-9"/>'),
-    ("/experiments", "Experiments", '<path d="M9 3v6l-5 9h16l-5-9V3M8 3h8"/>'),
-    ("/more", "More", '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'),
-)
+#: the phone's bottom nav: the overhaul's five tabs (DASHBOARD OVERHAUL, human
+#: request 2026-12-15), the same on every page, old and new; the desktop keeps
+#: the full tab row (``NAV``). Icons are inline strokes, no font.
+PHONE_NAV = shell.TABS
 #: the tabs the phone reaches through More
 MORE = tuple((href, label) for href, label in NAV if href not in {p for p, _, _ in PHONE_NAV})
 
@@ -354,7 +350,7 @@ def layout(path: str, title: str, body: str, feed: dict, now: datetime) -> str:
     bottom = "".join(
         f'<a href="{href}" class="{"on" if href == path or (href == "/more" and path in more) else ""}">'
         f'<svg viewBox="0 0 24 24" aria-hidden="true">{icon}</svg>{e(label)}'
-        + (f'<span class="n" aria-label="{count} need you">{count}</span>' if href == "/" and count else "")
+        + (f'<span class="n" aria-label="{count} need you">{count}</span>' if href == "/inbox" and count else "")
         + "</a>" for href, label, icon in PHONE_NAV)
     note, failed = freshness(feed, now, live)
     # without the script the page still refreshes itself in market hours
@@ -368,8 +364,7 @@ def layout(path: str, title: str, body: str, feed: dict, now: datetime) -> str:
             f'<div id="ptr" aria-hidden="true"></div>'
             f'<header><div class="top"><h1>{e(title)}</h1>{note}</div><nav class="tabs">{links}</nav></header><main>'
             f'{failed}{body}'
-            f'<p class="small muted">Buttons only queue a request: the fixer checks it, and the existing commands '
-            f'run it. Nothing here places an order.</p>'
+            f'<p class="small muted">{e(shell.FOOTER)}</p>'
             f'</main><nav class="bottom" aria-label="Main">{bottom}</nav><script>{SCRIPT}</script></body></html>')
     return scrub(html)
 
@@ -518,7 +513,7 @@ def digest(src: views.Sources, q: dict, now: datetime) -> str:
     # 8. the week so far (the finished week's letter leads instead, above)
     if letter and not letter[0]:
         out.append(letter[1])
-    return layout("/", "Digest", f'<div class="digest">{"".join(out)}</div>', feed, now)
+    return layout("/inbox", "Inbox", f'<div class="digest">{"".join(out)}</div>', feed, now)
 
 
 RINGS_EXPERIMENTS = 2
@@ -1928,8 +1923,13 @@ def whoami_text(who: Any) -> str:
             f"pinned owner: {who.owner or 'not set'}\n")
 
 
+def today_page(src: views.Sources, q: dict, now: datetime) -> str:
+    """The Today tab (the overhaul's stage 1), scrubbed like every page."""
+    return scrub(today.page(src, q, now))
+
+
 PAGES: dict[str, Callable[[views.Sources, dict, datetime], str]] = {
-    "/": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/case": case, "/returns": returns,
+    "/": today_page, "/inbox": digest, "/guide": guide, "/experiments": experiments, "/home": home, "/report-card": report_card, "/plan": plan, "/trades": trades, "/case": case, "/returns": returns,
     "/momentum": momentum, "/learning": learning, "/health": health, "/more": more, "/controls": controls,
     "/actions": actions_page, "/investigation": investigation,
 }

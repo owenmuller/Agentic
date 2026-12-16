@@ -317,6 +317,24 @@ HELP: dict[str, str] = {
     "guide_glossary": (
         "The terms the dashboard uses, each in one sentence with what a good reading looks like. Good looks like "
         "never needing a term explained twice."),
+    # -- Today (the overhaul, stage 1): plain words only, no codes or abbreviations --
+    "today_highlights": (
+        "The day in a few sentences: how the market moved, what was bought or why nothing was, what was sold "
+        "and how it ended, and what is still held. A green dot is a gain and a red dot a loss; grey is just news. "
+        "Good looks like small losses, some bigger wins, and no trades on days when nothing sets up."),
+    "today_goals": (
+        "The five goals this month, as rings: a full green ring is met, a short red ring is missed. Tap them for "
+        "the details on the Progress tab. Good looks like more rings green each month, judged over three months."),
+    "today_safety": (
+        "Safety stops pause new buying when the account falls too far, so a bad run cannot keep going; selling "
+        "still works, and only you can turn one back on. The bar shows how much room is left before one trips. "
+        "Good looks like a long bar that never runs out."),
+    "today_accounts": (
+        "Every account on one screen: its value, today's change and its path over the past month. The main book is "
+        "updated after each close. Good looks like the accounts ahead of the S&P 500 over months, not on any one day."),
+    "today_since": (
+        "How far each account is up or down since it started, and how that compares with simply holding the S&P "
+        "500 over the same days. Good looks like being ahead of the S&P 500, with the gap growing."),
 }
 
 #: the Guide tab, part (a): the three experiments
@@ -340,7 +358,8 @@ EXPERIMENTS = (
 
 #: the Guide tab, part (b): what each tab answers
 TABS = (
-    ("Digest", "Does anything need me, and how did today go? The 30-second read."),
+    ("Today", "How are the accounts doing, and how did today go? The 30-second read."),
+    ("Inbox", "Does anything need me? What happened, and what to do about it."),
     ("Guide", "What does all this mean? The three experiments, what each tab answers, and every term defined."),
     ("Experiments", "What are we testing, how close is each decision, and what has already been decided?"),
     ("Home", "How is every account doing against SPY, and how close is each safety switch?"),

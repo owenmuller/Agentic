@@ -76,6 +76,8 @@ SLEEVE = Sleeve.AGGRESSIVE
 OPTION_RT_PID = "option-round-trip"
 #: closed call proxies at which the overnight-gap question is revisited (human ruling 2026-12-08, third, item 2)
 PROXY_REVIEW_AT = 20
+#: an ``equity_mark`` row every this many minutes of the regular session (the dashboard's 1D line, ruling 2026-12-15)
+MARK_MINUTES = 15
 #: An operator's retry of a failed live option round trip, beside the HALT
 #: marker; read at session start, so a running session never races it.
 RETRY_OPTION_RT = "RETRY_OPTION_ROUND_TRIP"
@@ -220,6 +222,24 @@ class LiveMirror:
         return Snapshot(equity=_d(portfolio.get("total_value")), settled_cash=max(ZERO, cash - unsettled - pending),
                         unsettled=unsettled, pending_deposits=pending, held=held, cash=cash, options=options,
                         option_names=names)
+
+    def _equity_mark(self, snap: Snapshot) -> None:
+        """Every ``MARK_MINUTES`` of the regular session, the account's value
+        as the tick already read it: the dashboard's 1D chart (human ruling
+        2026-12-15). Logging only, no broker call of its own. The row is
+        ``equity_mark``, never ``snapshot``: a reset re-bases a peak on the
+        last ``snapshot`` (``lab.account``), and no reader of this ledger may
+        change because the dashboard draws a line."""
+        if not self._regular_hours():
+            return
+        now = self.clock().astimezone(NY)
+        slot = f"{now:%Y-%m-%d %H}:{now.minute // MARK_MINUTES * MARK_MINUTES:02d}"
+        if self.e.get("mark_slot") == slot:
+            return
+        self.e["mark_slot"] = slot
+        self.ledger.append("equity_mark", equity=str(snap.equity), cash=str(snap.cash),
+                           held={symbol: str(q) for symbol, q in sorted(snap.held.items())},
+                           options=len(snap.options or {}))
 
     # -- cash flows (ruling 2026-11-04, second: deposits are flows, never P&L) -----------
 
@@ -620,6 +640,7 @@ class LiveMirror:
             return
         snap = self.snapshot()
         self._flows(snap)
+        self._equity_mark(snap)
         today = self._today()
         phase = self.e["phase"]
         if self._working is not None and phase != "mirroring":

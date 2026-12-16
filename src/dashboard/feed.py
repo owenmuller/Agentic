@@ -593,16 +593,32 @@ def selfheal_section(feed: dict, days: int = 14, paths: tuple[Path, ...] = (FIXE
     feed["selfheal"] = sorted(rows, key=lambda r: r["at"], reverse=True)
 
 
-def actions_section(feed: dict, days: int = 2, path: Optional[Path] = None) -> None:
+def actions_section(feed: dict, days: int = 2, path: Optional[Path] = None,
+                    results: Optional[Path] = None) -> None:
     """What the fixer decided about the dashboard's requests (steps 5b-5c),
     newest first: the Digest shows a refused high-risk request red and every
     action taken grey. A missing log is no gap (no request yet). Never the
-    code: the fixer does not write it."""
-    from dashboard.actions import AUDIT, read_audit
+    code: the fixer does not write it. A request the fixer STARTED carries
+    the executor's result when there is one (``exit``, ``finished_at`` and
+    the output's last line): a non-zero exit is red on the Digest, once, as
+    the request that did not go through, never also as a stopped program
+    (human ruling 2026-12-15)."""
+    from dashboard.actions import AUDIT, RESULTS, read_audit, read_result
 
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
-    feed["actions"] = [{"at": a.at, "id": a.id, "action": a.action, "target": a.target, "outcome": a.outcome,
-                        "why": a.why} for a in read_audit(path or AUDIT, limit=200) if a.at >= since]
+    rows = []
+    for a in read_audit(path or AUDIT, limit=200):
+        if a.at < since:
+            continue
+        row = {"at": a.at, "id": a.id, "action": a.action, "target": a.target, "outcome": a.outcome, "why": a.why}
+        if a.outcome == "started":
+            done = read_result(a.id, results or RESULTS)
+            if done is not None:
+                lines = [line for line in str(done.get("output", "")).splitlines() if line.strip()]
+                row["result"] = {"exit": done.get("exit"), "finished_at": str(done.get("finished_at", "")),
+                                 "last": (lines[-1] if lines else "")[:300]}
+        rows.append(row)
+    feed["actions"] = rows
 
 
 #: GitHub's main as the laptop last pushed it, kept in the server's repository (the laptop's deploy

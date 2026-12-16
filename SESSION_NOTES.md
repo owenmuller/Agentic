@@ -4167,6 +4167,26 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-15 (night) — DASHBOARD OVERHAUL: mockups approved; stage 1 (Today) built; live 15-minute marks; fix 6
+
+- **Mockups:** 9 phone screens (Today Live / AI trader / All, Trades, a trade sheet, Progress, Inbox, a high-risk approval, More) at 390 px, light and dark, filled from production's feed and ledgers. Published as a private page (claude.ai artifact "Dashboard mockups"). Direction approved; the seven decisions are in CLAUDE.md § Dashboard, "DASHBOARD OVERHAUL".
+- **Stage 1 built:**
+  - `dashboard/plain.py` is the one glossary: the formats ($, %, per $1 risked, Pacific times), the words, and `code_speak`.
+  - `dashboard/shell.py` holds the new look (iOS colours, automatic dark mode, the five-tab bar, manifest, icon, script).
+  - `dashboard/today.py` is the Today tab. Today is at `/`; the Digest moved to `/inbox`; every page has the five-tab bar.
+- **The live mirror** writes `equity_mark` every 15 minutes of the session (decision 1). The rows start at the unit's next session start, 2026-12-16. Until then the live 1D line is the prior close to the latest close, and the page says when the line starts.
+- **Fix 6:**
+  - The production feed carried no executor result. Four requests that had finished read as "did not finish" when computed with the new rule on the old feed; with the new feed they are correct.
+  - The red list is now three items: the 8-K gap; the refused test deploy of `fix/904263a39616` (it stays red for 24 hours, until Inbox gets Dismiss); and the wrong-code halt of the ladder at 23:43 ET on 12-14.
+- **Screenshots (production data, 390 px, light and dark):** no code-speak on any account or range. The AI trader's day read as flat, $2.62 down (under 0.01%); its sign is now shown.
+- **Readings, flagged:**
+  - Today opens on Live and 1D.
+  - "Did not finish" means no result after 30 minutes.
+  - The live account shows the nearer of its two safety stops.
+  - A missed goal's ring is a fixed 30% red arc.
+  - Help "?" stays on every section, now beside the heading.
+- **Next:** Trades (with the plain rewrite, decision 4: golden replay and live round trip first), Progress, Inbox (Dismiss, install, the investigator's grey move), More and Settings.
+
 ### 2026-12-15 (late evening) — 6c installed and passed; the first phone deploy pulled and cleaned up; every page reachable on the phone
 
 - **6c, verified by the human (SETUP § 11):**

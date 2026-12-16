@@ -210,6 +210,38 @@ def test_it_waits_for_the_funding_then_round_trips_then_mirrors_from_the_next_se
     assert len(mirror.broker.sent) == 2
 
 
+def test_an_equity_mark_every_15_minutes_of_the_session_and_never_a_snapshot_row(tmp_path, config):
+    """The dashboard's 1D line (human ruling 2026-12-15): one ``equity_mark``
+    a 15-minute slot in regular hours, none outside them, and never a
+    ``snapshot`` row (a reset re-bases a peak on the last snapshot)."""
+    mirror, seen, clock, reader = mirroring(tmp_path, config)
+
+    def marks():
+        rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert not [row for row in rows if row["event"] == "snapshot"]
+        return [row for row in rows if row["event"] == "equity_mark"]
+
+    before = len(marks())                              # the session start's tick at 10:00 already marked
+    assert before >= 1
+    start = T0 + timedelta(days=1)
+    for minutes in (1, 7, 14):                          # the same 10:00 slot
+        clock.now = start + timedelta(minutes=minutes)
+        mirror.tick()
+    assert len(marks()) == before
+    clock.now = start + timedelta(minutes=15)           # 10:15
+    mirror.tick()
+    mirror.tick()
+    assert len(marks()) == before + 1
+    mark = marks()[-1]
+    assert D(mark["equity"]) > 0 and D(mark["cash"]) > 0
+    assert mark["held"] == {} and mark["options"] == 0 and "at" in mark
+    clock.now = start.replace(hour=21, minute=5)        # 16:05 New York: after the close
+    mirror.tick()
+    clock.now = start + timedelta(days=2, hours=-1)     # Saturday 09:00 New York
+    mirror.tick()
+    assert len(marks()) == before + 1
+
+
 def test_entries_are_sized_whole_shares_first_then_fractional(tmp_path, config):
     mirror, seen, clock, reader = mirroring(tmp_path, config)
     paper(tmp_path, opened("a", "F"), filled("a", price="40"))

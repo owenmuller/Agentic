@@ -40,6 +40,7 @@ from lab import scoreboard as board_mod
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 WEB_MODULES = ("web.py", "pages.py", "views.py", "svg.py", "digest.py", "explain.py", "experiments.py", "letter.py",
+               "plain.py", "shell.py", "today.py",
                "identity.py", "actions.py")
 
 FAKE_WEBHOOK = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyzABCDEF0123456789"
@@ -236,7 +237,7 @@ def server(site, monkeypatch):
 def test_every_page_renders(server, path):
     status, body = _get(server, path)
     assert status == 200, body
-    assert "<html" in body and "Buttons only queue a request" in body
+    assert "<html" in body and "Nothing here places a trade" in body
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
@@ -260,7 +261,7 @@ def test_head_is_answered_without_a_body(server):
 
 
 def test_only_the_pages_exist_and_one_post_route():
-    assert set(pages.PAGES) == {"/", "/guide", "/experiments", "/home", "/report-card", "/plan", "/trades", "/case",
+    assert set(pages.PAGES) == {"/", "/inbox", "/guide", "/experiments", "/home", "/report-card", "/plan", "/trades", "/case",
                                 "/returns", "/momentum", "/learning", "/health", "/more", "/controls", "/actions",
                                 "/investigation"}
     for name in ("do_PUT", "do_PATCH", "do_DELETE", "do_OPTIONS", "do_TRACE", "do_CONNECT"):
@@ -535,8 +536,8 @@ def test_the_digest_is_the_landing_page_in_plain_words(server, site):
     sources, feed = site
     pinned = datetime(DAYS[-1].year, DAYS[-1].month, DAYS[-1].day, 18, 55, tzinfo=timezone.utc)
     sources.feed_path.write_text(json.dumps(dict(feed, written_at=pinned.isoformat()), default=str), encoding="utf-8")
-    status, html = _get(server, "/")
-    assert status == 200 and "<title>Digest" in html
+    status, html = _get(server, "/inbox")
+    assert status == 200 and "<title>Inbox" in html
     body = _digest_body(html)
     # 1. status: the #urgent card and the data gap of the last 24 hours, each linked to its detail
     assert "2 things need you" in body
@@ -558,7 +559,7 @@ def test_the_digest_is_the_landing_page_in_plain_words(server, site):
 def test_the_digest_never_says_r(server):
     import re
 
-    _, html = _get(server, "/")
+    _, html = _get(server, "/inbox")
     text = re.sub(r"<[^>]+>", " ", _digest_body(html))
     assert not re.search(r"\d\s?R\b", text), re.search(r".{40}\d\s?R\b.{20}", text)
     assert dg.plain("mean +0.84R over 3, -1.00 R once") == "mean +0.84 per unit of risk over 3, -1.00 per unit of risk once"
@@ -833,7 +834,7 @@ def test_sparklines_and_rings_carry_their_sign_and_their_share():
 
 
 def test_the_digest_rings_show_goals_met_and_the_nearest_decisions(server):
-    _, html = _get(server, "/")
+    _, html = _get(server, "/inbox")
     body = _digest_body(html)
     assert 'aria-label="1 of 2 goals met"' in body and ">1/2<" in body
     # the fund book is due ahead; the wider-stops card has no due date
@@ -842,16 +843,16 @@ def test_the_digest_rings_show_goals_met_and_the_nearest_decisions(server):
 
 
 def test_the_phone_has_a_bottom_nav_with_the_red_count_and_more_holds_the_rest(server):
-    _, html = _get(server, "/")
+    _, html = _get(server, "/inbox")
     nav = html.split('<nav class="bottom"', 1)[1].split("</nav>", 1)[0]
-    assert [label for _, label, _ in pages.PHONE_NAV] == ["Digest", "Trades", "Experiments", "More"]
+    assert [label for _, label, _ in pages.PHONE_NAV] == ["Today", "Trades", "Progress", "Inbox", "More"]
     for href, label, _ in pages.PHONE_NAV:
         assert f'href="{href}"' in nav and label in nav
     assert '<span class="n" aria-label="2 need you">2</span>' in nav
     _, more = _get(server, "/more")
     for href, label in pages.MORE:
         assert f'href="{href}"><b>{label}</b>' in more
-    assert {label for _, label in pages.MORE} == {"Guide", "Home", "Report card", "Plan", "Returns", "Momentum",
+    assert {label for _, label in pages.MORE} == {"Guide", "Experiments", "Home", "Plan", "Returns", "Momentum",
                                                   "Learning", "Health", "Controls", "Actions",
                                                   "Investigations"}
     # every page with a route is reachable from the phone: the bottom nav or More
@@ -954,14 +955,14 @@ def test_the_experiments_page_shows_each_card_with_its_bar_and_the_closed_verdic
 
 
 def test_the_digest_shows_the_week_so_far_and_leads_with_the_finished_letter(server, site):
-    _, html = _get(server, "/")
+    _, html = _get(server, "/inbox")
     body = _digest_body(html)
     assert "This week so far" in body and "It closed no trades." in body
     assert body.index("This week so far") > body.index("Nothing new yet.")
     sources, feed = site
     feed = dict(feed, letter=dict(feed["letter"], final=True, sent=True))
     sources.feed_path.write_text(json.dumps(feed, default=str), encoding="utf-8")
-    _, html = _get(server, "/")
+    _, html = _get(server, "/inbox")
     body = _digest_body(html)
     assert "Friday letter" in body and "sent to #reports" in body
     assert body.index("Friday letter") < body.index("Since each start, against SPY")

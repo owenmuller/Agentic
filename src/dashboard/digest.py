@@ -199,6 +199,11 @@ def _kill_items(kill: list[dict], day: Optional[date] = None) -> list[Item]:
 #: (non-production processes: the scratch ledger)
 TEST_RUN_SOURCE = "scratch"
 
+#: the executor's template unit (``agentic-action@<id>.service``): its outcome is its request's line
+ACTION_UNIT = "agentic-action@"
+#: a request the fixer started with no result after this long did not finish (my reading, flagged)
+ACTION_STUCK = timedelta(minutes=30)
+
 
 @dataclass(frozen=True)
 class Status:
@@ -267,6 +272,10 @@ def status(feed: dict, now: datetime) -> Status:
         for u in (feed.get("units") or {}).get(scope) or []:
             if u.get("LoadState") == "not-found":
                 continue
+            if str(u.get("Id") or "").startswith(ACTION_UNIT):
+                continue   # the executor of a dashboard request: its outcome is the request's line below
+                # (red when it did not go through or did not finish), never also a stopped program
+                # (human ruling 2026-12-15)
             if u.get("ActiveState") == "failed" or u.get("Result") not in ("success", "", None):
                 unit = str(u.get("Id") or "")
                 # Approve (step 5b): only a FAILED system unit on the fixer's allowlist
@@ -282,11 +291,20 @@ def status(feed: dict, now: datetime) -> Status:
         if when is None or when <= since:
             continue
         what = f"{a.get('action')} {a.get('target')}"
+        key = investigations.key("action", str(a.get("id") or what)[:16], when.astimezone(views.NY).date())
+        done = a.get("result") if isinstance(a.get("result"), dict) else None
         if a.get("outcome") == "refused" and actions.high_risk(str(a.get("action"))):
             red.append(Item(f"A dashboard request to {what} was refused at {when.astimezone(views.NY):%H:%M} ET: "
-                            f"{a.get('why')}", "/actions",
-                            key=investigations.key("action", str(a.get("id") or what)[:16],
-                                                   when.astimezone(views.NY).date()), facts=(a,)))
+                            f"{a.get('why')}", "/actions", key=key, facts=(a,)))
+        elif a.get("outcome") == "started" and done is not None and done.get("exit") != 0:
+            red.append(Item(f"Your dashboard request to {what} did not go through "
+                            f"({when.astimezone(views.NY):%H:%M} ET): {done.get('last') or 'exit ' + str(done.get('exit'))}",
+                            "/actions", key=key, facts=(a,)))
+        elif a.get("outcome") == "started" and done is None and now - when > ACTION_STUCK:
+            red.append(Item(f"Your dashboard request to {what} did not finish: started at "
+                            f"{when.astimezone(views.NY):%H:%M} ET with no result", "/actions", key=key, facts=(a,)))
+        elif a.get("outcome") == "started" and done is not None:
+            notes.append(Item(f"dashboard: {what} done at {when.astimezone(views.NY):%H:%M} ET", "/actions"))
         elif a.get("outcome") in ("restarted", "started", "waiting", "expired"):
             notes.append(Item(f"dashboard: {what} {a.get('outcome')} at {when.astimezone(views.NY):%H:%M} ET",
                               "/actions"))

@@ -638,6 +638,55 @@ def test_a_refused_high_risk_request_is_red_and_a_restart_grey():
     assert any("dashboard: restart agentic-weekly.service restarted" in i.text for i in st.notes)
 
 
+def test_a_request_that_did_not_go_through_is_red_once_never_also_a_stopped_program(tmp_path):
+    """Human ruling 2026-12-15: the executor's failed unit is not a second red
+    line. A started request whose result is a non-zero exit is red as the
+    request; one with no result after 30 minutes is red as not finished; one
+    that exited 0 is a grey note."""
+    def at(hours):
+        return (NOW - timedelta(hours=hours)).isoformat()
+    rows = [{"at": at(1), "id": "d" * 32, "action": "deploy", "target": "fix/abc", "outcome": "started", "why": "ok",
+             "result": {"exit": 2, "finished_at": at(1), "last": "refused by the executor: not one commit on main"}},
+            {"at": at(2), "id": "e" * 32, "action": "halt", "target": "ladder", "outcome": "started", "why": "ok"},
+            {"at": (NOW - timedelta(minutes=10)).isoformat(), "id": "1" * 32, "action": "resume",
+             "target": "ladder", "outcome": "started", "why": "ok"},
+            {"at": at(3), "id": "2" * 32, "action": "resume", "target": "ladder", "outcome": "started", "why": "ok",
+             "result": {"exit": 0, "finished_at": at(3), "last": "resumed"}}]
+    units = {"system": [{"Id": f"agentic-action@{'d' * 32}.service", "ActiveState": "failed", "Result": "exit-code"},
+                        {"Id": "agentic-weekly.service", "ActiveState": "failed", "Result": "exit-code"}], "user": []}
+    st = dg.status(_digest_feed(actions=rows, units=units), NOW)
+    red = [i.text for i in st.red]
+    assert not [t for t in red if "agentic-action@" in t]
+    assert any(t.startswith("agentic-weekly.service failed") for t in red)        # other units unchanged
+    went = [t for t in red if "did not go through" in t]
+    assert went == [f"Your dashboard request to deploy fix/abc did not go through "
+                    f"({(NOW - timedelta(hours=1)).astimezone(views.NY):%H:%M} ET): "
+                    "refused by the executor: not one commit on main"]
+    stuck = [t for t in red if "did not finish" in t]
+    assert len(stuck) == 1 and "halt ladder" in stuck[0]                         # the 10-minute one is not yet
+    assert any("dashboard: resume ladder done" in i.text for i in st.notes)
+    assert any("dashboard: resume ladder started" in i.text for i in st.notes)
+
+
+def test_the_feed_attaches_the_executors_result_to_a_started_request(tmp_path):
+    from dashboard import feed as feed_mod
+    audit, results = tmp_path / "audit.jsonl", tmp_path / "results"
+    results.mkdir()
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    audit.write_text("".join(json.dumps(r) + "\n" for r in (
+        {"at": now, "id": "d" * 32, "action": "deploy", "target": "fix/abc", "outcome": "started", "why": "ok"},
+        {"at": now, "id": "e" * 32, "action": "halt", "target": "ladder", "outcome": "started", "why": "ok"},
+        {"at": now, "id": "f" * 32, "action": "halt", "target": "ladder", "outcome": "refused", "why": "code"})))
+    (results / f"{'d' * 32}.json").write_text(json.dumps(
+        {"exit": 2, "finished_at": now, "output": "first line\nrefused by the executor: stale\n"}))
+    (results / f"{'f' * 32}.json").write_text(json.dumps({"exit": 0, "output": "never read: not started"}))
+    feed: dict = {}
+    feed_mod.actions_section(feed, path=audit, results=results)
+    by_id = {r["id"][0]: r for r in feed["actions"]}
+    assert by_id["d"]["result"] == {"exit": 2, "finished_at": now, "last": "refused by the executor: stale"}
+    assert "result" not in by_id["e"] and "result" not in by_id["f"]
+
+
 def test_the_controls_and_the_request_trail_render_and_escape(env):
     env.state.mkdir(exist_ok=True)
     (env.state / "audit.jsonl").write_text(json.dumps(

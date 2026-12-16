@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, urlsplit
 
-from dashboard import actions, identity, investigations, pages, views
+from dashboard import actions, identity, investigations, pages, shell, views
 
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 #: the live-update probe: when the feed was written, and the red count
@@ -50,7 +50,8 @@ PARAMS = {
     "to": re.compile(r"^\d{4}-\d{2}-\d{2}$"),
     "setup": re.compile(r"^[a-z_]{1,40}$"),
     "instrument": re.compile(r"^[a-z_]{1,20}$"),
-    "range": re.compile(r"^(all|3m|1m)$"),
+    "range": re.compile(r"^(all|3m|1m|1w|1d)$"),
+    "acct": re.compile(r"^(live|ai|all)$"),
     "month": re.compile(r"^\d{4}-\d{2}$"),
     "channel": re.compile(r"^(urgent|reports|data|failed)?$"),
     # a case file's folder name (lab.library.folder), or a request id: never a path
@@ -73,7 +74,8 @@ PARAMS = {
 CLOCK = lambda: datetime.now(timezone.utc)  # noqa: E731
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-                               "img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; "
+                               "img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self'; "
+                               "base-uri 'none'; "
                                "frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     # same-origin, not no-referrer: a same-origin POST must carry its Origin
@@ -185,6 +187,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parts.path == PREVIEW:
             self._preview(clean_query(parts.query), head)
+            return
+        if parts.path in shell.STATIC:
+            # the home-screen app's manifest and icon: bytes made in code, never a file read by path
+            kind, make = shell.STATIC[parts.path]
+            self._send(200, make(), kind, head, extra={"Cache-Control": "max-age=86400"})
             return
         page = pages.PAGES.get(parts.path)
         if page is None:
