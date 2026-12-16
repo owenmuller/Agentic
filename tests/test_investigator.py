@@ -679,13 +679,6 @@ def test_the_report_page_shows_the_fix_escaped(tmp_path, monkeypatch):
     assert "fix proposed" in pages._inbox_item(item, {KEY: {"id": rid, "summary": "s"}}, set())
 
 
-def test_fix_path_install_note_exists():
-    # created by the 2026-12-15 investigator fix-path install test
-    note = ROOT / "docs" / "investigator-fix-test.md"
-    assert note.exists(), "docs/investigator-fix-test.md is missing"
-    assert "2026-12-15" in note.read_text()
-
-
 def test_the_suite_unit_holds_untrusted_code():
     unit = (ROOT / "ops" / "investigator" / "investigator-suite@.service").read_text()
     for line in ("DynamicUser=yes", "PrivateNetwork=yes", "ProtectProc=invisible", "ProtectSystem=strict",

@@ -19,7 +19,8 @@ from dashboard import actions, explain, investigations, svg, views
 
 NAV = (("/", "Digest"), ("/guide", "Guide"), ("/experiments", "Experiments"), ("/home", "Home"),
        ("/report-card", "Report card"), ("/plan", "Plan"), ("/trades", "Trades"), ("/returns", "Returns"),
-       ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"), ("/controls", "Controls"))
+       ("/momentum", "Momentum"), ("/learning", "Learning"), ("/health", "Health"), ("/controls", "Controls"),
+       ("/actions", "Actions"), ("/investigation", "Investigations"))
 REFRESH_SECONDS = 180
 
 #: secret shapes no page may carry, whatever a ledger holds (the web knows no

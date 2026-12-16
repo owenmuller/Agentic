@@ -4167,6 +4167,24 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-15 (late evening) — 6c installed and passed; the first phone deploy pulled and cleaned up; every page reachable on the phone
+
+- **6c, verified by the human (SETUP § 11):**
+  - The 9f suite passed: 2,556 tests, 0 failures, 0 errors, 13 skipped, finished 21:42:47Z.
+  - The fixer copy matched: 31,759 bytes, `f018679f…a33`.
+  - The executor template has its new lines, and the dashboard is active.
+  - The executor reads the suite and proposals but cannot write them: `touch` got "Read-only file system".
+- **Phone tests:**
+  - `fix/904263a39616` was refused with "not one commit on today's main", as expected.
+  - A fresh fixtest, `fix/0b37c83b2c63`, passed its suite and deployed: exit 0, #urgent "deploy … done". This is `bdb5b72` on main, authored by the investigator.
+- **Rulings:**
+  - Every 6c reading is approved, weekends as deploy time included.
+  - The golden run for prompt-touching fixes from the phone: "not now". Those fixes stay laptop-only.
+- **Follow-ups done:**
+  - The laptop pulled `bdb5b72`, and it went on to GitHub. A normal commit then removed `docs/investigator-fix-test.md` and its test; `tests/test_investigator.py` is byte-identical to before the fix.
+  - Actions and Investigations are now tabs (`pages.NAV`, help in `explain.TABS`; the Controls line now mentions tightening). The phone's More lists them.
+  - A test requires every routed page to be on the bottom nav or in More, except `/case`, which opens from Trades.
+
 ### 2026-12-15 (evening) — 6b installed and passed; step 6c (deploy from the phone) built; two old defects fixed
 
 - **6b, verified by the human (SETUP § 9):** 9a-9g all passed after 0e1b3ce. The fixtest proposed `fix/904263a39616` at `9ed048fedea1` ($0.07): `docs/investigator-fix-test.md` and, unasked, a matching test in `tests/test_investigator.py`. Its suite ran in `investigator-suite@9ed048...` from 16:37:14 to about 16:43 ET (watched from `agentic`: started by the 16:37 pass, unloaded cleanly); the 16:52 pass ran after it. Pass or fail is on the card (`agentic` cannot read the reports); the reply has the root command to print it.

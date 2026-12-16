@@ -351,7 +351,10 @@ TABS = (
     ("Momentum", "How is the momentum sleeve doing against SPMO and its own variants, and what does it hold?"),
     ("Learning", "What has the system learned from its own record, and what is being tested?"),
     ("Health", "Are all the programs running, and did every alert arrive?"),
-    ("Controls", "Halt or resume an account, or restart a failed program: each checked before it runs."),
+    ("Controls", "Halt or resume an account, restart a failed program, or tighten a risk limit: each checked "
+                 "before it runs."),
+    ("Actions", "Everything asked from this dashboard: what the fixer decided and what the command did."),
+    ("Investigations", "What the investigator found behind a red item, and any fix it proposed with its tests."),
 )
 
 #: the Guide tab, part (c): the glossary (term, one sentence, good looks like)

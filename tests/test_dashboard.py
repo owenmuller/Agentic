@@ -852,7 +852,12 @@ def test_the_phone_has_a_bottom_nav_with_the_red_count_and_more_holds_the_rest(s
     for href, label in pages.MORE:
         assert f'href="{href}"><b>{label}</b>' in more
     assert {label for _, label in pages.MORE} == {"Guide", "Home", "Report card", "Plan", "Returns", "Momentum",
-                                                  "Learning", "Health", "Controls"}
+                                                  "Learning", "Health", "Controls", "Actions",
+                                                  "Investigations"}
+    # every page with a route is reachable from the phone: the bottom nav or More
+    # (a case file opens from Trades; /whoami and /action are not pages to browse to)
+    reachable = {href for href, _, _ in pages.PHONE_NAV} | {href for href, _ in pages.MORE}
+    assert set(pages.PAGES) - reachable == {"/case"}
     # the desktop keeps every tab
     tabs = html.split('<nav class="tabs">', 1)[1].split("</nav>", 1)[0]
     assert all(f'href="{href}"' in tabs for href, _ in pages.NAV)
