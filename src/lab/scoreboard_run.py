@@ -331,6 +331,13 @@ def board(src: Inputs, *, chase: bool = True, bar_known: Optional[dict] = None):
                 funds=getattr(planner_cfg, "universe_funds", ()) or (),
                 bar=getattr(getattr(getattr(planner_cfg, "arms", None), "single_stock_bar", None),
                             "min_confidence", 70), names=running)
+            # the past-cases test, read the same way under its own written rule (human ruling
+            # 2026-12-22, later): 60 sessions on each side, 20 closed trades a side, the 95% range
+            cases_cfg = getattr(planner_cfg, "past_cases", None)
+            if cases_cfg is not None and getattr(cases_cfg, "mode", "off") == "ab":
+                running[ab_arms.PAST_CASES] = getattr(cases_cfg, "start", None)
+                found.update(ab_arms.report(ab_arms.past_cases_rows(ai_events), {t.pid: t.r for t in paper},
+                                            names=(ab_arms.PAST_CASES,)))
             # the days with the single-stock bar and rules-first both on, apart, and the momentum
             # leaders (human rulings 2026-12-21, night): read at report time, for the human only
             both = ab_arms.overlap(ai_events, {t.pid: t.r for t in paper}, held_for=_plan_holder())

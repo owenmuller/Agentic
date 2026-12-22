@@ -267,6 +267,8 @@ def verdict_words(arm: dict) -> str:
     sides = arm.get("sides") or {}
     on, off = (int((sides.get(s) or {}).get("measured") or 0) for s in ("on", "off"))
     trades = f"{on} with the change and {off} without so far"
+    each = bool(arm.get("per_side"))       # its 60 trading days are needed on EACH side (the past-cases test)
+    on_days, off_days = (int((sides.get(s) or {}).get("days") or 0) for s in ("on", "off"))
     try:
         due = date.fromisoformat(str(arm.get("verdict_due")))
     except ValueError:
@@ -274,11 +276,13 @@ def verdict_words(arm: dict) -> str:
     if int(arm.get("sessions") or 0) < int(need):
         if due is None:
             return ""
-        return (f" Earliest verdict: about {due:%B} {due.day}, {due.year}, when it reaches {need} trading days, and "
+        reach = (f"when each side reaches {need} trading days ({on_days} with the change and {off_days} without so "
+                 f"far; the rule written before this test began)" if each else f"when it reaches {need} trading days")
+        return (f" Earliest verdict: about {due:%B} {due.day}, {due.year}, {reach}, and "
                 f"only once each side also has {side} closed trades ({trades}).")
     if min(on, off) < int(side):
-        return (f" Its {need} trading days are in; a verdict waits for {side} closed trades on each side "
-                f"({trades}).")
+        return (f" {'Each side has its' if each else 'Its'} {need} trading days; a verdict waits for {side} closed "
+                f"trades on each side ({trades}).")
     return " It has what a verdict needs: it is yours to rule on."
 
 

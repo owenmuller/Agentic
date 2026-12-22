@@ -200,7 +200,10 @@ def verdict_dates(arms: list, spy_days: list, today: date) -> None:
     ``verdict_due``, the estimated day its 60th session falls on (a session
     counts when a plan was made that day while the test ran, either side of
     the coin), skipping the known holidays. An estimate for Progress, which
-    says "about"; a verdict also needs 20 closed trades on each side."""
+    says "about"; a verdict also needs 20 closed trades on each side. A test
+    that needs its sessions on EACH side (``per_side``: the past-cases test)
+    has its shorter side's count as ``sessions``, and about twice as many
+    sessions to go as that side lacks (its coin is even)."""
     from dashboard import experiments
 
     for arm in arms:
@@ -215,7 +218,8 @@ def verdict_dates(arms: list, spy_days: list, today: date) -> None:
             except ValueError:
                 pass
         if base:
-            arm["verdict_due"] = experiments.add_sessions(max(base), need - done).isoformat()
+            left = (need - done) * (2 if arm.get("per_side") else 1)
+            arm["verdict_due"] = experiments.add_sessions(max(base), left).isoformat()
 
 
 def market_open(now: datetime) -> bool:

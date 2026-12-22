@@ -41,6 +41,15 @@ DRAWS = 4000
 SEED = 20261221
 #: ``planner.validate``'s refusal when the day's outside-universe exception is spent
 LIMIT_USED = "exception is used"
+#: the past-cases test (human rulings 2026-12-10, items 1-2; an A/B from 2026-12-14), read beside the
+#: arms (human ruling 2026-12-22, later). Its side is ``cases_arm`` on its own rows, not ``arms``
+PAST_CASES = "past_cases"
+OWN_LABELS = {PAST_CASES: "similar past cases shown in the plan"}
+#: tests that need their 60 sessions on EACH side. The past-cases test's rule was written before it
+#: began (docs/design/2026-12-10-library-selfheal-ux.md, 1.5: "A verdict on R needs roughly 60
+#: sessions per arm"), and the ruling keeps a rule written before the start; the 20 closed trades
+#: a side and the 95% range are the bar every test is held to
+PER_SIDE = (PAST_CASES,)
 NO_JUSTIFICATION = "carries no justification"
 
 
@@ -123,6 +132,28 @@ def report(events: Iterable[Mapping], results: Mapping[str, Optional[float]], *,
     for sides in out.values():
         for s in sides.values():
             _settle(s)
+    return out
+
+
+def label_of(name: str) -> str:
+    return LABELS.get(name) or OWN_LABELS.get(name) or name.replace("_", " ")
+
+
+def past_cases_rows(events: Iterable[Mapping]) -> list[dict]:
+    """The past-cases test's rows restated as an arm's, so ``report`` reads
+    it like the others: a plan pass and an armed trigger by their own
+    ``cases_arm`` ("cases" is on, "control" is off), a position by the
+    trigger that opened it. Rows with no side recorded are left out."""
+    rows = list(events)
+    side = {"cases": "on", "control": "off"}
+    armed = {e.get("tid"): side.get(e.get("cases_arm")) for e in rows if e.get("event") == "trigger_armed"}
+    out = []
+    for e in rows:
+        kind = e.get("event")
+        s = (side.get(e.get("cases_arm")) if kind in ("plan_pass", "trigger_armed")
+             else armed.get(e.get("trigger_id")) if kind == "position_opened" else None)
+        if s:
+            out.append({**e, "arms": {PAST_CASES: s}})
     return out
 
 
@@ -294,13 +325,14 @@ def _n(count: int, word: str) -> str:
     return f"{count} {word}{'s' if count != 1 else ''}"
 
 
-def reading(sides: Mapping[str, Side]) -> str:
+def reading(sides: Mapping[str, Side], per_side: bool = False) -> str:
     """How far the test may be read (human rulings 2026-12-21, night, and
     2026-12-22): the gap with its 95% range, a first look from 20 closed
     trades a side, and a verdict only with BOTH 60 sessions and 20 closed
     trades on each side. A session counts when a plan was made that day while
     the test was running, whichever side the coin fell (``on.days + off.days``:
-    the days a plan pass recorded the arm)."""
+    the days a plan pass recorded the arm). ``per_side``: the test needs its
+    60 sessions on EACH side (``PER_SIDE``)."""
     on, off = sides["on"], sides["off"]
     found = gap(on.values, off.values)
     if found is None:
@@ -314,6 +346,16 @@ def reading(sides: Mapping[str, Side]) -> str:
         text += f" Under {MIN_SIDE} closed trades a side: too early even for a first look."
     else:
         text += f" {MIN_SIDE} closed trades a side is a first look, not a verdict."
+    if per_side:
+        if min(on.days, off.days) < MIN_SESSIONS:
+            return text + (f" {_n(on.days, 'session')} with the change and {off.days} without, of the {MIN_SESSIONS} "
+                           f"each side needs (the rule written before this test began): nothing is adopted or "
+                           f"retired before then, and a verdict also needs {MIN_SIDE} closed trades on each side.")
+        if min(on.measured, off.measured) < MIN_SIDE:
+            return text + (f" {MIN_SESSIONS} sessions on each side are in, but a verdict also needs {MIN_SIDE} closed "
+                           f"trades on each side ({on.measured} and {off.measured} so far).")
+        return text + (f" {MIN_SESSIONS} sessions and {MIN_SIDE} closed trades on each side are in: it is yours to "
+                       f"rule on.")
     sessions = on.days + off.days
     if sessions < MIN_SESSIONS:
         text += (f" {_n(sessions, 'session')} of {MIN_SESSIONS} so far: nothing is adopted or retired before "
@@ -355,7 +397,7 @@ def overlap_words(found: Optional[Overlap]) -> str:
 def words(name: str, sides: Mapping[str, Side], extra: str = "") -> str:
     """One arm in plain English."""
     on, off = sides["on"], sides["off"]
-    label = LABELS.get(name, name.replace("_", " "))
+    label = label_of(name)
     text = (f"Test, {label}: {on.days} day{'s' if on.days != 1 else ''} with the change and {off.days} without. "
             f"With it, {on.closed} trade{'s' if on.closed != 1 else ''} closed"
             + (f" and on average {_cents(on.mean_r)}" if on.measured else "")
@@ -373,7 +415,7 @@ def words(name: str, sides: Mapping[str, Side], extra: str = "") -> str:
                  f"rules' list, and each was turned away.")
     if name == "fast_market_call":
         text += " Its practice runs before the start were permission to test it, not evidence that it works."
-    return text + reading(sides) + extra
+    return text + reading(sides, name in PER_SIDE) + extra
 
 
 def lines(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None) -> list[str]:
@@ -429,8 +471,10 @@ def as_dicts(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = 
         g = gap(found[name]["on"].values, found[name]["off"].values)
         on, off = found[name]["on"], found[name]["off"]
         start = (starts or {}).get(name)
-        row = {"name": name, "label": LABELS.get(name, name.replace("_", " ")),
-               "sessions": on.days + off.days, "need_sessions": MIN_SESSIONS, "need_side": MIN_SIDE,
+        per_side = name in PER_SIDE
+        row = {"name": name, "label": label_of(name), "per_side": per_side,
+               "sessions": min(on.days, off.days) if per_side else on.days + off.days,
+               "need_sessions": MIN_SESSIONS, "need_side": MIN_SIDE,
                "last_day": max(on.last_day, off.last_day) or None,
                "start": start.isoformat() if isinstance(start, date) else None,
                "words": words(name, found[name], overlap_words(both) if name == "rules_first" else ""),

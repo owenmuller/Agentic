@@ -474,9 +474,81 @@ def test_a_session_counts_whichever_way_the_coin_fell_and_progress_shows_the_ear
     assert progress.verdict_words(dict(ran)) == "" and progress.verdict_words({}) == ""
     # the 60 are in: the date gives way to what is still missing, then to "yours to rule on"
     full = dict(ran, sessions=60, verdict_due=None)
-    assert "Its 60 trading days are in; a verdict waits for 20 closed trades on each side" in progress.verdict_words(full)
+    assert "Its 60 trading days; a verdict waits for 20 closed trades on each side" in progress.verdict_words(full)
     full["sides"] = {"on": {"measured": 20}, "off": {"measured": 21}}
     assert progress.verdict_words(full) == " It has what a verdict needs: it is yours to rule on."
     done = [dict(full)]
     feed_mod.verdict_dates(done, days, date(2027, 3, 30))
     assert done[0]["verdict_due"] is None
+
+
+def test_the_past_cases_test_keeps_the_rule_written_before_it_began_sixty_sessions_on_each_side():
+    # human ruling 2026-12-22, later: a verdict rule written before a test started is kept. The
+    # past-cases design (2026-12-10, 1.5) says "A verdict on R needs roughly 60 sessions per arm";
+    # the 20 closed trades a side and the 95% range are the bar every test is held to
+    from datetime import date
+
+    from dashboard import feed as feed_mod, plain, progress
+    from lab import arms_report
+
+    from pathlib import Path
+
+    design = (Path(__file__).resolve().parents[1] / "docs" / "design"
+              / "2026-12-10-library-selfheal-ux.md").read_text(encoding="utf-8")
+    assert "A verdict on R needs roughly 60 sessions per arm" in design
+    assert arms_report.PER_SIDE == ("past_cases",)
+    rows = [{"event": "plan_pass", "at": "2026-12-14T14:00:00+00:00", "cases_arm": "cases"},
+            {"event": "plan_pass", "at": "2026-12-14T17:00:00+00:00", "cases_arm": "cases"},
+            {"event": "trigger_armed", "at": "2026-12-14T14:00:01+00:00", "tid": "t1", "cases_arm": "cases"},
+            {"event": "position_opened", "at": "2026-12-14T15:00:00+00:00", "pid": "p1", "trigger_id": "t1"},
+            {"event": "plan_pass", "at": "2026-12-15T14:00:00+00:00", "cases_arm": "control"},
+            {"event": "trigger_armed", "at": "2026-12-15T14:00:01+00:00", "tid": "t2", "cases_arm": "control"},
+            {"event": "position_opened", "at": "2026-12-15T15:00:00+00:00", "pid": "p2", "trigger_id": "t2"},
+            {"event": "plan_pass", "at": "2026-12-16T14:00:00+00:00", "cases_arm": "cases"},
+            # rows with no side: a plan from before the test, a position no trigger opened
+            {"event": "plan_pass", "at": "2026-12-11T14:00:00+00:00"},
+            {"event": "position_opened", "at": "2026-12-16T15:00:00+00:00", "pid": "p3"}]
+    restated = arms_report.past_cases_rows(rows)
+    assert len(restated) == 8 and all(set(r["arms"]) == {"past_cases"} for r in restated)
+    found = arms_report.report(restated, {"p1": 0.5, "p2": -1.0, "p3": 2.0}, names=("past_cases",))
+    on, off = found["past_cases"]["on"], found["past_cases"]["off"]
+    assert (on.days, on.passes, on.armed, on.closed, on.mean_r) == (2, 3, 1, 1, 0.5)
+    assert (off.days, off.passes, off.armed, off.closed, off.mean_r) == (1, 1, 1, 1, -1.0)
+    text = arms_report.words("past_cases", found["past_cases"])
+    assert text.startswith("Test, similar past cases shown in the plan: 2 days with the change and 1 without.")
+    assert ("2 sessions with the change and 1 without, of the 60 each side needs (the rule written before this test "
+            "began): nothing is adopted or retired before then, and a verdict also needs 20 closed trades on each "
+            "side.") in text
+    assert "Too few closed trades for a 95% range yet" in text and plain.code_speak(text) == []
+
+    def side(values, days):
+        s = arms_report.Side(days=days, closed=len(values), values=list(values))
+        arms_report._settle(s)
+        return s
+    # 60 sessions in all is NOT enough here: each side needs its own 60
+    lopsided = {"on": side([1.0, 0.8] * 10, 61), "off": side([-1.0, 0.9] * 10, 59)}
+    assert "of the 60 each side needs" in arms_report.reading(lopsided, per_side=True)
+    assert "yours to rule on" in arms_report.reading(lopsided)                     # the other tests' rule
+    thin = {"on": side([0.5] * 3, 60), "off": side([0.5] * 3, 60)}
+    assert ("60 sessions on each side are in, but a verdict also needs 20 closed trades on each side (3 and 3 so far)."
+            in arms_report.reading(thin, per_side=True))
+    full = {"on": side([1.0, 0.8] * 10, 60), "off": side([-1.0, 0.9] * 10, 60)}
+    done = arms_report.reading(full, per_side=True)
+    assert "it is yours to rule on" in done and "with a 95% range from" in done
+    # the feed's row and the date: the shorter side's sessions, and about twice what it lacks to go
+    (row,) = arms_report.as_dicts(found, starts={"past_cases": date(2026, 12, 14)})
+    assert (row["per_side"], row["sessions"], row["need_sessions"], row["need_side"]) == (True, 1, 60, 20)
+    assert (row["label"], row["start"], row["last_day"]) == ("similar past cases shown in the plan", "2026-12-14",
+                                                             "2026-12-16")
+    feed_mod.verdict_dates([row], [date(2026, 12, 16)], date(2026, 12, 16))
+    from dashboard import experiments
+    assert row["verdict_due"] == experiments.add_sessions(date(2026, 12, 16), 118).isoformat()
+    line = progress.verdict_words(row)
+    assert ("when each side reaches 60 trading days (2 with the change and 1 without so far; the rule written before "
+            "this test began), and only once each side also has 20 closed trades") in line
+    assert line.startswith(" Earliest verdict: about June") and plain.code_speak(line) == []
+    (card,) = progress.arms_cards({"arms": [row]})
+    assert "Similar past cases shown in the plan" in card and "Earliest verdict: about June" in card
+    assert plain.code_speak(card) == []
+    # the three arms keep their own rule: 60 sessions in all
+    assert not arms_report.as_dicts({"rules_first": lopsided})[0]["per_side"]

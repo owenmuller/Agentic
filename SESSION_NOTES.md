@@ -4167,6 +4167,28 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-22 (after midnight, third) — the past-cases test's verdict rule; Seen owed a live confirmation; the freeze stands
+
+Rulings (human, 2026-12-22, later). The three readings of the entry below are approved as built.
+The freeze stands: faults only until the Dec 30 fund-shadow result. No prompt, cap, stop, size or
+live switch changed.
+
+- **The human ran both root steps.** Checked from the server: the installed button handler's sha256
+  is `d33668a8…2442` (the new copy), and the web's last start is 00:38 ET, after the 00:36 deploy.
+- **Past-cases test: it HAS a rule written before it began, and keeps it.** The design approved
+  2026-12-10 (`docs/design/2026-12-10-library-selfheal-ux.md` § 1.5) says: "A verdict on R needs
+  roughly 60 sessions per arm (about 6 months at 50/50)." Nothing else was written: no closed-trade
+  minimum and no range. So its verdict needs 60 sessions on EACH side, plus the common bar the
+  ruling names: 20 closed trades on each side, always with the 95% range.
+  - Built: it is read beside the three arms (`arms_report.past_cases_rows`, `PER_SIDE`): the Friday
+    scoreboard and card, and a Progress card with its earliest verdict date (about twice the
+    sessions its shorter side lacks). A test in `tests/test_lab_arms.py` holds the design's sentence.
+  - My reading, flagged for the human: the sentence is an estimate ("roughly"), not a ruled
+    threshold. I kept it as the rule because it is the only one written before the start and the
+    stricter one; 60 sessions in all would come about three months sooner.
+- **Seen, owed:** the first time a strategy card turns red, confirm here that Seen works on the live
+  server (added to § Standing reminders). No card has been red yet, so it has only run in the suite.
+
 ### 2026-12-22 (after midnight, second) — CLOSE-OUT: readings ruled; Seen on red strategy cards; FREEZE until the Dec 30 fund-shadow result
 
 Rulings (human, 2026-12-22) are recorded in CLAUDE.md § AI Trader Improvement Plan. No risk cap,
@@ -10097,6 +10119,16 @@ tests now use distinct names.
   a door into a measured-negative population.
 
 ## Standing reminders
+- **Seen on the live server, owed (human ruling 2026-12-22):** the FIRST time a strategy card turns
+  red on the Inbox (a check recommending "shrink" or "retire"; none can before a strategy's own 60
+  sessions, about early January 2027 for the AI trader), confirm in this file that Seen works on the
+  live server: the human taps Seen; the fixer's log (`/var/lib/agentic-fixer/audit.jsonl`) gains one
+  row with outcome "seen"; the card stays red and leaves the red number at once; the feed's
+  `~/dashboard-feed/strategy_seen.json` records it at its next run. Until this is written down, Seen
+  has only run in the test suite.
+- **FREEZE (human ruling 2026-12-22):** no new features and no new tests until the Dec 30
+  fund-shadow result (droplet check `ai-trader-fund-book`, after the 2026-12-30 close), except
+  fixes for faults.
 - **Calibration block golden replay owed (2026-10-07):** the `MEASURED RECORD` block renders only
   once a source × voted-band × horizon × direction cell reaches n ≥ 20 at 5d; until then every
   prompt is byte-identical and no replay was spent. When the health/weekly first shows a cell
