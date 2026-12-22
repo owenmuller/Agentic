@@ -4167,6 +4167,19 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-21 (evening) — warnings red from every program; the Dec 26 restart as an Inbox checklist; AI trader diagnosis
+
+- **Warning routing (human ruling 2026-12-21).** Found in the week-in-review: programs with no alert status file wrote their data cards to the scratch ledger, so the dashboard showed them grey. That covered the momentum prep, the weekly, ai-prep's data cards and the feed; the 15:43 ET form4 gap was one of them. `Alerter` now resolves the ledger from its systemd unit (`execution.alerts.unit_ledger`): a lab unit writes to its account's tree, any other `agentic-*` unit to the main book's `data/`. The feed's own sink writes to the feed directory, read as source `dashboard`. Hand runs, checks and the template units (`agentic-action@`, `agentic-investigator@`) stay in scratch. Test: `tests/test_alert_routing.py`, every program's data card red, scratch grey.
+- **Inbox checklist (human request 2026-12-21):** the 2026-12-26 updates-and-restart runbook is a "Planned" card on the Inbox (CLAUDE.md § DASHBOARD OVERHAUL). It has 8 steps; each command and its expected output sit under Details. It is never in the red count, and it turns green by itself once the server has booted on or after Dec 26 with no update pending.
+- **AI trader diagnosis (STEP 1 of the human's improvement plan):** read-only, `~/scratch/diag.py`, no model spend. Findings were reported to the human the same evening:
+  - Market call: trend_down/risk_off at the first call of every session from 12-04 to 12-17. SPY fell over that stretch; after bearish first calls, SPY's next 5 sessions averaged −1.32%. The call flipped to trend_up on 12-18, after SPY's +3.30% day on 12-17, about two to three sessions after the turn.
+  - Trades: 11 of 14 entries since 12-03 were bullish, 6 of them tagged contrarian (closed mean −0.52 per $1). Bullish closed mean was −0.39 (1 win in 7); bearish −0.46 (0 in 3).
+  - Contrarian refusals: 1 since 12-03, so the rule blocked almost nothing.
+  - Since 10-13, by instrument: funds and index +0.31 per $1 (n 24), single stocks −0.20 (n 55); fund shares +0.42 (n 17), single-stock shares −0.35 (n 25).
+  - Since 10-13, by holding period: same day −0.40 (n 24), one night −0.01 (n 19), multi-day +0.17 (n 36).
+  - Since 10-13, by exit: stops 40 of 79 (−0.69 each), targets 12 (+1.47), horizon end 17 (+0.50).
+  - Thesis checks: 3 broken verdicts on 2 positions. One is measurable: COST, −0.47 at the verdict against −0.95 held.
+
 ### 2026-12-16 (12:30 ET) — stage 6, light: Controls and the Guide plain; "In short" on every Advanced page; overhaul closed
 
 - **From the human:** the web was restarted after stage 5. The Settings cookie was APPROVED as within the read-only rule. Stage 6 was ruled in its light version.

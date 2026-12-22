@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
-from dashboard import actions, investigations, plain, shell, views
+from dashboard import actions, checklists, investigations, plain, shell, views
 from dashboard import digest as dg
 
 #: a process's alerts, by the alert ledger's source
@@ -247,7 +247,8 @@ def page(src: views.Sources, q: dict, now: datetime) -> str:
                f'<a href="/investigation?id={shell.e(r.get("id"))}">Its report</a>' for i, r in st.settled]
     fixed_lines = settled + [_note(i) for i in fixed if "(the investigator found nothing to do)" not in i.text]
     note_lines = [_note(i) for i in notes]
-    body = (shell.section("Needs you", "".join(cards), "inbox_cards")
+    body = (checklists.section(feed, now)
+            + shell.section("Needs you", "".join(cards), "inbox_cards")
             + _fold("Fixed itself", f"{plain.count(len(fixed_lines), 'thing')} in the last day" if fixed_lines
                     else "Nothing in the last day", fixed_lines)
             + _fold("Notes", f"{plain.count(len(note_lines), 'small thing')}, no action" if note_lines

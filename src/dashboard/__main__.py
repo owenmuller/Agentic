@@ -45,8 +45,10 @@ def main(argv: list[str]) -> int:
         return _rewrite(args, feed)
     if argv[0] == "rewrite-golden":
         return _golden(args)
-    datahealth.set_sink(data_sink("Dashboard feed"))
     directory = Path(_arg(args, "--dir", str(feed.feed_dir())))
+    # the feed's own data cards in its own ledger (human ruling 2026-12-21);
+    # the dashboard reads the ledger of the feed of record only
+    datahealth.set_sink(data_sink("Dashboard feed", status_path=directory / "alerts_status.json"))
     path = feed.run(directory)
     print(f"feed written: {path}")
     return 0

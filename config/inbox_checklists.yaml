@@ -1,0 +1,49 @@
+# Checklists on the dashboard's Inbox (human request 2026-12-21): a planned
+# job the human follows step by step on the phone. The feed reads this file and
+# the server's own state; the web renders it. Editing it changes the page only.
+#
+#   from     the first day (ET) the card shows
+#   day      the planned day
+#   done     how the dashboard knows it is finished: "reboot" = the server has
+#            no restart pending and started on or after `day`. Once done, the
+#            card says so for 2 days, then disappears. Until done it stays,
+#            after `day` too.
+#   steps    each: `do` (plain words, shown), and optionally `command` and
+#            `expect` (shown under Details: they are for the laptop)
+
+- id: reboot-2026-12-26
+  title: "Saturday Dec 26: server updates and restart"
+  from: 2026-12-21
+  day: 2026-12-26
+  done: reboot
+  about: >-
+    About 30 minutes. Markets are shut, and nothing trades again until Monday
+    morning. Run the commands from the laptop; tick each step here as you go
+    (the ticks are not saved if the page reloads).
+  steps:
+    - do: "Check the server is ready. It takes about 5 minutes. Expect exactly two warnings: a restart is due, and the server has been running a long time."
+      command: |-
+        ssh agentic@137.184.59.200 'SKIP_CARDS=1 bash ~/Agentic/ops/vps/post_reboot_check.sh 2>&1 | grep -E ^FAIL'
+      expect: "Two lines: FAIL reboot still required, and FAIL uptime."
+    - do: "Check that no trading program is running. Expect six answers, all inactive."
+      command: |-
+        ssh agentic@137.184.59.200 'systemctl is-active agentic-paper agentic-lab-ai-trader agentic-lab-ladder agentic-lab-live-mirror agentic-momentum agentic-lab-ai-prep'
+      expect: "inactive, six times."
+    - do: "Take a snapshot in the DigitalOcean console (Droplets, this server, Backups and Snapshots, Take live snapshot). Wait until it shows as complete. It is your way back if anything goes wrong."
+    - do: "Install the updates. It keeps your current settings files and ends with a list of updated parts."
+      command: |-
+        ssh root@137.184.59.200 'apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold full-upgrade && apt-get -y autoremove && cat /var/run/reboot-required.pkgs'
+      expect: "Ends with a list that includes libc6 and linux-image-6.8.0-..."
+    - do: "Restart the server. The connection drops; wait 2 minutes."
+      command: |-
+        ssh root@137.184.59.200 'systemctl reboot'
+      expect: "The connection closes."
+    - do: "Run the after-restart check. Expect everything passed and a newer system version, and two test messages in Discord, one in each channel."
+      command: |-
+        ssh agentic@137.184.59.200 'uname -r; bash ~/Agentic/ops/vps/post_reboot_check.sh 2>&1 | grep -E ^FAIL\|ALL.PASS'
+      expect: "A kernel newer than 6.8.0-124-generic, then ALL PASS. One test card in #urgent and one in #reports."
+    - do: "Check the dashboard and its helpers came back. Expect four answers, all active. This card then turns to done by itself within the hour."
+      command: |-
+        ssh agentic@137.184.59.200 'systemctl is-active trading-dashboard.service agentic-fixer-queue.path agentic-investigator.path tailscaled'
+      expect: "active, four times."
+    - do: "Tell Claude Code the result (all passed, or the warnings you saw) so it is written down."

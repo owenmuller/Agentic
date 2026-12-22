@@ -126,15 +126,19 @@ class Alerter:
         self._status_path = status_path
         #: Alert ledger (human ruling 2026-10-14, audit item 4): one JSON line
         #: per card ATTEMPT - delivered, failed or refused - beside the status
-        #: file; a process with no status file writes the scratch ledger. Not
-        #: written when a test injects its transport.
+        #: file. With no status file, a production unit writes its OWN
+        #: production ledger (human ruling 2026-12-21: the lab units, the prep
+        #: units and every main-book command filed their data cards in the
+        #: scratch ledger, so the dashboard showed them grey as test runs);
+        #: every other process writes the scratch ledger. Not written when a
+        #: test injects its transport.
         if ledger_path is None and sender is None and http_post is None:
             if status_path is not None:
                 ledger_path = status_path.parent / "alerts_ledger.jsonl"
             else:
                 import datasafety
 
-                ledger_path = datasafety.scratch_data_dir() / "alerts_ledger.jsonl"
+                ledger_path = unit_ledger() or datasafety.scratch_data_dir() / "alerts_ledger.jsonl"
         self._ledger_path = ledger_path
         self._last_sent: dict[tuple[str, str], datetime] = {}
         self._queue: queue.Queue[Optional[_Outbound]] = queue.Queue(maxsize=max_queued)
@@ -496,6 +500,24 @@ class Alerter:
         except queue.Full:
             return
         self._worker.join(timeout=timeout)
+
+
+def unit_ledger(unit: Optional[str] = None) -> Optional[Path]:
+    """The alert ledger of the production unit this process runs in (human
+    ruling 2026-12-21), or None outside one. A lab unit
+    (``agentic-lab-<account>``) owns ``data-lab/<account>/``; every other
+    ``agentic-*`` system unit writes the main book's marked data directory.
+    Template instances (``agentic-action@``, ``agentic-investigator@``) are
+    not production units and keep the scratch ledger."""
+    import datasafety
+
+    unit = datasafety.current_unit() if unit is None else unit
+    if not unit:
+        return None
+    if unit.startswith(datasafety.LAB_UNIT_PREFIX):
+        return datasafety.lab_production_dir(unit[len(datasafety.LAB_UNIT_PREFIX):]) / "alerts_ledger.jsonl"
+    production = datasafety.production_data_dir()
+    return production / "alerts_ledger.jsonl" if production is not None else None
 
 
 def data_sink(account: str, alerter: Optional["Alerter"] = None, *,

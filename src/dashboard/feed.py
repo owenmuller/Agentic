@@ -562,12 +562,17 @@ def alerts_section(feed: dict, days: int = 14) -> None:
     if production is not None:
         paths.append(production / "alerts_ledger.jsonl")
         paths += sorted(datasafety.lab_data_root().glob("*/alerts_ledger.jsonl"))
+    # the feed of record's own cards (its data gaps, the Friday letter): human
+    # ruling 2026-12-21, so its data cards are no longer read as test runs
+    own = feed_dir() / "alerts_ledger.jsonl"
+    paths.append(own)
     rows = []
     for path in paths:
         if not path.exists():
             continue
         source = path.parent.name if path.parent.parent == datasafety.lab_data_root() else (
-            "main" if production is not None and path.parent == production else "scratch")
+            "main" if production is not None and path.parent == production else
+            "dashboard" if path == own else "scratch")
         for line in path.read_text(encoding="utf-8").splitlines():
             try:
                 row = json.loads(line)
@@ -666,6 +671,32 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPERIMENTS = ROOT / "config" / "experiments.yaml"
 UNLOCK_STATUS = "sizing_unlock.json"           # written by `python -m orchestrator weekly`
 LETTER_MARKER = "letter-sent-{week}"
+#: the Inbox's checklists (human request 2026-12-21) and the server state that ends one
+CHECKLISTS = ROOT / "config" / "inbox_checklists.yaml"
+REBOOT_FLAG = Path("/var/run/reboot-required")
+UPTIME = Path("/proc/uptime")
+
+
+def checklists_section(feed: dict, now: datetime) -> None:
+    """``config/inbox_checklists.yaml`` for the Inbox, and ``host``: whether a
+    restart is pending and when the server last started (how a restart
+    checklist knows it is done)."""
+    import yaml
+
+    from dashboard import checklists
+
+    raw = yaml.safe_load(CHECKLISTS.read_text(encoding="utf-8")) if CHECKLISTS.exists() else []
+    feed["checklists"] = checklists.load(raw)
+    feed["host"] = host_state(now)
+
+
+def host_state(now: datetime, *, flag: Path = REBOOT_FLAG, uptime: Path = UPTIME) -> dict:
+    try:
+        booted = (now - timedelta(seconds=float(uptime.read_text(encoding="utf-8").split()[0])))
+        booted_at: Optional[str] = booted.isoformat(timespec="seconds")
+    except (OSError, ValueError, IndexError):
+        booted_at = None
+    return {"reboot_required": flag.exists(), "booted_at": booted_at}
 
 
 def _parsed_series(feed: dict) -> dict[str, dict[date, float]]:
@@ -863,6 +894,7 @@ def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None, sen
                        ("github", lambda: github_section(feed)),
                        ("experiments", lambda: experiments_section(feed, today)),
                        ("memo", lambda: memo_section(feed)),
+                       ("checklists", lambda: checklists_section(feed, now)),
                        ("letter", lambda: letter_section(feed, directory, now, send=send)),
                        # display only (the overhaul, decision 4): only the feed of record spends
                        ("rewrites", lambda: rewrite_section(feed, directory, now, enabled=of_record))):

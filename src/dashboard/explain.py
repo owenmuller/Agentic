@@ -329,6 +329,10 @@ HELP: dict[str, str] = {
     "today_accounts": (
         "Every account on one screen: its value, today's change and its path over the past month. The main book is "
         "updated after each close. Good looks like the accounts ahead of the S&P 500 over months, not on any one day."),
+    "inbox_planned": (
+        "Planned work you follow step by step, such as the server's restart; it is never counted as something "
+        "that needs you. Tick each step as you go (a tick lasts until the page reloads). Good looks like the card "
+        "turning to done by itself once the server shows the job finished."),
     "inbox_cards": (
         "Each card is one thing that needs you: what happened, what we recommend, and its buttons. Dismiss clears "
         "it for the day; Investigate asks the investigator, whose answer appears on the card. Good looks like an "
