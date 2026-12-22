@@ -4167,6 +4167,34 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-21 (night) — improvement plan: attribution, the decay alarm, three trend shadows PRE-REGISTERED; the entry-day stop replay
+
+- **From the human:** the diagnosis is accepted ("the picks, not the market call or the rule"). Rulings: an independent coin per arm per session day; item 6 (the balance-sheet flag) log only, outside the brief and the veto, until measured; arms 2 and 4 dropped. Build order: 5, 8, 9 (report only), then 3, 7, 1. Live mirroring stays on. CLAUDE.md § AI Trader Improvement Plan.
+- **PRE-REGISTRATION, the simple trend shadows (item 9). Written 2026-12-21, before any book has a day of record. FROZEN: a changed rule is a new book with a new name.** Code: `orchestrator/simple_books.py`.
+  - `sector_trend`: at the first session of each month, among XLB XLC XLE XLF XLI XLK XLP XLRE XLU XLV XLY whose close is above BOTH its 50- and 200-day averages, the 3 with the highest 126-session return, a third each. An unfilled third holds BIL.
+  - `defensive_trend`: at the first session of each month, TLT, GLD and IEF hold a third each while their own close is above both their 50- and 200-day averages. A third whose fund is not holds BIL.
+  - `index_trend`: every session, SPY and QQQ hold half each while their own 10-day average is above their 20-day average. A half whose fund is not holds BIL. It trades only when a signal changes.
+  - All three: decided before the open from closes through the prior session (split- and dividend-adjusted), effective at that day's close, 10 bp a side of turnover. The first decision is at the next session after deploy (2026-12-22), not a month's turn; the monthly books then re-decide at each month's first session.
+  - Benchmark: SPY over the same days. The measure: mean daily return over its daily standard deviation × √252, no cash rate taken off, shown from 20 daily returns. Also shown: correlation of daily returns with the momentum sleeve and the AI trader, from 10 common days.
+  - The read: at 6 months (2027-06-22). A book ahead of SPY on that measure becomes a candidate sleeve or a rules-first candidate source; the human rules.
+  - Readings of mine, flagged to the human: the six-month ranking; "above both averages" for the 50/200 rules; the 10-day average above the 20-day; BIL as cash; monthly for the defensive book; the risk measure above.
+  - Dry run on real closes (scratch, `~/scratch/simple_dry.py`, the wip copy's own step, as if at 07:30 ET on 12-21): sector XLC / XLY / XLRE; defensive all cash (none of TLT, GLD, IEF above both averages); index all cash (neither SPY nor QQQ with its 10-day above its 20-day).
+- **Item 5, attribution** (`lab/attribution.py`), on real data from the scratch copy:
+  - AI trader per $1 risked: same day n 24 −0.40; one night n 19 −0.01; several days n 36 +0.17.
+  - Live mirror: same day n 10 −0.42; one night n 6 −0.92; several days n 3 −0.10.
+  - Slippage per $1 risked (paper, adverse positive): entry n 79 +0.00; exit n 79 −0.03; stock and ETF stop fills against the plan's stop n 23 −0.21. Stop fills came in BETTER than the stop on average, which fits the pre-Nov-12 exits on wide quotes at prices above the stop.
+- **Item 8, the decay alarm** (`lab/decay.py`), on real data: "AI trader: its last 20 trades lost 34¢ per $1 risked and won 15% ... below its normal range. We recommend: watch it" (its baseline is provisional until 60 sessions, so "watch" is the most it can say). Live account: 19 of 20 trades, no check yet. The past-cases arms: 2 trades a side. Momentum: 17 of 20 baseline sessions.
+  - Thresholds are mine (5th percentile watch, 1st shrink, both 1st retire), and the Inbox section is never in the red count. Both flagged.
+- **The fund book in plain words:** `lab fund-shadow` now opens with the split and its 95% range in plain English; the Dec 30 check runs that command.
+- **Entry-day stop replay** (`~/scratch/eodstop.py`, read-only, one-minute SIP bars, regular session only). 73 of 79 closed trades replayable (4 SOXS/SQQQ entries had no usable levels; CRM and MU were still inside their horizons); 69 are "days" or "weeks".
+  - As taken, replayed: −0.09 per $1 risked [95% −0.38, +0.21]; won 27 of 69; stopped 37; total −3.16% of account value; worst −2.72% (NVDA, a gap through the stop).
+  - The rule at 2×: −0.03 [−0.18, +0.13]; won 28; stopped 36; total −3.54%; worst −2.72%. Against as taken: +0.06 [−0.10, +0.23].
+  - At 1.5×: +0.00 against as taken [−0.09, +0.10]; total −4.47%. At 3×: +0.07 [−0.14, +0.28]; total −2.51%; worst −1.93%.
+  - 5 of 69 trades changed outcome at 2× (UNH stop → target; C, OSCR, QQQ, META became close-of-day stops). No emergency stop was hit.
+  - As-taken replay stops by day: 7 on the entry day, 13 the next session, 7 two sessions later, 10 later. Actual same-day stops on these trades: 16, of which 11 before the Nov 12 quote fix and 5 since.
+  - **Verdict: it does not clearly help; not proposed as an arm.** Per $1 risked is slightly better but its range includes zero; in share of account value the total is slightly worse; the stop count and the worst trade are unchanged. Most of the same-day drain was the wide-quote exits fixed on Nov 12.
+- **Not built yet:** arms 3, 7, 1 (in that order), item 6.
+
 ### 2026-12-21 (evening) — warnings red from every program; the Dec 26 restart as an Inbox checklist; AI trader diagnosis
 
 - **Warning routing (human ruling 2026-12-21).** Found in the week-in-review: programs with no alert status file wrote their data cards to the scratch ledger, so the dashboard showed them grey. That covered the momentum prep, the weekly, ai-prep's data cards and the feed; the 15:43 ET form4 gap was one of them. `Alerter` now resolves the ledger from its systemd unit (`execution.alerts.unit_ledger`): a lab unit writes to its account's tree, any other `agentic-*` unit to the main book's `data/`. The feed's own sink writes to the feed directory, read as source `dashboard`. Hand runs, checks and the template units (`agentic-action@`, `agentic-investigator@`) stay in scratch. Test: `tests/test_alert_routing.py`, every program's data card red, scratch grey.

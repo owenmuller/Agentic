@@ -85,3 +85,25 @@ def test_as_traded_compares_funds_and_single_names_per_unit_of_risk():
     text = "\n".join(fs.as_traded(events, lambda s: False, date(2026, 11, 13)))
     assert "mean R +1.50" in text and "mean R -0.75" in text
     assert "funds minus single names, mean R as traded: +2.25" in text
+
+
+def test_the_report_opens_with_the_fund_split_in_plain_words():
+    # human request 2026-12-21: the 2026-12-30 grading says the split and its range plainly
+    when = at(13, "09:46")
+    events = [dict(opened("p1", "SPY", when, instrument="etf"), nav="100000"), *round_trip("p1", 10, 100, 104),
+              dict(opened("p2", "XLE", when, instrument="etf"), nav="100000"), *round_trip("p2", 10, 100, 102),
+              dict(opened("p3", "AAPL", when), nav="100000"), *round_trip("p3", 10, 100, 98),
+              dict(opened("p4", "MSFT", when), nav="100000"), *round_trip("p4", 10, 100, 99)]
+    text = fs.report(events, sim_for({}), lambda s: False, date(2026, 12, 2), 1)
+    head = text.split("AS TRADED")[0]
+    assert "IN PLAIN WORDS" in head
+    assert ("fund trades made +$1.50 per $1 risked over 2, single names −75¢ over 2. Fund trades did $2.25 better "
+            "per $1; the likely range of that gap runs from") in head
+    assert "the whole range is above zero, so the gap is unlikely to be luck" in head
+    assert "The fund book, every idea since Dec 2 replayed at its own stop and target: too few to compare yet" in head
+
+
+def test_the_plain_range_words_say_when_the_gap_could_be_luck():
+    assert fs._range_words(0.5, -0.1, 1.1) == "the range includes zero, so the gap could still be luck"
+    assert fs._range_words(-0.5, -1.0, -0.1).startswith("the whole range is below zero")
+    assert fs._cents(0.31) == "+31¢" and fs._cents(-0.2) == "−20¢" and fs._cents(0.001) == "0¢" and fs._cents(-1.2) == "−$1.20"

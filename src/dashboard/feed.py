@@ -144,6 +144,10 @@ def board_section(feed: dict, directory: Path) -> Any:
                    (last_month_end.strftime("%B %Y"), last_month_end.replace(day=1), last_month_end),
                    ("3 months", None, today)]
         b = scoreboard_run.board(src, chase=False)
+        # per $1 risked by holding period, and slippage (human request 2026-12-21, item 5)
+        feed["attribution"] = src.extra.get("attribution") or {}
+        # the strategy decay alarm (human request 2026-12-21, item 8): report only
+        feed["decay"] = src.extra.get("decay") or []
         try:
             cards = scoreboard_run.goal_scorecards(src.config, src.ai_events, windows)
             feed["goals"] = [_card(c) for c in cards]
@@ -547,6 +551,21 @@ def memo_section(feed: dict, data: Optional[Path] = None) -> None:
     feed["memo"] = json.loads(files[-1].read_text(encoding="utf-8")) if files else None
 
 
+def simple_section(feed: dict, data: Optional[Path] = None) -> None:
+    """The simple trend shadows (human request 2026-12-21, item 9), read as a
+    file: the value paths the momentum prep writes, against the feed's own
+    series. Empty before the prep's first run wrote the file (after that it is
+    rewritten every run; a failing step is the prep's own yellow card)."""
+    from dashboard import simple
+
+    data = data or datasafety.production_data_dir()
+    if data is None:
+        raise RuntimeError("no production data directory")
+    path = data / "simple" / "paths.json"
+    feed["simple"] = (simple.figures(json.loads(path.read_text(encoding="utf-8")), feed.get("series") or {})
+                      if path.exists() else [])
+
+
 def scoreboard_events(account: str) -> list[dict]:
     from lab import scoreboard_run
 
@@ -894,6 +913,7 @@ def run(directory: Optional[Path] = None, *, now: Optional[datetime] = None, sen
                        ("github", lambda: github_section(feed)),
                        ("experiments", lambda: experiments_section(feed, today)),
                        ("memo", lambda: memo_section(feed)),
+                       ("simple shadows", lambda: simple_section(feed)),
                        ("checklists", lambda: checklists_section(feed, now)),
                        ("letter", lambda: letter_section(feed, directory, now, send=send)),
                        # display only (the overhaul, decision 4): only the feed of record spends

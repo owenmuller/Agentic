@@ -475,6 +475,29 @@ def _quiver_shadows_step(directory: Path, alpaca, now: datetime, log) -> None:
                                             f"{str(error)[:160]})")
 
 
+def _simple_shadows_step(directory: Path, alpaca, now: datetime, log) -> None:
+    """The simple trend shadows (human request 2026-12-21, item 9): three
+    software books on fund trend rules, decided in the prep unit's morning
+    run and valued in every run. A failure is a yellow card, never a failed prep."""
+    from orchestrator import simple_shadows
+
+    today = now.astimezone(_NY).date()
+    try:
+        sessions = alpaca.sessions((today - timedelta(days=12)).isoformat(), (today + timedelta(days=12)).isoformat())
+
+        def bars(symbols: list[str], start: str, end: str) -> dict:
+            rows = alpaca.bars(symbols, start + "T00:00:00Z", end + "T23:59:00Z", "all")
+            return {s: {d: float(c) for d, c in series} for s, series in rows.items()}
+
+        local = now.astimezone(_NY)
+        simple_shadows.step(directory, bars, today.isoformat(), sessions, log.info,
+                            decide=local.hour < 9 or (local.hour == 9 and local.minute < 15))
+    except Exception as error:  # noqa: BLE001 - a shadow's failure must not cost the momentum prep
+        log.warning("simple shadows step failed: %s: %s", type(error).__name__, error)
+        datahealth.report("Simple trend shadows", f"the simple trend shadows did not update "
+                                                  f"({type(error).__name__}: {str(error)[:200]})")
+
+
 #: Every AI-trader idea's grade at its own horizon (ruling 2026-11-13), under
 #: the main data directory: written by the evening learning run, read by the
 #: Friday scorecard.
@@ -2553,6 +2576,7 @@ def momentum_prep() -> int:
         if wanted is None:
             _momentum_brief_files(directory, cache_root, config, latest, now, alpaca, build, log)
             _quiver_shadows_step(directory.parent / "quiver", alpaca, now, log)
+            _simple_shadows_step(directory.parent / "simple", alpaca, now, log)
             _learning_step(directory.parent, now, log)
         if wanted is not None:
             sessions = alpaca.sessions((_date.fromisoformat(wanted) - timedelta(days=12)).isoformat(), wanted)

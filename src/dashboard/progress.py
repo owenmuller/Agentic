@@ -233,6 +233,46 @@ def highlights(acct: str, month: dict, prior: Optional[dict], process: dict) -> 
     return out
 
 
+HELD_WORDS = {"same day": "Closed the same day", "one night": "Held one night", "several days": "Held several days"}
+
+
+def attribution_cards(feed: dict, acct: str) -> list[str]:
+    """Per $1 risked by how long trades were held, and (the AI trader) the
+    prices its orders got against the prices they were placed at (human
+    request 2026-12-21, item 5). Since each account began: a month is too few."""
+    fig = (feed.get("attribution") or {}).get(acct) or {}
+    out = []
+    held = fig.get("held") or {}
+    parts = []
+    for key, label in HELD_WORDS.items():
+        cell = held.get(key) or {}
+        if cell.get("n"):
+            parts.append(f"{label}: {plain.per_dollar(_f(cell.get('mean')))} ({plain.count(int(cell['n']), 'trade')}).")
+    if parts:
+        short, long_ = _f((held.get("same day") or {}).get("mean")), _f((held.get("several days") or {}).get("mean"))
+        better = short is not None and long_ is not None and long_ > short
+        title = "Trades held longer did better" if better else "By how long trades were held"
+        out.append(_hc("up" if better else "flat", title, " ".join(parts) + " Since the account began."))
+    slip = fig.get("slippage") or {}
+    entry, exit_, stop = (slip.get(k) or {} for k in ("entry", "exit", "stop"))
+    if entry.get("n") or exit_.get("n"):
+        def cost(verb: str, cell: dict) -> str:
+            v = _f(cell.get("mean")) or 0.0
+            c = round(abs(v) * 100)
+            return (f"{verb} cost nothing" if c == 0 else
+                    f"{verb} cost {c}¢ per $1 risked" if v > 0 else f"{verb} saved {c}¢ per $1 risked")
+        text = (f"Against the price each order was placed at, {cost('buying', entry)} and "
+                f"{cost('selling', exit_)}, on average.")
+        if stop.get("n"):
+            gap = _f(stop.get("mean")) or 0.0
+            text += (f" Stopped-out shares sold {round(abs(gap) * 100)}¢ per $1 risked "
+                     f"{'below' if gap > 0 else 'above'} their stop ({plain.count(int(stop['n']), 'trade')}).")
+        total = (_f(entry.get("mean")) or 0.0) + (_f(exit_.get("mean")) or 0.0)
+        out.append(_hc("down" if total > 0.05 else "flat", "The prices our orders got", text + " Since the account "
+                                                                                              "began."))
+    return out
+
+
 #: "reasoning held up" is flagged below this share (human request 2026-12-15, night)
 REASONING_FLAG = 0.20
 REASONING_FLAG_CLASS = "flagged"
@@ -362,6 +402,10 @@ def page(src: views.Sources, q: dict, now: datetime) -> str:
         hl = highlights(acct, month, prior, process)
         if hl:
             body.append(shell.section("Highlights", f'<div class="hcards">{"".join(hl)}</div>', "progress_highlights"))
+    where = attribution_cards(feed, acct)
+    if where:
+        body.append(shell.section("Where the results come from", f'<div class="hcards">{"".join(where)}</div>',
+                                  "progress_attribution"))
     body.append(lesson_card(feed, now.astimezone(views.NY).date()))
     body.append(shell.section("Experiments", experiment_rows(feed, now.astimezone(views.NY).date()),
                               "progress_experiments"))

@@ -64,6 +64,14 @@ active:
     rule: "A variant replaces v1.1 only after at least 6 months ahead of it, net of modelled costs, and only with your approval."
     progress: {kind: days, start: 2026-10-15, until: 2027-04-15}
 
+  - id: simple_trend
+    question: "Can three simple trend rules beat the market for the risk they take?"
+    title: "Simple trend rules: do any beat SPY for their risk?"
+    started: 2026-12-22
+    measures: "Three software-only books on fixed rules written down before they started: the strongest three sector funds, bonds and gold while rising, and SPY and QQQ while rising. Each is charged modelled costs and shown beside SPY, with how closely it moves with the momentum sleeve and the AI trader."
+    rule: "Read at 6 months. A book that beats SPY for its risk becomes a candidate sleeve, or a source of candidates for the AI trader's rules-first plans; you rule. Nothing trades until then."
+    progress: {kind: days, start: 2026-12-22, until: 2027-06-22}
+
   - id: contract_awards
     question: "Are contract awards worth trading?"
     title: "Government contract awards: an edge worth sizing?"

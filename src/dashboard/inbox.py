@@ -216,6 +216,24 @@ def _card_html(card: Card, item: dg.Item, now: datetime) -> str:
             + f'<details class="details"><summary>Details</summary><div class="det">{raw}</div></details></div>')
 
 
+STRATEGY_HEAD = {"watch": "Worth watching", "shrink": "Doing worse than usual", "retire": "Far worse than usual"}
+
+
+def strategy_section(feed: dict) -> str:
+    """The strategy decay alarm (human request 2026-12-21, item 8): a strategy
+    or A/B arm whose recent stretch fell below its own normal range, with the
+    recommendation. Report only, and never in the red count (my reading: it
+    asks for a decision when you are ready, not an action now)."""
+    cards = []
+    for c in feed.get("decay") or []:
+        if c.get("verdict") not in STRATEGY_HEAD:
+            continue
+        cards.append(f'<div class="card ic"><div class="ic-top"><span class="ic-dot"></span>'
+                     f'<b>{shell.e(STRATEGY_HEAD[c["verdict"]])}: {shell.e(c.get("name", ""))}</b></div>'
+                     f'<p>{shell.e(c.get("sentence", ""))}</p></div>')
+    return shell.section("Strategy check", "".join(cards), "inbox_strategy") if cards else ""
+
+
 def _fold(title: str, sub: str, lines: list[str]) -> str:
     body = "".join(f"<li>{line}</li>" for line in lines) or "<li>Nothing.</li>"
     return (f'<details class="card fold"><summary><span class="nm"><b>{shell.e(title)}</b>'
@@ -249,6 +267,7 @@ def page(src: views.Sources, q: dict, now: datetime) -> str:
     note_lines = [_note(i) for i in notes]
     body = (checklists.section(feed, now)
             + shell.section("Needs you", "".join(cards), "inbox_cards")
+            + strategy_section(feed)
             + _fold("Fixed itself", f"{plain.count(len(fixed_lines), 'thing')} in the last day" if fixed_lines
                     else "Nothing in the last day", fixed_lines)
             + _fold("Notes", f"{plain.count(len(note_lines), 'small thing')}, no action" if note_lines

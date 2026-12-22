@@ -196,6 +196,33 @@ def board(src: Inputs, *, chase: bool = True):
     except Exception as error:  # noqa: BLE001 - a report line; the board still goes
         datahealth.report("lab scoreboard", f"the live-vs-paper twins failed ({type(error).__name__}: {error}); the "
                                             f"card goes without them")
+    # holding period and slippage against the plan (human request 2026-12-21, item 5)
+    try:
+        from lab import attribution
+        from lab.account import corrected
+
+        sessions = sorted(src.spy)
+        paper = attribution.paper_trades(ai_events, None, sessions)
+        live = attribution.live_trades(
+            corrected(read_ledger(datasafety.lab_production_dir(LIVE) / "ledger.jsonl")), ai_events, None, sessions)
+        b.attribution_lines = attribution.lines(paper, live, "since each account began")
+        b.attribution_card = attribution.card_line(paper)
+        src.extra["attribution"] = {"ai": attribution.figures(paper), "live": attribution.figures(live)}
+    except Exception as error:  # noqa: BLE001 - a report line; the board still goes
+        paper = live = None
+        datahealth.report("lab scoreboard", f"the holding-period attribution failed ({type(error).__name__}: "
+                                            f"{error}); the card goes without it")
+    # the strategy decay alarm (human request 2026-12-21, item 8): report only
+    if paper is not None:
+        try:
+            from lab import decay
+
+            found = decay.checks(paper, live, ai_events, sorted(src.spy), dict(src.momentum), dict(src.spmo))
+            b.decay_lines, b.decay_card = decay.lines(found), decay.card_line(found)
+            src.extra["decay"] = [decay.as_dict(c) for c in found]
+        except Exception as error:  # noqa: BLE001 - a report line; the board still goes
+            datahealth.report("lab scoreboard", f"the strategy decay alarm failed ({type(error).__name__}: "
+                                                f"{error}); the card goes without it")
     # planner refusals by reason, by week (human ruling 2026-12-08, third, item 3)
     try:
         from lab import plan_refusals

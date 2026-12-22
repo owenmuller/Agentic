@@ -725,6 +725,39 @@ Design: `docs/design/2026-12-10-library-selfheal-ux.md`. Built in steps, each re
   - Phone (≤ 700 px): a bottom nav (the overhaul's five tabs, above); the desktop keeps the full tab row. The page title and the data's age sit in the top bar.
   - **Wide tables stack on a phone (human request 2026-12-14):** a table of 4 columns or more becomes one block a row at ≤ 700 px, its first cell the heading and each other cell a line with its column's name beside it (`pages.table`, class `stack`). Checked at a true 390 px on every tab: no page wider than the screen. Origin: the kill-switch table's last column ran off Home's card.
 
+## AI Trader Improvement Plan (human rulings 2026-12-21)
+
+"The AI trader is losing; I want to improve it, not halt it." Live mirroring stays on. Same risk caps, stops and safety stops throughout.
+
+- **Diagnosis ACCEPTED (2026-12-21): the picks, not the market call or the rule.** Since 10-13, funds and index trades earned +31¢ per $1 risked (n 24) and single stocks lost 20¢ (n 55). Same-day closes lost 40¢ (n 24); trades held several days earned 17¢ (n 36). The contrarian rule refused 1 idea. Figures: SESSION_NOTES 2026-12-21.
+- **Rulings:**
+  - Each A/B arm draws its own independent coin per session day. Arms are recorded on the plan pass, the trigger and the position (`arms` on `position_opened`), partitioned and reported on Progress and weekly in plain English.
+  - Arms 2 (contrarian tag only against the trend call) and 4 (act on broken thesis verdicts) are DROPPED.
+  - Item 6, the balance-sheet stress flag (SEC company facts, point in time by filing date): log only, outside the brief and the momentum veto, until measured. Not built.
+  - Build order: 5, 8, 9 (report only; BUILT 2026-12-21, below), then 3 (single-stock ideas need conviction ≥ 70 and a stated catalyst; funds and index unchanged), 7 (the rules-first arm), 1 (5- and 10-day trend signals in the market call's inputs). Each prompt change: a golden replay and a live round trip.
+- **5. Attribution: BUILT 2026-12-21** (`lab/attribution.py`). Report only.
+  - Per $1 risked by holding period, in sessions after the entry session: same day, one night, several days. The paper AI trader and the live mirror (its own round trips, `lab.twins`).
+  - Slippage per $1 risked, paper only, adverse positive: each buy fill against the price the engine modelled at the order, each sell fill likewise, and a stock's or ETF's stop fill against the plan's stop level. Live slippage against paper is the twins report's, not repeated.
+  - On the Friday scoreboard and card, and on Progress ("Where the results come from").
+- **8. Strategy decay alarm: BUILT 2026-12-21** (`lab/decay.py`). REPORT ONLY: nothing retires, shrinks or changes.
+  - Checked: the AI trader, the live account, each A/B arm's side, and the momentum sleeve (its daily excess over SPMO).
+  - Recent stretch: the last 20 closed trades (per $1 risked and win rate), or the last 30 sessions for the momentum sleeve.
+  - Baseline: the strategy's own first 60 sessions (or a backtest passed in). Before 60 sessions it is provisional (everything before the window) and can raise at most "watch".
+  - Normal range: 4,000 bootstrap stretches of the window's size from the baseline. **My thresholds, flagged:** watch when the mean or the win rate is below the 5th percentile; shrink when the mean is below the 1st; retire when both are below the 1st.
+  - Shown: the Friday scoreboard and card ("Strategy check"), and an Inbox section "Strategy check" in plain words with "We recommend: watch it / shrink it / retire it. Nothing changes until you decide." Only flagged checks show. **Never in the red count (my reading, flagged):** red is reserved for what the human must act on.
+  - Fenced: only the Friday board's runner imports `lab.attribution` and `lab.decay` (`tests/test_lab_decay.py`); no prompt, engine or sizing input reads either (Constraint #6; § Standards, item 1).
+- **9. Simple trend shadows: BUILT 2026-12-21, tracked from the 2026-12-22 session.** Software only: no order, no gate, no prompt, no LLM. Pre-registered in SESSION_NOTES 2026-12-21 and FROZEN (`orchestrator/simple_books.py`): a changed rule is a new book with a new name.
+  - **Sector trend** (`sector_trend`): monthly, at the first session of each month. Among the 11 sector funds (XLB XLC XLE XLF XLI XLK XLP XLRE XLU XLV XLY) whose close is above both its 50- and 200-day averages, the 3 with the highest 126-session return, a third each. An unfilled third holds cash.
+  - **Defensive trend** (`defensive_trend`): monthly, likewise. TLT, GLD and IEF hold a third each while their own close is above both their 50- and 200-day averages; else that third holds cash.
+  - **Index trend** (`index_trend`): every session. SPY and QQQ hold half each while their own 10-day average is above their 20-day average; else that half holds cash. It trades only when a signal changes.
+  - Cash is BIL. Every decision is made before the open from closes through the prior session, takes effect at that day's close, and is charged 10 bp a side of turnover (`momentum_report.book_path`). A book starts at the next session, never waiting for a month's turn (§ Go Live at the Next Session).
+  - **My readings, flagged:** the six-month ranking for "top 3"; "50/200-day trend" as the close above both averages; "10/20-day" as the 10-day average above the 20-day; BIL as cash; monthly for the defensive book; "risk-adjusted" as mean daily return over its daily swing × √252, with no cash rate taken off.
+  - Run by the momentum prep unit (`orchestrator/simple_shadows.py`, `data/simple/`), decided in its 07:30 ET run. Missing closes decide nothing and card yellow ("Simple trend shadows").
+  - Shown: the Friday weekly's shadow table; the Momentum page's "Simple trend rules" card (each book against the S&P 500 over the same days, its return for the risk it took from 20 daily returns, and how closely it moves with the momentum sleeve and the AI trader from 10 common days); an Experiments card.
+  - **Read at 6 months (2027-06-22):** a book that beats SPY risk-adjusted becomes a candidate sleeve or a rules-first candidate source. The human rules; nothing trades before.
+- **Fund book, in plain words (same request):** `python -m lab fund-shadow` opens with "IN PLAIN WORDS": fund trades against single names per $1 risked as traded since Oct 13, the gap, its 95% range, and whether the gap could still be luck; then the fund book's replayed ideas since Dec 2. The 2026-12-30 droplet check `ai-trader-fund-book` runs that command, so its card opens with the block.
+- **Entry-day stop rule: replayed, NOT proposed as an arm (2026-12-21).** For "days" and "weeks" trades: the stop checked only at the entry day's close, plus an intraday emergency stop at 2× the planned distance, sized at 2% risk on the emergency distance. On 69 such trades replayed on one-minute bars it did not clearly help: +6¢ per $1 risked against as-taken, 95% range −10¢ to +23¢; 36 stops against 37; the same worst trade; total result slightly worse (−3.54% of account value against −3.16%). Only 5 trades changed outcome. Of the 16 actual same-day stops, 11 came before the Nov 12 quote fix. Figures: SESSION_NOTES 2026-12-21.
+
 ## Market Calendar (sweep 2026-11-10)
 
 - Session days and close times come from the exchange calendar (Alpaca `/v2/calendar`, `execution/market_calendar.py`), never from a weekday and a fixed clock.

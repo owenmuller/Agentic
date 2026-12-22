@@ -903,6 +903,21 @@ def momentum(src: views.Sources, q: dict, now: datetime) -> str:
         lines.append((BOOK_LABELS.get(book, book), slot, pts))
     out.append(card("Since start", svg.line_chart("v1.1 live, its modelled book and SPMO since the sleeve's start",
                                                   lines, chart_id="mom"), "momentum_since"))
+    trend = feed.get("simple") or []
+    if trend:
+        from dashboard import simple
+
+        out.append(card(
+            "Simple trend rules (software only, since " + e(min(r["started"] for r in trend)) + ")",
+            "".join(f"<p>{e(simple.sentence(r))}</p>" for r in trend)
+            + table(["Book", "Since start", "S&P 500, same days", "Return for its risk", "S&P 500's", "Moves with momentum",
+                     "Moves with the AI trader"],
+                    [[e(r["label"]), pct(r.get("since")), pct(r.get("spy")), e(simple._num(r.get("risk_adjusted"))),
+                      e(simple._num(r.get("spy_risk_adjusted"))), e(simple.closeness(r.get("with_momentum"))),
+                      e(simple.closeness(r.get("with_ai")))] for r in trend], frozenset({1, 2, 3, 4}))
+            + "<p class='small muted'>No money is in these. Each trades at the close on rules fixed in advance, "
+              "charged 0.10% a side. One that beats the S&P 500 for the risk it takes over six months becomes a "
+              "candidate for real use; you decide.</p>", "momentum_simple"))
     holdings = m.get("holdings") or []
     total = sum(h.get("value") or 0 for h in holdings)
     out.append(card(f"Holdings ({len(holdings)} names, {usd(total)})", table(

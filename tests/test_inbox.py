@@ -200,3 +200,16 @@ def test_the_recommended_button_is_the_blue_one():
     assert weekly.index('class="btn pri" href="/action?do=restart') < weekly.index('class="btn sec" href="/action?do=dismiss')
     gap = html.split("The company-filings feed missed data", 1)[1].split('class="card ic"', 1)[0]
     assert 'class="btn pri" href="/action?do=dismiss' in gap
+
+
+def test_a_strategy_flag_shows_on_the_inbox_but_not_in_its_count():
+    # human request 2026-12-21, item 8: report only, a decision when you are ready
+    import re
+    badge = re.compile(r'class="badge"[^>]*>(\d+)<')
+    feed = _feed()
+    before = badge.findall(inbox.page(_Src(feed), {}, NOW))
+    feed["decay"] = [{"name": "AI trader", "verdict": "watch",
+                      "sentence": "AI trader: its last 20 trades lost 39¢ per $1 risked. We recommend: watch it."}]
+    html = inbox.page(_Src(feed), {}, NOW)
+    assert "Worth watching: AI trader" in html and badge.findall(html) == before
+    assert plain.code_speak(html) == []

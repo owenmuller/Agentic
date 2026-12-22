@@ -130,6 +130,11 @@ HELP: dict[str, str] = {
         "v1.1 as traded, v1.1 as modelled at closing prices, and SPMO since the sleeve began on 2026-10-15. The "
         "gap between traded and modelled is the cost of real fills. Good looks like the two v1.1 lines close "
         "together and above SPMO."),
+    "momentum_simple": (
+        "Three simple rule books tracked in software only: the strongest sector funds, bonds and gold while they "
+        "rise, and the two big index funds while they rise. Each is compared with the S&P 500 over the same days, "
+        "for return and for the risk taken, and with how closely it moves with our other strategies. Good looks "
+        "like a book ahead of the S&P 500 for its risk and moving hardly at all with the others."),
     "momentum_holdings": (
         "The stocks the sleeve holds now, from its own fills, with cost, value and weight. Up to 15 names at "
         "about equal weight. Good looks like weights near equal and no name far above its share."),
@@ -333,6 +338,10 @@ HELP: dict[str, str] = {
         "Planned work you follow step by step, such as the server's restart; it is never counted as something "
         "that needs you. Tick each step as you go (a tick lasts until the page reloads). Good looks like the card "
         "turning to done by itself once the server shows the job finished."),
+    "inbox_strategy": (
+        "A strategy or test whose last 20 trades (or 30 days) fell below the range its own record makes normal, with "
+        "what we recommend: watch it, shrink it or retire it. Nothing changes until you decide, and it is not counted "
+        "as something that needs you now. Good looks like this section staying empty."),
     "inbox_cards": (
         "Each card is one thing that needs you: what happened, what we recommend, and its buttons. Dismiss clears "
         "it for the day; Investigate asks the investigator, whose answer appears on the card. Good looks like an "
@@ -345,6 +354,11 @@ HELP: dict[str, str] = {
         "The few changes from last month worth knowing: buying late, beating the market, the average trade and how "
         "often the AI's reasoning held up in its own reviews. Green arrows are better and red worse. Good looks like "
         "more green than red, month after month."),
+    "progress_attribution": (
+        "Results per $1 risked by how long each trade was held, and how far the prices our orders got were from the "
+        "prices they were placed at, since the account began. It explains where gains and losses come from and "
+        "changes nothing. Good looks like trades held as planned doing better, and order prices costing only a few "
+        "cents per $1 risked."),
     "progress_experiments": (
         "Each running test as a plain question, with a bar showing how close it is to an answer and when you will "
         "be asked to decide. Nothing changes until you decide. Good looks like each one reaching a clear answer."),

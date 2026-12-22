@@ -116,6 +116,13 @@ class Board:
     #: the daily thesis check (human rulings 2026-12-10, items 3-4; log-only)
     thesis_lines: list[str] = field(default_factory=list)
     thesis_card: str = ""
+    #: per unit of risk by holding period, and slippage against the plan
+    #: (human request 2026-12-21, item 5; ``lab.attribution``), set by the command
+    attribution_lines: list[str] = field(default_factory=list)
+    attribution_card: str = ""
+    #: the strategy decay alarm (human request 2026-12-21, item 8; ``lab.decay``), set by the command
+    decay_lines: list[str] = field(default_factory=list)
+    decay_card: str = ""
 
 
 def _day(stamp: str) -> date:
@@ -552,6 +559,10 @@ def render(board: Board, as_of: date) -> str:
         lines.extend(board.twin_lines + [""])
     if board.r_lines:
         lines.extend(board.r_lines + [""])
+    if board.attribution_lines:
+        lines.extend(board.attribution_lines + [""])
+    if board.decay_lines:
+        lines.extend(board.decay_lines + [""])
     if board.goal_lines:
         lines.extend(["GOALS (for the human only; human ruling 2026-12-08)"] + board.goal_lines + [""])
     lines.extend(board.notes)

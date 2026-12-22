@@ -181,6 +181,7 @@ class Report:
     #: the Quiver strategy shadows (human ruling 2026-10-29): (book, started,
     #: week to date, since start, SPY and QQQ over the same days since start)
     quiver: list = field(default_factory=list)
+    simple: list = field(default_factory=list)
 
     def table(self) -> str:
         names = sorted(self.since, key=lambda n: -(self.since[n] if self.since[n] is not None else -9e9))
@@ -193,6 +194,13 @@ class Report:
             lines += ["", "QUIVER STRATEGY SHADOWS - software books on Quiver's published rules (ruling 2026-10-29)",
                       f"{'book':24s} {'since':>10s} {'week to date':>13s} {'since start':>12s} {'SPY':>8s} {'QQQ':>8s}"]
             for name, started, week, since, spy, qqq in self.quiver:
+                lines.append(f"{name:24s} {started:>10s} {_fmt(week):>13s} {_fmt(since):>12s} {_fmt(spy):>8s} "
+                             f"{_fmt(qqq):>8s}")
+        if self.simple:
+            lines += ["", "SIMPLE TREND SHADOWS - software books on fund trend rules (human request 2026-12-21; "
+                          "pre-registered, 10 bp a side)",
+                      f"{'book':24s} {'since':>10s} {'week to date':>13s} {'since start':>12s} {'SPY':>8s} {'QQQ':>8s}"]
+            for name, started, week, since, spy, qqq in self.simple:
                 lines.append(f"{name:24s} {started:>10s} {_fmt(week):>13s} {_fmt(since):>12s} {_fmt(spy):>8s} "
                              f"{_fmt(qqq):>8s}")
         lines += ["", "Notes:"] + [f"- {n}" for n in self.notes]
@@ -247,6 +255,7 @@ def build(directory: Path, fills: list[Fill], prices: dict[str, dict[str, float]
         series = prices.get(bench, {})
         paths[bench] = {d: series[d] for d in days if d in series}
     report.quiver = quiver_rows(directory, prices, days, week_start, today)
+    report.simple = quiver_rows(directory, prices, days, week_start, today, load_simple_books(directory))
     for name, path in paths.items():
         report.day[name] = window(path, today, today)
         report.week[name] = window(path, week_start, today)
@@ -317,6 +326,14 @@ def load_quiver_books(directory: Path) -> dict:
         return {}
 
 
+def load_simple_books(directory: Path) -> dict:
+    """``data/simple/books.json`` beside ``data/momentum`` (human request 2026-12-21, item 9)."""
+    try:
+        return json.loads((directory.parent / "simple" / "books.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def _from_close(path: dict[str, float], start: str, end: str) -> Optional[float]:
     """From the close OF ``start`` (a book that starts at that close) to the
     last close on or before ``end``."""
@@ -329,10 +346,11 @@ def _from_close(path: dict[str, float], start: str, end: str) -> Optional[float]
 
 
 def quiver_rows(directory: Path, prices: dict[str, dict[str, float]], days: list[str], week_start: str,
-                today: str) -> list:
-    """Each Quiver shadow since ITS OWN start, SPY and QQQ over the same days."""
+                today: str, books: Optional[dict] = None) -> list:
+    """Each Quiver shadow since ITS OWN start, SPY and QQQ over the same days.
+    ``books`` replaces the Quiver books (the simple trend shadows use the same rows)."""
     rows = []
-    for name, book in sorted(load_quiver_books(directory).items()):
+    for name, book in sorted((load_quiver_books(directory) if books is None else books).items()):
         schedule = [(d, w) for d, w in book.get("schedule") or []]
         if not schedule:
             continue
@@ -359,7 +377,7 @@ def gather(directory: Path, trails, today: date, alpaca) -> Optional[Report]:
     first = min([p["rebalance_date"] for p in plans] + [f.day for f in fills])
     start = (date.fromisoformat(first) - timedelta(days=10)).isoformat()
     symbols = {f.symbol for f in fills} | {"SPY", "SPMO", "QQQ"}
-    for book in load_quiver_books(directory).values():
+    for book in list(load_quiver_books(directory).values()) + list(load_simple_books(directory).values()):
         for _day, weights in book.get("schedule") or []:
             symbols |= set(weights)
     for p in plans:
@@ -384,7 +402,7 @@ def gather(directory: Path, trails, today: date, alpaca) -> Optional[Report]:
     if months:
         for book in months[-1].get("books", {}).values():
             current |= set(book.get("weights", {}))
-    for book in load_quiver_books(directory).values():
+    for book in list(load_quiver_books(directory).values()) + list(load_simple_books(directory).values()):
         if book.get("schedule"):
             current |= set(book["schedule"][-1][1])
     held_now: dict = {}

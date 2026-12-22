@@ -204,6 +204,66 @@ def _versus(funds: list[Idea], singles: list[Idea]) -> str:
     return f"  funds minus single names, mean R: {m:+.2f} [95% {lo:+.2f}, {hi:+.2f}] (n {len(a)} vs {len(b)})"
 
 
+def _cents(r: float) -> str:
+    """Per unit of risk in the dashboard's words: +0.31 -> '+31¢'."""
+    c = round(r * 100)
+    sign = "+" if c > 0 else "−" if c < 0 else ""
+    return f"{sign}${abs(c) / 100:.2f}" if abs(c) >= 100 else f"{sign}{abs(c)}¢"
+
+
+def _range_words(m: float, lo: float, hi: float) -> str:
+    if lo > 0:
+        return "the whole range is above zero, so the gap is unlikely to be luck"
+    if hi < 0:
+        return "the whole range is below zero, so the gap is unlikely to be luck"
+    return "the range includes zero, so the gap could still be luck"
+
+
+def _split(name_a: str, a: list[float], name_b: str, b: list[float], what: str) -> str:
+    if len(a) < 2 or len(b) < 2:
+        return (f"{what}: too few to compare yet ({len(a)} {name_a}, {len(b)} {name_b}).")
+    m, lo, hi = difference(a, b)
+    better = "better" if m >= 0 else "worse"
+    return (f"{what}: {name_a} made {_cents(statistics.mean(a))} per $1 risked over {len(a)}, {name_b} "
+            f"{_cents(statistics.mean(b))} over {len(b)}. {name_a.capitalize()} did {_cents(abs(m)).lstrip('+−')} "
+            f"{better} per $1; the likely range of that gap runs from {_cents(lo)} to {_cents(hi)}, and "
+            f"{_range_words(m, lo, hi)}.")
+
+
+def plain(events: list[dict], fund: Callable[[str], bool], history: list[Idea]) -> list[str]:
+    """The fund-against-single-names split in plain words (human request
+    2026-12-21, for the 2026-12-30 grading): as traded since HISTORY_START,
+    and the fund book's replayed ideas from FORWARD_START. Figures are per $1
+    risked with a 95% bootstrap range on the difference."""
+    rs = traded_rs(events, fund, HISTORY_START)
+    lines = ["IN PLAIN WORDS",
+             _split("fund trades", rs[True], "single names", rs[False],
+                    f"Trades as made since {HISTORY_START:%b} {HISTORY_START.day}"),
+             _split("fund ideas", [g.r for g in history if g.day >= FORWARD_START and g.fund and g.r is not None],
+                    "single-name ideas",
+                    [g.r for g in history if g.day >= FORWARD_START and not g.fund and g.r is not None],
+                    f"The fund book, every idea since {FORWARD_START:%b} {FORWARD_START.day} replayed at its own "
+                    "stop and target"),
+             ""]
+    return lines
+
+
+def traded_rs(events: list[dict], fund: Callable[[str], bool], since: date) -> dict[bool, list[float]]:
+    """Per unit of risk of every closed trade opened from ``since``, funds (True) and single names."""
+    plans = {e["pid"]: e for e in events if e.get("event") == "position_opened" and _day(e["at"]) >= since}
+    money = realized(events)
+    at_risk = rmultiple.risks(events)
+    rs: dict[bool, list[float]] = {True: [], False: []}
+    for pid, plan in plans.items():
+        if pid not in money:
+            continue
+        is_fund = plan.get("instrument") == "etf" or bool(plan.get("tag")) or fund(str(plan.get("symbol", "")))
+        r = rmultiple.r_of(money[pid][0], at_risk.get(pid))
+        if r is not None:
+            rs[is_fund].append(r)
+    return rs
+
+
 def as_traded(events: list[dict], fund: Callable[[str], bool], since: date) -> list[str]:
     plans = {e["pid"]: e for e in events if e.get("event") == "position_opened" and _day(e["at"]) >= since}
     money = realized(events)
@@ -250,6 +310,7 @@ def report(events: list[dict], sim: Simulator, fund: Callable[[str], bool], as_o
              "Ideas replayed at their own stop and target on the underlying (one-minute SIP bars, no stop slippage), "
              "2% of $100k at risk capped at 18.75% of NAV; options on their underlying, a put's fall as its gain "
              "(measurement only). R = return / stop distance.", ""]
+    lines += plain(events, fund, history)
     lines += as_traded(events, fund, HISTORY_START) + [""]
     lines.append(f"IDEAS SINCE {HISTORY_START} (taken or not)")
     funds = [g for g in history if g.fund]

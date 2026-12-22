@@ -36,6 +36,13 @@ def _feed() -> dict:
         dict(card, label="November 2026", start="2026-11-01", end="2026-11-30", goals=nov),
         {"account": "Live mirror", "label": "month to date", "start": "2026-12-01", "end": "2026-12-15",
          "breaches": [], "notes": [], "goals": [_g("mean R", None, "no closed trades")]}],
+        "attribution": {
+            "ai": {"held": {"same day": {"n": 24, "mean": -0.40}, "one night": {"n": 19, "mean": -0.01},
+                            "several days": {"n": 36, "mean": 0.17}},
+                   "slippage": {"entry": {"n": 79, "mean": 0.021}, "exit": {"n": 77, "mean": -0.004},
+                                "stop": {"n": 20, "mean": 0.03}}},
+            "live": {"held": {"same day": {"n": 5, "mean": -0.5}, "one night": {"n": 0, "mean": None},
+                              "several days": {"n": 4, "mean": 0.1}}, "slippage": {}}},
         "learning": {"process_by_month": {"2026-10": {"right": 11, "n": 25}, "2026-11": {"right": 9, "n": 38},
                                           "2026-12": {"right": 1, "n": 12}}},
         "experiments": {"active": [
@@ -177,3 +184,19 @@ def test_the_reasoning_flag_shows_only_below_20_percent():
     alone = progress.reasoning({"2026-12": {"right": 1, "n": 2}}, first)
     assert "How often the reasoning held up" in alone and "→" not in alone
     assert progress.reasoning({}, first) == ""
+
+
+def test_where_the_results_come_from_reads_in_plain_words():
+    # human request 2026-12-21, item 5: per $1 risked by holding period, and the prices our orders got
+    html = progress.page(_Src(_feed()), {"acct": "ai"}, NOW)
+    text = plain.visible_text(html)
+    assert "Where the results come from" in text and "Trades held longer did better" in text
+    assert "Closed the same day: lost 40¢ per $1 risked (24 trades)." in text
+    assert "Held several days: made 17¢ per $1 risked (36 trades)." in text
+    assert "buying cost 2¢ per $1 risked and selling cost nothing, on average." in text
+    assert "Stopped-out shares sold 3¢ per $1 risked below their stop (20 trades)." in text
+    live = plain.visible_text(progress.page(_Src(_feed()), {"acct": "live"}, NOW))
+    assert "Held one night" not in live and "The prices our orders got" not in live
+    bare = _feed()
+    del bare["attribution"]
+    assert "Where the results come from" not in progress.page(_Src(bare), {"acct": "ai"}, NOW)
