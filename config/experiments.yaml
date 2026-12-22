@@ -80,6 +80,14 @@ active:
     rule: "No comparison is drawn before 20 closed trades on each side. Then you rule on each: keep it every day, drop it, or run it longer."
     progress: {kind: sessions, start: 2026-12-23, target: 60, milestone: 20}
 
+  - id: balance_sheet_flag
+    question: "Do companies whose debts and assets grow much faster than their sales go on to lag?"
+    title: "Balance-sheet flag: do flagged companies lag?"
+    started: 2026-12-26
+    measures: "Each Saturday the 500 largest companies are checked against their own filings: total assets or debt growing much faster than sales, or building spending jumping while sales stand still. About one in eight is flagged. Each flagged company is then followed for 20 and 60 trading days beside the companies not flagged. It is logged only: nothing the AI trader or the momentum rules decide can see it."
+    rule: "No comparison is drawn before 20 flagged companies have been followed the full stretch. If they clearly lag, you rule on showing the flag to the AI trader and to the momentum check."
+    progress: {kind: sessions, start: 2026-12-28, target: 60, milestone: 20}
+
   - id: contract_awards
     question: "Are contract awards worth trading?"
     title: "Government contract awards: an edge worth sizing?"

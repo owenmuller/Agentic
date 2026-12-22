@@ -232,6 +232,33 @@ class Sec:
         self.cache.put(key, rows)
         return rows
 
+    def facts(self, cik: int, tags: Iterable[str]) -> Optional[dict]:
+        """The slim extract of a company's XBRL facts the balance-sheet flag
+        reads (improvement plan item 6, log only): ``{tag: [[start or None,
+        end, filed, value], ...]}`` in USD, for ``tags`` only. ``{}`` when the
+        SEC has no facts for the company (a 404: a definitive answer, cached);
+        None when the fetch failed (never cached, so the next run asks again)."""
+        key = f"sec_facts_v1_{cik}"
+        cached = self.cache.get(key)
+        if cached is not None:
+            return cached
+        failed = len(self.failures)
+        r = self._get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json")
+        if r is None:
+            if len(self.failures) > failed:
+                return None
+            self.cache.put(key, {})
+            return {}
+        gaap = (r.json().get("facts") or {}).get("us-gaap") or {}
+        slim = {}
+        for tag in tags:
+            rows = [[fact.get("start"), fact.get("end"), fact.get("filed"), fact.get("val")]
+                    for fact in ((gaap.get(tag) or {}).get("units") or {}).get("USD") or []]
+            if rows:
+                slim[tag] = rows
+        self.cache.put(key, slim)
+        return slim
+
 
 class Finnhub:
     """Today's market cap from Finnhub profile2 (USD millions on the wire):

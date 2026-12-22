@@ -4167,6 +4167,67 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-21 (late night, second) — improvement plan item 6: the balance-sheet stress flag, PRE-REGISTERED, log only
+
+**What shipped.** `momentum/balance.py` (the rules, pure), `orchestrator/balance_flags.py` (snapshots,
+grading, the weekly's lines), `Sec.facts` in `momentum/feeds.py` (a slim extract of SEC company
+facts), wired into the momentum prep unit's Saturday run after the weekly shortlist. LOG ONLY by
+ruling: no prompt, brief, veto, ranking or engine reads it (fenced by `tests/test_balance_flags.py`).
+The arms commit (`21eb3df`) was deployed before this work began.
+
+**PRE-REGISTERED, v1 (written before any forward return was looked at; none has been).**
+- Data: SEC company facts, point in time by `filed` date; a restatement replaces a figure from its
+  own filing date.
+- Figures: total assets (`Assets`) and debt at the latest balance sheet (no older than 200 days)
+  against the balance sheet nearest one year before (within 14 days); revenue and capital spending
+  as the trailing four quarters (the last fiscal year + this year to date - the same stretch a year
+  before) against the four before.
+- Flags:
+  - `assets_outran_revenue`: asset growth >= 20% AND asset growth - revenue growth >= 20 points;
+  - `debt_outran_revenue`: the same for debt, AND debt >= 10% of total assets;
+  - `capex_surge_no_growth`: capital spending growth >= 50% AND revenue growth < 5% AND capital
+    spending >= 5% of revenue.
+- Universe: v1.1's top 500, each Saturday, as of the week's last session.
+- Grading: a company counts once per unbroken run of flagged snapshots, at the first; entered at the
+  close of the first session after the snapshot; held 20 and 60 sessions; compared with the
+  equal-weighted mean of the companies not flagged (clear or partial) in the same snapshot, and
+  with SPY; a company that stops trading inside the window keeps its last close; a 95% bootstrap
+  interval (4,000 draws) and any comparison only from 20 flagged companies at a horizon.
+- A changed threshold is a new version, measured from its own start. Every raw figure is logged, so
+  other thresholds can be measured later from the same snapshots.
+
+**Dry run, scratch, on a copy of the 2026-12-18 weekly cache, under the unit's 800 MB cap.** Store
+built in 43 s; 500 company-facts fetches in about 2 minutes; no fetch failed. 61 flagged (assets 36,
+debt 39, capital spending 5), 268 clear on all three tests, 124 partial (a test not run), 47
+unmeasured. Flagged by sector: business equipment 28 of 110, manufacturing 11 of 49, other 7 of 66,
+shops 4 of 41, health 3 of 46, money 3 of 93, utilities 3 of 38. The flagged list is led by the
+large AI builders (GOOG, NVDA, AMZN, META, ORCL, CRWV).
+
+**Found on real data, fixed before the first snapshot.**
+- Companies switch revenue tags between the annual and the quarterly report (CMI and FISV file the
+  year under `Revenues` and the quarters under the contract-revenue tag). Each tag is tried alone
+  first; only when none carries every piece are the tags read together, logged as `merged`.
+- A 52/53-week filer reports the same quarter under two end dates (WAT: 2025-09-27 and 2025-09-30),
+  and only one carries the year to date. The year-before end is the nearest that has a trailing year.
+- Contract revenue is a part of revenue for some companies (URI: a quarter of the total): the
+  largest complete tag is the total.
+
+**Known gaps, stated, not solved.**
+- 47 of 500 unmeasured. For NEE, C, PLD, DLR and most large utilities the SEC's company-facts feed
+  has no us-gaap fact filed since July (checked directly: only fee tags are newer). Also gold
+  trusts (GLD, IAU, SLV), foreign filers (ENB, CP, IMO), and new registrants with no year-ago
+  balance sheet (XOM's facts start in August 2026, FDX after its fiscal-year change, SN).
+- Debt is unmeasured for 129 (no debt, or a tag outside the five); capital spending for 106.
+  Debt tags are never mixed across dates.
+- Banks' assets and debt against revenue mean something different; the snapshot logs the sector so
+  the measurement can split them.
+
+**Readings flagged for the human.** The thresholds; the debt and revenue tag rules; the 200-day
+staleness line; the top-500 universe; "partial" companies counted among the not-flagged peers.
+
+**Not done.** A historical backtest of the flag (the facts carry filing dates, so it could be
+measured on past years now instead of waiting): proposed, not run.
+
 ### 2026-12-21 (late night) — improvement plan arms 3, 7 and 1: built, golden on against off, ON from the 2026-12-23 session
 
 **What shipped.** The three A/B arms of the AI trader improvement plan, each its own coin per session

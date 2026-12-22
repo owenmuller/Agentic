@@ -182,6 +182,8 @@ class Report:
     #: week to date, since start, SPY and QQQ over the same days since start)
     quiver: list = field(default_factory=list)
     simple: list = field(default_factory=list)
+    #: the balance-sheet flag's lines (improvement plan item 6, log only)
+    balance: list = field(default_factory=list)
 
     def table(self) -> str:
         names = sorted(self.since, key=lambda n: -(self.since[n] if self.since[n] is not None else -9e9))
@@ -203,6 +205,9 @@ class Report:
             for name, started, week, since, spy, qqq in self.simple:
                 lines.append(f"{name:24s} {started:>10s} {_fmt(week):>13s} {_fmt(since):>12s} {_fmt(spy):>8s} "
                              f"{_fmt(qqq):>8s}")
+        if self.balance:
+            lines += ["", "BALANCE-SHEET FLAG - logged and measured, read by no decision (ruling 2026-12-21, item 6)"]
+            lines += list(self.balance)
         lines += ["", "Notes:"] + [f"- {n}" for n in self.notes]
         return "\n".join(lines)
 
@@ -256,6 +261,7 @@ def build(directory: Path, fills: list[Fill], prices: dict[str, dict[str, float]
         paths[bench] = {d: series[d] for d in days if d in series}
     report.quiver = quiver_rows(directory, prices, days, week_start, today)
     report.simple = quiver_rows(directory, prices, days, week_start, today, load_simple_books(directory))
+    report.balance = balance_lines(directory)
     for name, path in paths.items():
         report.day[name] = window(path, today, today)
         report.week[name] = window(path, week_start, today)
@@ -324,6 +330,21 @@ def load_quiver_books(directory: Path) -> dict:
         return json.loads((directory.parent / "quiver" / "books.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+def balance_lines(directory: Path) -> list[str]:
+    """The balance-sheet flag's weekly lines from ``data/balance/report.json``
+    beside ``data/momentum``; none before its first snapshot. A report that
+    cannot be read says so in a line: it is never silently left out."""
+    from orchestrator import balance_flags
+
+    path = directory.parent / "balance" / balance_flags.REPORT
+    if not path.exists():
+        return []
+    try:
+        return balance_flags.lines(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [f"Balance-sheet flag: the report could not be read ({type(error).__name__})."]
 
 
 def load_simple_books(directory: Path) -> dict:

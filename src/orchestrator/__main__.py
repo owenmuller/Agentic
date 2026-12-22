@@ -1093,7 +1093,11 @@ def _weekly_shortlist(directory: Path, cache_root: Path, config, today, alpaca, 
             datahealth.report("Momentum shortlist", f"no sessions around {today}; the weekly shortlist was not built")
             return
         data_through, next_day = past[-1], ahead[0]
-        if prep_module.shortlist_covers(directory, data_through):
+        from orchestrator import balance_flags
+
+        balance_dir = directory.parent / "balance"
+        listed = prep_module.shortlist_covers(directory, data_through)
+        if listed and balance_flags.covers(balance_dir, data_through):
             log.info("momentum prep: the shortlist already covers %s", data_through)
             return
         folder = cache_root / f"weekly-{data_through}"
@@ -1106,17 +1110,72 @@ def _weekly_shortlist(directory: Path, cache_root: Path, config, today, alpaca, 
             datahealth.report("Momentum shortlist", f"data ends {store.calendar[-1]}, not {data_through}; "
                                                     f"the weekly shortlist was not built")
             return
-        names = {a["symbol"]: a.get("name") or "" for a in feeds.Cache(folder).get("alpaca_assets") or []}
-        prep_module.write_json(directory / prep_module.SHORTLIST_FILE,
-                               prep_module.shortlist(store, next_day, names=names))
-        log.info("momentum prep: weekly shortlist written (data through %s)", data_through)
-        del store
+        if not listed:
+            names = {a["symbol"]: a.get("name") or "" for a in feeds.Cache(folder).get("alpaca_assets") or []}
+            prep_module.write_json(directory / prep_module.SHORTLIST_FILE,
+                                   prep_module.shortlist(store, next_day, names=names))
+            log.info("momentum prep: weekly shortlist written (data through %s)", data_through)
+        wanted = _balance_inputs(store, next_day, balance_dir)
+        del store  # freed before the SEC company facts are parsed (the unit's memory cap)
+        _balance_flags_step(balance_dir, folder, data_through, wanted, log)
         for old in sorted(p for p in cache_root.iterdir() if p.is_dir() and p.name.startswith("weekly-"))[:-1]:
             shutil.rmtree(old, ignore_errors=True)
     except Exception as error:  # noqa: BLE001 - reference data, never a failed prep
         log.warning("momentum prep: weekly shortlist not built (%s: %s)", type(error).__name__, error)
         datahealth.report("Momentum shortlist", f"the weekly shortlist was not built ({type(error).__name__}: "
                                                 f"{error})")
+
+
+def _balance_inputs(store, next_day: str, balance_dir: Path):
+    """What the balance-sheet flag needs from the weekly store, as plain data
+    so the store can be freed first: the universe the shortlist was ranked on
+    (v1.1's, the morning of ``next_day``), the sessions, and every company's
+    adjusted closes from the first snapshot on (for grading). None when the
+    store cannot give them: the step then cards and writes nothing."""
+    from momentum import engine
+    from momentum.rules import LIVE, SECTOR_NAMES
+    from orchestrator import balance_flags
+
+    try:
+        view = engine.live_view(store, next_day)
+        members = [dict(symbol=seg.symbol, cik=seg.cik, sector=SECTOR_NAMES.get(seg.sector, ""))
+                   for seg in engine.universe(view, len(view.calendar) - 1, LIVE.universe, LIVE.min_price)]
+        since = balance_flags.earliest(balance_dir) or store.calendar[-1]
+        first = next((i for i, day in enumerate(store.calendar) if day >= since), len(store.calendar))
+        closes: dict[str, dict[str, float]] = {}
+        for seg in store.segments:
+            series = store.adj[seg.key]
+            for i in range(max(first, seg.first), min(len(store.calendar) - 1, seg.last) + 1):
+                if engine.ok(series[i]):
+                    closes.setdefault(seg.symbol, {})[store.calendar[i]] = float(series[i])
+        closes["SPY"] = {store.calendar[i]: float(store.spy[i]) for i in range(first, len(store.calendar))
+                         if engine.ok(store.spy[i])}
+        return dict(members=members, sessions=list(store.calendar), closes=closes)
+    except Exception as error:  # noqa: BLE001 - log-only reference data, never a failed prep
+        return dict(error=f"{type(error).__name__}: {str(error)[:200]}")
+
+
+def _balance_flags_step(balance_dir: Path, folder: Path, day: str, wanted: dict, log) -> None:
+    """The balance-sheet stress flag (human ruling 2026-12-21, improvement
+    plan item 6): one reading per universe company from SEC company facts as
+    of the week's last session, then the grading of every earlier snapshot.
+    LOG ONLY: nothing reads it but the weekly's text. A failure is a yellow
+    card, never a failed prep, and no snapshot is written for a failed read,
+    so the next Saturday run tries again."""
+    from momentum import balance, feeds
+    from orchestrator import balance_flags
+
+    try:
+        if "error" in wanted:
+            raise RuntimeError(wanted["error"])
+        sec = feeds.Sec(feeds.Cache(folder))
+        balance_flags.step(balance_dir, wanted["members"], lambda cik: sec.facts(cik, balance.TAGS), day,
+                           wanted["sessions"], lambda symbol: wanted["closes"].get(symbol) or {}, log.info,
+                           datahealth.report)
+    except Exception as error:  # noqa: BLE001
+        log.warning("momentum prep: balance-sheet flag not updated (%s: %s)", type(error).__name__, error)
+        datahealth.report(balance_flags.SOURCE, f"the balance-sheet flag was not updated for {day} "
+                                                f"({type(error).__name__}: {str(error)[:200]})")
 
 
 def weekly() -> int:
