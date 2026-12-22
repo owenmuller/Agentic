@@ -4167,6 +4167,51 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-22 (afternoon) — standing rule: no full suite or deploy on the server in trading hours; today's runs checked
+
+Ruling (human, 2026-12-22, fifth). Recorded in CLAUDE.md § Server Work in Trading Hours. Nothing
+else changed: no code, no config, no prompt.
+
+- **The rule:** no full test suite and no deploy on the server between 09:15 and 16:15 ET on
+  trading days, unless an urgent fault affects trading, stops or the live mirror. Then: only the
+  tests for the files changed, at low CPU priority, and the human is told why. Outside those
+  hours, avoid the scheduled prep, plan and report jobs.
+- **My readings, the cautious ones (freeze rule: noted here, not sent for approval):** a
+  notes-only commit is a deploy too, so THIS entry's commit waits for after 16:15 ET; the window
+  holds on early-close days; no test run of any size in the window for work that is not such a
+  fault; reading logs is not covered; low priority means nice 19 and a CPU weight of 10 or less.
+- **Today's full-suite runs** (the user journal's own start and end times; each about 5 minutes
+  of CPU at `CPUWeight=50` on the one core):
+  - In trading hours, four: 11:56:32-12:03:44, 12:04:25-12:11:59, 12:26:27-12:34:16 and
+    12:34:42-12:41:49 ET.
+  - Overnight, eight, between 8:16 PM on 12-21 and 12:50 AM ET; one (8:59-9:05 PM) ran across
+    the 9:00 PM overnight watch.
+- **What the logs show for the four trading-hours runs:**
+  - **Orders:** none anywhere in them. The main book placed no order all day (its audit log holds
+    only filing and rejection rows). The AI trader's one entry was at 10:01 and the live mirror's
+    one skip at 10:01:22, both before the first run. No exit, no trigger fire, no missed trigger,
+    no late copy, and no alert card in any of the four alert ledgers.
+  - **Main book loop** (the gap between its repeated stale-quote lines for MSB, one a loop):
+    median 33.6 s inside the runs against 33.2 s outside; slowest 41.4 s inside (outside, 95% are
+    under 37.8 s; the day's one 94 s gap was at 10:40, before any run). Poll cycle per source:
+    median 68-69 s inside against 66 s; slowest 111 s inside, at 12:33:59 (outside, the slowest
+    cycles of the day were 145-223 s).
+  - **AI trader:** the 12:00 re-plan was written at 12:01:16 (other days 12:01:01-12:01:55). The
+    12:30 thesis checks were written at 12:30:32 and 12:30:34; on the four other days with a
+    12:30 check they came at 12:30:11-12:30:24. So 10 to 20 seconds later than usual, inside the
+    third run. The check is log-only. Snapshots: every 15 minutes, widest gap 930 s (other days
+    926-969 s).
+  - **Live mirror:** its 15-minute marks at 12:00:11, 12:15:12 and 12:30:12 are inside its usual
+    0-16 s past the quarter hour. It holds one position (the CRWD stock copy, stop 244.08).
+  - **The 9:00 PM watch** wrote its row at 9:00:05 PM, on time; the 9:07 PM backup began after
+    that run had ended.
+- **What could not be checked:** the AI trader's and the live mirror's own program logs are in
+  the system journal, which the agentic account cannot read, and neither ledger records each
+  30-second stop check. So "no stop check ran late" is shown only indirectly, by the marks and
+  snapshots above. The human can read the journal as root.
+- **One more sign of the load:** the timing-check test that failed once at 12:34 ET (a generated
+  input took 1.02 s) is consistent with a busy machine.
+
 ### 2026-12-22 (midday, second) — CLOSE-OUT: the three display readings approved; how to work during the freeze
 
 Rulings (human, 2026-12-22, fourth). Recorded in CLAUDE.md § AI Trader Improvement Plan.
@@ -10164,6 +10209,11 @@ tests now use distinct names.
   a door into a measured-negative population.
 
 ## Standing reminders
+- **No full suite or deploy on the server 09:15-16:15 ET on trading days (human ruling
+  2026-12-22, fifth; CLAUDE.md § Server Work in Trading Hours),** unless an urgent fault affects
+  trading, stops or the live mirror; then only the changed files' tests, at low CPU priority, and
+  the human is told why. Outside those hours read `systemctl list-timers` and the clock first, and
+  keep clear of the prep, plan and report jobs.
 - **Seen on the live server, owed (human ruling 2026-12-22):** the FIRST time a strategy card turns
   red on the Inbox (a check recommending "shrink" or "retire"; none can before a strategy's own 60
   sessions, about early January 2027 for the AI trader), confirm in this file that Seen works on the

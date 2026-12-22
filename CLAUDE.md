@@ -838,6 +838,25 @@ Design: `docs/design/2026-12-10-library-selfheal-ux.md`. Built in steps, each re
 - **Fund book, in plain words (same request):** `python -m lab fund-shadow` opens with "IN PLAIN WORDS": fund trades against single names per $1 risked as traded since Oct 13, the gap, its 95% range, and whether the gap could still be luck; then the fund book's replayed ideas since Dec 2. The 2026-12-30 droplet check `ai-trader-fund-book` runs that command, so its card opens with the block.
 - **Entry-day stop rule: DROPPED (human ruling 2026-12-21, night), after the replay below.** Replayed, not proposed as an arm (2026-12-21). For "days" and "weeks" trades: the stop checked only at the entry day's close, plus an intraday emergency stop at 2× the planned distance, sized at 2% risk on the emergency distance. On 69 such trades replayed on one-minute bars it did not clearly help: +6¢ per $1 risked against as-taken, 95% range −10¢ to +23¢; 36 stops against 37; the same worst trade; total result slightly worse (−3.54% of account value against −3.16%). Only 5 trades changed outcome. Of the 16 actual same-day stops, 11 came before the Nov 12 quote fix. Figures: SESSION_NOTES 2026-12-21.
 
+## Server Work in Trading Hours (STANDING RULE, human ruling 2026-12-22)
+
+The droplet has one core, and the trading programs share it with anything else run there.
+
+- **No full test suite and no deploy on the server between 09:15 and 16:15 ET on trading days**, unless it is an urgent fault affecting trading, stops or the live mirror.
+- **If one must run then:** only the tests for the files changed, at low CPU priority (nice 19 and a CPU weight of 10 or less), and the human is told why.
+- **Outside those hours, avoid overlapping the scheduled prep, plan and report jobs.** Read `systemctl list-timers` and the clock before a heavy job. As installed on 2026-12-22 (ET, weekdays unless said):
+  - 06:30 the overnight watch; 07:30 the momentum prep; 08:40 the AI trader starts (08:45 morning update, 09:21 plan);
+  - 16:10 the ladder; 16:30 the earnings logger; 16:45 the overreaction screen; Friday 17:00 the weekly; 17:15 the monthly review;
+  - 18:30 the evening draft and the momentum prep's evening run; 21:00 the overnight watch; 21:07 the backup (every day);
+  - Saturday 08:00 the momentum prep.
+- The older rule stands beside it: no deploy within 60 minutes of 09:30 ET.
+- **My readings, the cautious ones (noted, not sent for approval, per the freeze rule):**
+  - A deploy is any push to the server's repository or pull into its checkout, a notes-only commit included.
+  - The window is 09:15-16:15 on every trading day, an early-close day included.
+  - For work that is not such a fault, no test run of any size on the server in the window. Reading logs and files is not covered.
+  - The exception's tests still need the usual green full suite before the deploy, unless the fault cannot wait for 16:15; then the human is told that too.
+- **Origin:** four full-suite runs on 2026-12-22 between 11:56 and 12:42 ET, at half CPU weight. Measured from the logs: no order, fill, exit or trigger fire fell in them and nothing was missed, but the main book's 33-second loop ran up to 41 seconds, its poll cycle about 3 seconds slower, and the AI trader's 12:30 thesis check came 10 to 20 seconds later than on other days (SESSION_NOTES 2026-12-22, afternoon).
+
 ## Market Calendar (sweep 2026-11-10)
 
 - Session days and close times come from the exchange calendar (Alpaca `/v2/calendar`, `execution/market_calendar.py`), never from a weekday and a fixed clock.
