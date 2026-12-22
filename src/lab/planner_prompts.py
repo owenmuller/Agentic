@@ -67,12 +67,52 @@ NO_SEARCH_LINE = ("Write the plan from the inputs in this message alone; you hav
                   "{as_of} is known.")
 
 
-def system_prompt(ai: Any) -> str:
+#: Arm 3 of the improvement plan (human ruling 2026-12-21), on the arm's days
+#: only; the control arm's prompt is byte-identical to before.
+#: The model is told the catalyst rule and NOT the confidence bar: told the
+#: number, it scored every single-company idea at exactly the bar and wrote the
+#: trend as the catalyst (golden 2026-12-21). Code applies the bar to the
+#: confidence the model gives as on any other day.
+SINGLE_STOCK_SECTION = """SINGLE COMPANIES
+- Today a trigger on a single company - a stock, or a call or put on one - must name its catalyst in catalyst: one specific event or piece of news about THIS company, with its date (an earnings report, guidance, a product or regulatory decision, a contract, a deal, an investor day). A trend, momentum, relative strength, sector strength, a chart level or the market's mood is NOT a catalyst.
+- Never invent one. With no real catalyst, leave the single-company idea out: a fund or no trigger at all is a complete answer. Funds, index products and options on them need no catalyst.
+
+"""
+#: Arm 7 (human ruling 2026-12-21), on the arm's days only.
+RULES_FIRST_SECTION = """RULES-FIRST DAY
+- Today the candidates are fixed by rules and listed in the message under CANDIDATES TODAY. You do not generate ideas freely: a trigger whose symbol, setup and direction are not on that list is refused. Only orb and trend_pullback exist today.
+- Your job is to CHOOSE among the candidates, to leave out any you would veto (a pending deal, a single binary event, an accounting problem, a squeeze, news that breaks the setup) and to set each chosen one's instrument, confidence, stop, target, horizon and expiry. Most candidates should be left out: arm only the few you judge worth a trade. Zero triggers remains a complete plan.
+
+"""
+#: Arm 1 (human ruling 2026-12-21), on the arm's days only.
+FAST_CALL_SECTION = """THE SHORT TREND
+- The regime inputs carry a short-trend line: SPY against its 5- and 10-day averages, its 10-day move, and whether its 5-day average is above its 10-day. The 20- and 50-day averages turn late. When the short trend has turned against them, weigh it in your trend call and say so in the regime reasoning.
+- The short trend is measured to the prior close, so it too is late on the day a turn happens. The line also gives the price now against the same averages: at a re-plan, today's session comes first, and a move back through the 5- and 10-day averages today is evidence of a turn.
+- It is one input among the others, never a rule by itself, and it says nothing about risk_on or risk_off: make that call from the VIX, breadth and the news as on any other day.
+
+"""
+_NEWS_HEAD = "NEWS\n- News already public is usually priced."
+
+
+def system_prompt(ai: Any, arms: Optional[dict] = None) -> str:
     """The plan's system prompt; the evening draft and the morning update are
-    built on it, so the standards section (ruling 2026-12-08) reaches all three."""
+    built on it, so the standards section (ruling 2026-12-08) reaches all three.
+    ``arms``: the session's A/B sides (``lab.arms.drawn``); None or every arm
+    off leaves the prompt byte-identical to before."""
     from lab.ai_prompts import with_standards
 
-    return with_standards(_template(ai), ai, "\n\nAnswer by calling submit_plan.")
+    text = _template(ai)
+    sections = ""
+    if (arms or {}).get("fast_market_call") == "on":
+        sections += FAST_CALL_SECTION
+    if (arms or {}).get("rules_first") == "on":
+        sections += RULES_FIRST_SECTION
+    if (arms or {}).get("single_stock_bar") == "on":
+        sections += SINGLE_STOCK_SECTION
+    if sections:
+        assert text.count(_NEWS_HEAD) == 1
+        text = text.replace(_NEWS_HEAD, sections + _NEWS_HEAD)
+    return with_standards(text, ai, "\n\nAnswer by calling submit_plan.")
 
 
 def _template(ai: Any) -> str:
@@ -154,11 +194,16 @@ def tool(themes: Sequence[str], replan: bool) -> dict[str, Any]:
 def user_prompt(now: datetime, *, plan: str, regime: Regime, funds: Sequence[Row], stocks: Sequence[Row],
                 armed: Sequence[Trigger] = (), held: Sequence[str] = (), traded_today: Sequence[str] = (),
                 free_slots: int, search: bool, brief: Optional[str] = None,
-                session_close: Optional[datetime] = None, past_cases: Optional[str] = None) -> str:
+                session_close: Optional[datetime] = None, past_cases: Optional[str] = None,
+                arms: Optional[dict] = None, candidates: Optional[str] = None) -> str:
+    """``arms``: the session's A/B sides (``lab.arms.drawn``); ``candidates``:
+    the rules-first arm's block (``lab.rules_first.block``) on its days. With
+    neither, the message is byte-identical to before."""
     local = now.astimezone(NY)
     close = (session_close.astimezone(NY) if session_close else local.replace(hour=16, minute=0))
+    fast = (arms or {}).get("fast_market_call") == "on"
     lines = [f"PLAN: {plan} - {local:%Y-%m-%d %H:%M} ET ({local:%A}). The session closes at {close:%H:%M} ET.",
-             f"FREE SLOTS: {free_slots}.", "", "REGIME INPUTS (computed)"] + [f"- {x}" for x in regime.lines()]
+             f"FREE SLOTS: {free_slots}.", "", "REGIME INPUTS (computed)"] + [f"- {x}" for x in regime.lines(fast)]
     lines += ["", "THE UNIVERSE - FUNDS (figures to the prior close)"] + [f"- {r.line()}" for r in funds]
     lines += ["", "THE UNIVERSE - THE MOST LIQUID STOCKS (median daily dollar volume, 20 sessions)"]
     lines += [f"- {r.line()}" for r in stocks]
@@ -180,6 +225,9 @@ def user_prompt(now: datetime, *, plan: str, regime: Regime, funds: Sequence[Row
               f"- up (up pullbacks only): {', '.join(ups) or 'none'}",
               f"- down (put pullbacks only): {', '.join(downs) or 'none'}",
               "- every other instrument: no trend_pullback"]
+    if candidates:
+        # the rules-first arm's days only (human ruling 2026-12-21); the control side is unchanged
+        lines += ["", candidates]
     lines += ["", "BEFORE YOU ANSWER: your regime call decides contrarian. If you call trend_down or risk_off, every "
                   "long (stock, etf or call) outside the defensive list is contrarian: tag it with its reason, or "
                   "leave it out. If you call trend_up, every put or inverse fund is contrarian the same way."]

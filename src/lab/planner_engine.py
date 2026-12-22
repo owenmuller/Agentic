@@ -26,7 +26,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional
 
-from lab import planner
+from lab import arms as ab_arms
+from lab import planner, rules_first
 from lab.planner import NY, Trigger
 from lab.planner_data import PlannerData, intraday_figures, last_price_before
 from lab.planner_prompts import system_prompt, tool, user_prompt
@@ -48,6 +49,8 @@ class PlannerEngine:
         self.data = data
         self._last_minute: Optional[datetime] = None
         self._daily_cache: dict[tuple[str, date], list[dict]] = {}
+        #: the rules-first arm's momentum leaders, once read (a failed read is never kept)
+        self._leaders: Optional[list[str]] = None
 
     @property
     def cfg(self) -> Any:
@@ -160,12 +163,16 @@ class PlannerEngine:
                                   for t in armed])
         cases_arm, cases_text, cases_ids = self.past_cases(day, refs, as_of=now)
         self._cases_arm = cases_arm
+        sides = self.arms(day)
+        found = self.candidates(sides, {r.symbol: planner.own_trend(r) for r in fund_rows + stock_rows},
+                                funds, stocks)
         user = user_prompt(now, plan=label, regime=regime, funds=fund_rows, stocks=stock_rows, armed=armed,
                            held=held, traded_today=trader.traded_today(day), free_slots=free, search=True,
-                           brief=brief, past_cases=cases_text,
+                           brief=brief, past_cases=cases_text, arms=sides,
+                           candidates=rules_first.block(found, funds + stocks) if found is not None else None,
                            session_close=getattr(trader.calendar.session(day), "close", None))
         try:
-            result = trader.llm.scan(system=system_prompt(ai), user=user,
+            result = trader.llm.scan(system=system_prompt(ai, sides), user=user,
                                      tool=tool(list(ai.concentration.themes), replan))
         except Exception as error:  # noqa: BLE001 - a failed pass arms nothing
             trader._fault(f"plan {label}: the model pass failed ({type(error).__name__}: {str(error)[:200]}); "
@@ -181,7 +188,7 @@ class PlannerEngine:
             regime=structured.get("regime"), watchlist=structured.get("watchlist"),
             cancel=structured.get("cancel"), update=structured.get("update"),
             no_trade_reason=structured.get("no_trade_reason"), universe=funds + stocks,
-            **_cases_fields(cases_arm, cases_ids))
+            **_cases_fields(cases_arm, cases_ids), **ab_arms.fields(sides))
         if result.structured is None:
             trader._fault(f"plan {label}: the model returned no plan ({result.stop_reason}); nothing armed")
             return
@@ -211,6 +218,52 @@ class PlannerEngine:
                                                       f"the plan runs without them")
             return arm, None, []
         return arm, text, ids
+
+    def arms(self, day: date) -> dict[str, str]:
+        """The improvement plan's A/B sides for a session day (human rulings
+        2026-12-21; ``lab.arms``): each arm its own coin, shared by every pass
+        of the session. Empty while no arm runs."""
+        return ab_arms.drawn(getattr(self.cfg, "arms", None), day)
+
+    def candidates(self, sides: dict, trends: dict, funds: list, stocks: list) -> Optional[list]:
+        """The rules-first arm's candidates on its days (human ruling
+        2026-12-21; ``lab.rules_first``); None on every other day. A shortlist
+        that cannot be read is a carded gap: the day's list then holds the
+        fund pullbacks and the range breaks only, never a guess."""
+        if (sides or {}).get("rules_first") != "on":
+            return None
+        return rules_first.candidates(trends, funds, stocks, self.leaders())
+
+    def leaders(self) -> list[str]:
+        if self._leaders is not None:
+            return self._leaders
+        import datahealth
+        import datasafety
+
+        try:
+            self._leaders = rules_first.read_leaders(datasafety.production_data_dir())
+            return self._leaders
+        except Exception as error:  # noqa: BLE001 - reference data never stops a plan
+            datahealth.report("AI trader rules-first", f"the momentum shortlist could not be read "
+                                                       f"({type(error).__name__}: {str(error)[:120]}); today's "
+                                                       f"candidates carry no momentum leaders")
+            return []
+
+    def _fund(self) -> Any:
+        """symbol -> is it a fund, from the broker's asset name (cached); None
+        without a broker lookup."""
+        adapter = getattr(self.trader.account, "adapter", None)
+        lookup = getattr(adapter, "asset_name", None)
+        names = getattr(type(adapter), "names_a_fund", None)
+        if lookup is None or names is None:
+            return None
+        seen = self.__dict__.setdefault("_fund_seen", {})
+
+        def fund(symbol: str) -> bool:
+            if symbol not in seen:
+                seen[symbol] = bool(names(lookup(symbol)))
+            return seen[symbol]
+        return fund
 
     def brief_text(self) -> Optional[str]:
         """The research brief feeds every plan (human ruling 2026-12-02, item 8:
@@ -255,13 +308,28 @@ class PlannerEngine:
         return (regime, [rows[s] for s in funds if s in rows and rows[s].close is not None],
                 [rows[s] for s in stocks if rows[s].close is not None], prices)
 
-    def market(self, structured: dict, trends: dict) -> planner.Market:
-        """The regime rules' inputs (ruling 2026-12-02, later, item 2)."""
+    def market(self, structured: dict, trends: dict, sides: Optional[dict] = None) -> planner.Market:
+        """The regime rules' inputs (ruling 2026-12-02, later, item 2), and on
+        the single-stock arm's days its bar (human ruling 2026-12-21)."""
         regime = structured.get("regime") or {}
         factor = getattr(self.trader, "leverage_factor", None)
+        bar = (self.cfg.arms.single_stock_bar.min_confidence
+               if (sides or {}).get("single_stock_bar") == "on" else None)
         return planner.Market(trend=regime.get("trend"), risk=regime.get("risk"), trends=dict(trends),
                               defensive=frozenset(self.cfg.defensive),
-                              inverse=(lambda s: factor(s, "etf") < 0) if factor is not None else None)
+                              inverse=(lambda s: factor(s, "etf") < 0) if factor is not None else None,
+                              stock_bar=bar, funds=frozenset(self.cfg.universe_funds),
+                              fund=self._fund() if bar is not None else None,
+                              candidates=self._allowed(sides, trends))
+
+    def _allowed(self, sides: Optional[dict], trends: dict) -> Optional[frozenset]:
+        """The rules-first arm's allowed keys for the rules, from the same
+        inputs as the list the plan was shown (the day's own trends)."""
+        if (sides or {}).get("rules_first") != "on":
+            return None
+        funds = list(self.cfg.universe_funds)
+        return rules_first.allowed(rules_first.candidates(trends, funds, [s for s in trends if s not in funds],
+                                                          self.leaders()))
 
     def apply(self, structured: dict, now: datetime, label: str, universe: list[str], prices: dict,
               armed: list[Trigger], trends: Optional[dict] = None) -> list[Trigger]:
@@ -269,7 +337,8 @@ class PlannerEngine:
         trader, ai, cfg = self.trader, self.trader.config, self.cfg
         day = now.astimezone(NY).date()
         trend = (structured.get("regime") or {}).get("trend")
-        market = self.market(structured, trends or {})
+        sides = self.arms(day)
+        market = self.market(structured, trends or {}, sides)
         replan = label not in ("premarket", "morning")
         by_id = {t.tid: t for t in armed}
         for tid in structured.get("cancel") or []:
@@ -324,7 +393,8 @@ class PlannerEngine:
                                        armed=[t for t in by_id.values() if old is None or t.tid != old.tid],
                                        plan=label, reference=prices.get(symbol))
             if not verdict.ok:
-                self.ledger.append("trigger_refused", tid=tid, plan=label, item=item, reason=verdict.reason)
+                self.ledger.append("trigger_refused", tid=tid, plan=label, item=item, reason=verdict.reason,
+                                   **ab_arms.fields(sides))
                 continue
             if verdict.trigger.instrument in OPTIONS:
                 # one contract against the premium budget, at arming (human ruling 2026-12-07, item 2)
@@ -345,7 +415,8 @@ class PlannerEngine:
             by_id[tid] = trigger
             new.append(trigger)
             self.ledger.append("trigger_armed", tid=tid, plan=label, regime=structured.get("regime"),
-                               trigger=trigger.as_dict(), **_cases_fields(getattr(self, "_cases_arm", None)))
+                               trigger=trigger.as_dict(), **_cases_fields(getattr(self, "_cases_arm", None)),
+                               **ab_arms.fields(sides))
         trader.notes.append(f"plan {label}: regime {trend}/{(structured.get('regime') or {}).get('risk')}; "
                             f"armed {[t.symbol + ' ' + t.setup for t in new] or 'none'}")
         return new
@@ -480,15 +551,19 @@ class PlannerEngine:
                                str(outlook.get("risk") or "")),
             str(outlook.get("trend") or ""), str(outlook.get("risk") or ""), as_of=now)
         self._cases_arm = cases_arm
+        sides = self.arms(day)
+        found = self.candidates(sides, {r.symbol: planner.own_trend(r) for r in fund_rows + stock_rows},
+                                funds, stocks)
         body = user_prompt(now, plan="MORNING UPDATE (final plan)", regime=regime, funds=fund_rows, stocks=stock_rows,
                            held=held, traded_today=trader.traded_today(day),
                            free_slots=max(0, ai.max_positions - len(held) - len(trader.pending())), search=True,
-                           brief=self.brief_text(), past_cases=cases_text,
+                           brief=self.brief_text(), past_cases=cases_text, arms=sides,
+                           candidates=rules_first.block(found, funds + stocks) if found is not None else None,
                            session_close=getattr(trader.calendar.session(day), "close", None))
         user = "\n".join(["LAST EVENING'S DRAFT", *prep.draft_lines(draft, live, flags), "",
                           "OVERNIGHT WATCH (computed)", *[f"- {line}" for line in watch.lines()], "", body])
         try:
-            result = trader.llm.scan(system=prep.morning_system(ai), user=user,
+            result = trader.llm.scan(system=prep.morning_system(ai, sides), user=user,
                                      tool=prep.morning_tool(list(ai.concentration.themes)))
         except Exception as error:  # noqa: BLE001
             trader._fault(f"morning update: the model pass failed ({type(error).__name__}: {str(error)[:200]}); "
@@ -506,7 +581,7 @@ class PlannerEngine:
             regime=structured.get("regime"), watchlist=items, no_trade_reason=structured.get("no_trade_reason"),
             universe=funds + stocks, draft_for=draft.get("for_session"), live_branches=live,
             branch_sources=sources, branch_unknown=unknown, watch=watch.as_dict(),
-            **_cases_fields(cases_arm, cases_ids))
+            **_cases_fields(cases_arm, cases_ids), **ab_arms.fields(sides))
         if result.structured is None:
             trader._fault(f"morning update: the model returned no plan ({result.stop_reason}); "
                           f"the 09:21 plan runs instead")
@@ -665,7 +740,8 @@ class PlannerEngine:
                                     trigger_level=str(fire.level), trigger_at=fire.at.isoformat(),
                                     trigger_price=str(fire.price), trigger_detail=fire.detail,
                                     contrarian=trigger.contrarian, contrarian_reason=trigger.contrarian_reason,
-                                    origin=trigger.origin or None, expressed_as=trigger.expressed_as or None)
+                                    origin=trigger.origin or None, expressed_as=trigger.expressed_as or None,
+                                    **ab_arms.fields(self.arms(day)))
         try:
             opened = trader._enter(idea, now, f"trigger {trigger.tid}")
         finally:

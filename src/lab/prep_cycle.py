@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 import datahealth
-from lab import planner, planner_prep as prep
+from lab import planner, planner_prep as prep, rules_first
 from lab.planner import NY
 from lab.planner_data import PlannerData, last_price_before
 from lab.planner_prompts import user_prompt
@@ -114,22 +114,36 @@ class PrepCycle:
         # past cases (option A): the draft has no triggers yet, so the latest regime call, one case per setup;
         # the arm is the session's it prepares, shared by that session's morning update and re-plans
         cases_arm, cases_text, cases_ids = self.past_cases(session, events, as_of=now)
+        # the improvement plan's arms (human rulings 2026-12-21): the sides of the session the draft prepares
+        from lab import arms as ab_arms
+
+        sides = ab_arms.drawn(getattr(self.cfg, "arms", None), session)
+        bar = self.cfg.arms.single_stock_bar.min_confidence if sides.get("single_stock_bar") == "on" else None
+        found = None
+        if sides.get("rules_first") == "on":
+            found = rules_first.candidates(trends, funds, stocks, self._leaders())
         body = user_prompt(now, plan=f"EVENING DRAFT for the {session:%A %Y-%m-%d} session", regime=regime,
                            funds=[rows[s] for s in funds if rows[s].close], stocks=[rows[s] for s in stocks
                                                                                      if rows[s].close],
                            held=[p["symbol"] for p in positions], free_slots=self.ai.max_positions - len(positions),
                            search=True, brief=self._brief() if self._brief else None,
-                           past_cases=cases_text)
+                           past_cases=cases_text, arms=sides,
+                           candidates=rules_first.block(found, list(funds) + list(stocks)) if found is not None else None)
         user = "\n".join(["TODAY'S REVIEW - FACTS (computed)", *[f"- {f}" for f in facts], "",
                           "EARNINGS AROUND THE NEXT SESSION (Finnhub; the universe only)", *earnings_text, "",
                           body])
-        result = self.llm.scan(system=prep.evening_system(self.ai), user=user,
+        result = self.llm.scan(system=prep.evening_system(self.ai, sides), user=user,
                                tool=prep.evening_tool(list(self.ai.concentration.themes)))
         structured = result.structured or {}
         outlook = structured.get("outlook") or {}
         market = planner.Market(trend=outlook.get("trend"), risk=outlook.get("risk"), trends=trends,
                                 defensive=frozenset(self.cfg.defensive),
-                                inverse=lambda s: (self.ai.leverage_factors.get(s.upper()) or 1) < 0)
+                                inverse=lambda s: (self.ai.leverage_factors.get(s.upper()) or 1) < 0,
+                                # no broker lookup in this unit: a fund is a configured fund or labelled one;
+                                # the morning update re-checks every scenario against the broker's asset name
+                                stock_bar=bar, funds=frozenset(self.cfg.universe_funds),
+                                companies=frozenset(stocks) - frozenset(self.cfg.universe_funds),
+                                candidates=rules_first.allowed(found) if found is not None else None)
         valid, refused = self.check_scenarios(structured.get("scenarios") or [], session, market, set(symbols))
         draft = {"for_session": session.isoformat(), "written_at": now.isoformat(), "model": result.model,
                  "review": structured.get("review"), "outlook": outlook,
@@ -141,6 +155,7 @@ class PrepCycle:
                  "cost_usd": str(result.cost_usd), "searches": result.searches, "reported": result.structured is not None}
         if cases_arm is not None:
             draft.update(cases_arm=cases_arm, past_cases=cases_ids)
+        draft.update(ab_arms.fields(sides))
         self.directory.mkdir(parents=True, exist_ok=True)
         prep.draft_path(self.directory, session).write_text(json.dumps(draft, indent=1, default=str), encoding="utf-8")
         if self.ledger is not None:
@@ -148,11 +163,24 @@ class PrepCycle:
                                cost_usd=str(result.cost_usd), searches=result.searches,
                                scenarios=len(valid), refused=len(refused), reported=result.structured is not None,
                                news=list(getattr(result, "sources", ()) or ()),
-                               **({"cases_arm": cases_arm, "past_cases": cases_ids} if cases_arm else {}))
+                               **({"cases_arm": cases_arm, "past_cases": cases_ids} if cases_arm else {}),
+                               **ab_arms.fields(sides))
         if result.structured is None:
             self._report(SOURCE, f"the evening pass returned no draft ({result.stop_reason})")
         self._send_card(session, draft, float(result.cost_usd))
         return EveningResult(session, draft, float(result.cost_usd), refused)
+
+    def _leaders(self) -> list[str]:
+        """The rules-first arm's momentum leaders (``lab.rules_first``); a
+        shortlist that cannot be read is a carded gap and no leaders."""
+        import datasafety
+
+        try:
+            return rules_first.read_leaders(datasafety.production_data_dir())
+        except Exception as error:  # noqa: BLE001 - reference data never stops the draft
+            self._report(SOURCE, f"the momentum shortlist could not be read ({type(error).__name__}: "
+                                 f"{str(error)[:120]}); the rules-first candidates carry no momentum leaders")
+            return []
 
     def past_cases(self, session: date, events: list[dict], refs: Sequence[Any] = (), trend: str = "",
                    risk: str = "", as_of: Optional[datetime] = None) -> tuple[Optional[str], Optional[str], list[str]]:

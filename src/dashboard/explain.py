@@ -359,6 +359,10 @@ HELP: dict[str, str] = {
         "prices they were placed at, since the account began. It explains where gains and losses come from and "
         "changes nothing. Good looks like trades held as planned doing better, and order prices costing only a few "
         "cents per $1 risked."),
+    "progress_arms": (
+        "Changes to how the AI trader picks trades, each tried on about half the days, chosen by a coin flip, and "
+        "compared with the days without it. Results are per $1 risked, and nothing is judged before 20 trades on "
+        "each side. Good looks like the days with a change doing clearly better than the days without it."),
     "progress_experiments": (
         "Each running test as a plain question, with a bar showing how close it is to an answer and when you will "
         "be asked to decide. Nothing changes until you decide. Good looks like each one reaching a clear answer."),

@@ -223,6 +223,22 @@ def board(src: Inputs, *, chase: bool = True):
         except Exception as error:  # noqa: BLE001 - a report line; the board still goes
             datahealth.report("lab scoreboard", f"the strategy decay alarm failed ({type(error).__name__}: "
                                                 f"{error}); the card goes without it")
+    # the improvement plan's A/B arms by side (human rulings 2026-12-21): report only
+    if paper is not None:
+        try:
+            from lab import arms_report as ab_arms
+
+            planner_cfg = getattr(getattr(src.config, "ai_trader", None), "planner", None)
+            found = ab_arms.report(
+                ai_events, {t.pid: t.r for t in paper},
+                funds=getattr(planner_cfg, "universe_funds", ()) or (),
+                bar=getattr(getattr(getattr(planner_cfg, "arms", None), "single_stock_bar", None),
+                            "min_confidence", 70))
+            b.arms_lines, b.arms_card = ab_arms.lines(found), ab_arms.card_line(found)
+            src.extra["arms"] = ab_arms.as_dicts(found)
+        except Exception as error:  # noqa: BLE001 - a report line; the board still goes
+            datahealth.report("lab scoreboard", f"the A/B arms report failed ({type(error).__name__}: {error}); "
+                                                f"the card goes without it")
     # planner refusals by reason, by week (human ruling 2026-12-08, third, item 3)
     try:
         from lab import plan_refusals

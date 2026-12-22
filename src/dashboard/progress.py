@@ -236,6 +236,20 @@ def highlights(acct: str, month: dict, prior: Optional[dict], process: dict) -> 
 HELD_WORDS = {"same day": "Closed the same day", "one night": "Held one night", "several days": "Held several days"}
 
 
+def arms_cards(feed: dict) -> list[str]:
+    """The improvement plan's tests (human rulings 2026-12-21): each change
+    runs on about half the days, drawn by its own coin, and is compared with
+    the days without it. One card a test, the board's own plain sentence."""
+    out = []
+    for arm in feed.get("arms") or []:
+        text = str(arm.get("words") or "")
+        head, _, rest = text.partition(": ")
+        label = str(arm.get("label") or "").strip()
+        title = (label[:1].upper() + label[1:]) if label else "A test"
+        out.append(_hc("flat", title, (rest or head)))
+    return out
+
+
 def attribution_cards(feed: dict, acct: str) -> list[str]:
     """Per $1 risked by how long trades were held, and (the AI trader) the
     prices its orders got against the prices they were placed at (human
@@ -406,6 +420,10 @@ def page(src: views.Sources, q: dict, now: datetime) -> str:
     if where:
         body.append(shell.section("Where the results come from", f'<div class="hcards">{"".join(where)}</div>',
                                   "progress_attribution"))
+    tests = arms_cards(feed) if acct == "ai" else []
+    if tests:
+        body.append(shell.section("Tests on alternate days", f'<div class="hcards">{"".join(tests)}</div>',
+                                  "progress_arms"))
     body.append(lesson_card(feed, now.astimezone(views.NY).date()))
     body.append(shell.section("Experiments", experiment_rows(feed, now.astimezone(views.NY).date()),
                               "progress_experiments"))

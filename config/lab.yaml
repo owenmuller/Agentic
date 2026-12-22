@@ -349,6 +349,47 @@ ai_trader:
       mode: "ab"                 # drawn once per session day; the cases arm gets the block
       share: 0.5
       start: 2026-12-14          # results partition from this session
+    # THE IMPROVEMENT PLAN'S A/B ARMS (human rulings 2026-12-21; CLAUDE.md "AI Trader Improvement Plan";
+    # lab.arms). Each arm draws its OWN coin per session day; the sides are recorded on the plan pass, each
+    # trigger and the position, and reported by arm on the Friday board and on Progress. On an arm's "off"
+    # days, and while its mode is "off", every prompt and rule is byte-identical to before.
+    arms:
+      # Arm 3: on its days a trigger on a single company (a stock, or an option on one) needs confidence of
+      # at least 70 AND a stated catalyst; funds, index products and options on them are unchanged. It can
+      # only refuse more. The prompt states the catalyst rule and NEVER the number: told the bar, the model
+      # scored every single-company idea at exactly 70 and wrote the trend as its catalyst (golden
+      # 2026-12-21). A prompt change: golden replay (planner-golden / prep-golden --arm single_stock_bar
+      # against off) and a live round trip before it is switched to "ab".
+      # Golden 2026-12-21 (the bar not told): planner 4/9 and prep 3/4 against 3/9 and 4/4 off; live round
+      # trip passed. A/B ON from the 2026-12-23 session (the 12-22 evening draft is its first pass).
+      single_stock_bar:
+        mode: "ab"
+        share: 0.5
+        start: 2026-12-23
+        min_confidence: 70
+      # Arm 7, rules-first: on its days the plan's candidates are computed by rules (lab.rules_first: the
+      # unflagged top 10 of the momentum shortlist, fund pullbacks in each fund's own trend, opening-range
+      # breaks on the liquid universe in each instrument's own trend) and the model chooses among them,
+      # vetoes and sets conviction. A trigger off the list is refused; every other rule is unchanged, so
+      # it can only refuse more. A prompt change: golden replay (--arm rules_first against off) and a
+      # live round trip before it is switched to "ab".
+      # Golden 2026-12-21: planner 5/9 and prep 2/4 against 3/9 and 4/4 off (7 of 13 each); live round trip
+      # passed. A/B ON from the 2026-12-23 session.
+      rules_first:
+        mode: "ab"
+        share: 0.5
+        start: 2026-12-23
+      # Arm 1, the faster market call: on its days the regime inputs carry one more line, SPY against its
+      # 5- and 10-day averages, its 10-day move and whether the 5-day average is above the 10-day. The
+      # figures are computed and logged on every pass; only the arm's days show them to the model. No
+      # rule moves. A prompt change: golden replay (--arm fast_market_call against off) and a live
+      # round trip before it is switched to "ab".
+      # Golden 2026-12-21 (second wording, with the price now): planner 7/9 and prep 4/4 against 3/9 and
+      # 4/4 off; live round trip passed. A/B ON from the 2026-12-23 session.
+      fast_market_call:
+        mode: "ab"
+        share: 0.5
+        start: 2026-12-23
 
 # THE LIVE MIRROR (GO LIVE, human ruling 2026-11-04; CLAUDE.md § Live Mirror).
 # REAL MONEY on the dedicated Robinhood Agentic account. It copies the paper AI

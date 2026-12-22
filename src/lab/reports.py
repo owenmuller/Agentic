@@ -174,6 +174,9 @@ def scoreboard_report(board: Any, as_of: date, table: str, grade_at: int, verdic
     if getattr(board, "decay_card", ""):
         # the strategy decay alarm (human request 2026-12-21, item 8): report only
         lines.append(cards.BoardLine("Strategy check", None, None, None, board.decay_card))
+    if getattr(board, "arms_card", ""):
+        # the improvement plan's A/B arms, each side in plain words (human rulings 2026-12-21)
+        lines.append(cards.BoardLine("Tests on alternate days", None, None, None, board.arms_card))
     if getattr(board, "refusal_card", ""):
         # plan triggers the engine refused, by reason (human ruling 2026-12-08, third, item 3)
         lines.append(cards.BoardLine("Planner refusals", None, None, None, board.refusal_card))

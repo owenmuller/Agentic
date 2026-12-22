@@ -229,6 +229,36 @@ class PastCasesConfig(_Strict):
     thesis_chars: int = Field(default=160, ge=60, le=300)
 
 
+class ArmConfig(_Strict):
+    """One A/B arm of the improvement plan (human rulings 2026-12-21;
+    ``lab.arms``): its own coin per session day. ``off``: nothing is drawn or
+    recorded and every prompt is byte-identical to before; ``always``: the
+    golden replays' setting."""
+
+    mode: Literal["off", "ab", "always"] = "off"
+    share: float = Field(default=0.5, gt=0, lt=1)
+    #: the first session the arm runs (results partition from it)
+    start: Optional[date] = None
+
+
+class SingleStockBarConfig(ArmConfig):
+    """Arm 3: on its days, a trigger on a single company (a stock, or an
+    option on one) needs confidence of at least ``min_confidence`` and a
+    stated catalyst; funds and index products are unchanged. It can only
+    refuse more: the floor may not sit below the ruling's 70."""
+
+    min_confidence: int = Field(default=70, ge=70, le=100)
+
+
+class ArmsConfig(_Strict):
+    single_stock_bar: SingleStockBarConfig = Field(default_factory=SingleStockBarConfig)
+    #: Arm 7: on its days the plan's candidates are computed by rules
+    #: (``lab.rules_first``) and the model chooses among them.
+    rules_first: ArmConfig = Field(default_factory=ArmConfig)
+    #: Arm 1: on its days the regime inputs carry SPY's 5- and 10-day trend signals.
+    fast_market_call: ArmConfig = Field(default_factory=ArmConfig)
+
+
 class PlannerConfig(_Strict):
     """PLAN AHEAD, STRIKE FAST ("planner mode", human ruling 2026-12-02;
     ``lab.planner``). Off: the AI trader runs its scans exactly as before.
@@ -305,6 +335,8 @@ class PlannerConfig(_Strict):
     watch_flag_atr: Decimal = Field(default=Decimal("1.0"), gt=ZERO)
     #: PAST CASES IN PLANS (human rulings 2026-12-10, items 1-2; ``lab.past_cases``)
     past_cases: PastCasesConfig = Field(default_factory=PastCasesConfig)
+    #: THE IMPROVEMENT PLAN'S A/B ARMS (human rulings 2026-12-21; ``lab.arms``)
+    arms: ArmsConfig = Field(default_factory=ArmsConfig)
 
 
 class AiTraderConfig(_Strict):

@@ -250,17 +250,17 @@ It is before the open. You have last night's draft, the overnight watch (moves, 
 - Firing still starts at {earliest}, except an orb with its own shorter opening range."""
 
 
-def evening_system(ai: Any) -> str:
+def evening_system(ai: Any, arms: Optional[dict] = None) -> str:
     p = ai.planner
-    base = system_prompt(ai)
+    base = system_prompt(ai, arms)
     closing = "\n\nAnswer by calling submit_plan."
     return (base[: -len(closing)] + EVENING_SECTION.format(band=f"{p.gap_band:.1%}", max_scenarios=p.max_scenarios,
                                                             earliest=p.earliest_trigger)
             + f"\n\nAnswer by calling {EVENING_TOOL}.")
 
 
-def morning_system(ai: Any) -> str:
-    base = system_prompt(ai)
+def morning_system(ai: Any, arms: Optional[dict] = None) -> str:
+    base = system_prompt(ai, arms)
     closing = "\n\nAnswer by calling submit_plan."
     return base[: -len(closing)] + MORNING_SECTION.format(earliest=ai.planner.earliest_trigger) + \
         f"\n\nAnswer by calling {MORNING_TOOL}."

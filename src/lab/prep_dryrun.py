@@ -89,13 +89,22 @@ def run_day(evening: date, cycle: PrepCycle, ai: Any, data: PlannerData, llm: An
     _arm, cases_text, cases_ids = cycle.past_cases(session, [], past_cases.refs_from(draft["scenarios"], trend, risk),
                                                    trend, risk, as_of=when)
     out.cases_shown.append(("morning", cases_ids))
+    from lab import arms as ab_arms
+    from lab import rules_first
+    from lab.planner_replay import current_leaders
+
+    sides = ab_arms.drawn(getattr(ai.planner, "arms", None), session)
+    found = (rules_first.candidates({s: planner.own_trend(r) for s, r in rows.items()}, funds, stocks,
+                                    current_leaders()) if sides.get("rules_first") == "on" else None)
     body = user_prompt(when, plan="MORNING UPDATE (final plan)", regime=regime,
                        funds=[rows[s] for s in funds if rows[s].close], stocks=[rows[s] for s in stocks if rows[s].close],
                        free_slots=ai.max_positions, search=True, brief=brief,
-                       session_close=calendar.session(session).close, past_cases=cases_text)
+                       session_close=calendar.session(session).close, past_cases=cases_text, arms=sides,
+                       candidates=rules_first.block(found, list(funds) + list(stocks)) if found is not None else None)
     user = "\n".join(["LAST EVENING'S DRAFT", *prep.draft_lines(draft, out.live, dict(watch.flags)), "",
                       "OVERNIGHT WATCH (computed)", *[f"- {line}" for line in watch.lines()], "", body])
-    morning = llm.scan(system=prep.morning_system(ai), user=user, tool=prep.morning_tool(list(ai.concentration.themes)))
+    morning = llm.scan(system=prep.morning_system(ai, sides), user=user,
+                       tool=prep.morning_tool(list(ai.concentration.themes)))
     out.morning_cost = float(morning.cost_usd)
     plan = morning.structured or {}
     out.regime = plan.get("regime") or {}
@@ -106,7 +115,11 @@ def run_day(evening: date, cycle: PrepCycle, ai: Any, data: PlannerData, llm: An
     trends = {s: planner.own_trend(r) for s, r in rows.items()}
     market = planner.Market(trend=out.regime.get("trend"), risk=out.regime.get("risk"), trends=trends,
                             defensive=frozenset(ai.planner.defensive),
-                            inverse=lambda s: (ai.leverage_factors.get(s.upper()) or 1) < 0)
+                            inverse=lambda s: (ai.leverage_factors.get(s.upper()) or 1) < 0,
+                            stock_bar=planner.stock_bar(ai.planner, sides),
+                            funds=frozenset(ai.planner.universe_funds),
+                            companies=frozenset(stocks) - frozenset(ai.planner.universe_funds),
+                            candidates=rules_first.allowed(found) if found is not None else None)
     armed: dict[str, planner.Trigger] = {}
     origins: dict[str, str] = {}
     for n, item in enumerate(plan.get("watchlist") or []):

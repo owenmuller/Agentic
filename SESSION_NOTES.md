@@ -4167,6 +4167,79 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-21 (late night) — improvement plan arms 3, 7 and 1: built, golden on against off, ON from the 2026-12-23 session
+
+**What shipped.** The three A/B arms of the AI trader improvement plan, each its own coin per session
+day (`lab/arms.py`), each `mode: ab` from 2026-12-23 in `config/lab.yaml`. Rules and prompts are in
+CLAUDE.md § AI Trader Improvement Plan. Off and on a control day every prompt is byte-identical to
+before (tested). Nothing else moved: caps, stops, sizing, the safety stops, the live mirror.
+
+**Golden replays, all the same evening.** A run is clean when every plan answers with a valid
+regime call and every trigger it proposes passes the engine's rules.
+
+| | Planner replay (9 runs) | Prep replay (4 runs) | Together | Live round trip |
+|---|---|---|---|---|
+| Off, the baseline | 3 | 4 | 7 of 13 | |
+| Arm 3, the bar TOLD (withdrawn) | 2 | not run | | |
+| Arm 3, the bar not told | 4 | 3 | 7 of 13 | passed |
+| Arm 7, rules-first | 5 | 2 | 7 of 13 | passed |
+| Arm 1, first wording (withdrawn) | 6 | not run | | |
+| Arm 1, second wording | 7 | 4 | 11 of 13 | passed |
+
+One more live round trip with all three arms on: passed. Spend on the replays and round trips:
+about $21. Logs: `~/scratch/goldens-1221.log` (off; arm 3 told), `goldens-arm3b.log`,
+`goldens-arm71.log` (rules-first; arm 1 first wording), `goldens-arm1b.log`.
+
+**Two versions the golden caught and I withdrew.**
+1. *Arm 3 with the bar told to the model.* Every single-company trigger it proposed came back at
+   confidence 70 to 72 (V, WMT, MA, MRNA, PANW; the off side scored the same names 53 to 65), and
+   the "catalyst" was the trend restated ("WMT own trend up with strong 20d momentum", "PANW
+   own-trend-up pullback to VWAP"). The prompt said "Do not raise it to pass"; it raised it. So the
+   prompt now states only the catalyst rule, with a definition (one specific, dated event or piece
+   of news about that company; a trend, momentum, sector strength or a chart level is NOT one), and
+   code applies the confidence bar without the model being told a number. With the bar untold the
+   golden's single-company confidences were 51 to 62 and every one was turned away.
+2. *Arm 1 reading only to the prior close.* On the turn day (2026-11-04, a range morning that
+   turned up by noon; the original replay called range / trend_up / range) the model called
+   trend_down / risk_off at all three plans in 3 of 3 runs. Off, it called trend_down / risk_on
+   before the open and re-called trend_up at noon in 2 of 3. A short trend measured to yesterday's
+   close confirms the old trend on the very day it turns. The second wording adds the price now
+   against the same 5- and 10-day averages, says a re-plan puts today's session first, and says the
+   line carries nothing about risk_on / risk_off. Result: range / range / trend_up in 2 of 3 runs
+   on the turn day, and range re-called trend_up at noon in 2 of 3 on 2026-12-01 (off: range all
+   day in 2 of 3).
+
+**The fact behind arm 3 that the human should weigh.** From the AI trader's own ledger, read-only:
+since 12-03 the planner proposed 40 single-company triggers; 30 were under confidence 60, 10 at 60
+to 69, NONE at 70 or over; 4 of the 40 stated a catalyst. Funds: 18 proposals, 5 at 70 to 79. In
+the scan era (10-13 to 12-02), 6 of 128 single-company ideas reached 70. So the bar as ruled means
+almost no single-company trades on its days. That is the less-risk reading and the letter of the
+ruling, and it runs; lowering the bar (at 60, 10 of 40 would have passed the number) is a ruling.
+
+**Readings of mine, flagged.**
+- Start 2026-12-23, not 12-22: the 12-22 session's evening draft was already written.
+- Arm 3: the model is not told the number; a fund is a configured or defensive fund, else the
+  broker's asset name, and an unknown name reads as a company; the evening draft judges by label
+  and the morning update re-checks; the golden counts the bar's confidence refusals apart.
+- Arm 7: 10 leaders; the unflagged top of the shortlist; range breaks only with the instrument's
+  own trend; only orb and trend_pullback on its days; a leader outside the liquid universe keeps
+  the outside-universe rule (1 a day, with a justification). On 12-21 the leaders were TGT, OKTA,
+  ENTG, TXN, ROIV, CPAY, ABNB, THC, BDX, DGX; only TXN is in the liquid universe. The list for
+  12-22 would have held 75 candidates (11 from leaders, 15 fund pullbacks, 49 range breaks).
+- Arm 1: one line, shown only on its days; the "price now" part.
+- The report states no comparison before 20 closed trades a side. At about 1.6 trades a session
+  that is about five weeks an arm, longer for arm 3 (its days trade funds only).
+
+**Smaller things.**
+- The droplet has 961 MB of memory and one core. Two replays plus the full suite left 94 MB free;
+  I stopped the suite (my own job) and ran it after the replays. Never run the suite beside a
+  replay there.
+- A replay has no broker lookup, so a company labelled "etf" slipped the bar there (PANW, twice).
+  Fixed: a name on the liquid-stock list is a company whatever its label, in the replays and the
+  evening draft. The
+  engine's morning update and plans use the broker's asset name (tested).
+- The golden printed each refusal twice with an arm forced on; fixed.
+
 ### 2026-12-21 (night) — improvement plan: attribution, the decay alarm, three trend shadows PRE-REGISTERED; the entry-day stop replay
 
 - **From the human:** the diagnosis is accepted ("the picks, not the market call or the rule"). Rulings: an independent coin per arm per session day; item 6 (the balance-sheet flag) log only, outside the brief and the veto, until measured; arms 2 and 4 dropped. Build order: 5, 8, 9 (report only), then 3, 7, 1. Live mirroring stays on. CLAUDE.md § AI Trader Improvement Plan.

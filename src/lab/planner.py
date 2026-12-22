@@ -61,6 +61,13 @@ from execution.atr import atr_fraction_from_bars
 
 NY = ZoneInfo("America/New_York")
 PLAYBOOK = ("orb", "vwap_gap", "trend_pullback", "failed_breakout", "catalyst_positioning")
+#: the prefix of a refusal the single-stock bar made (equal to ``lab.arms.BAR_REFUSAL``, tested)
+BAR_REFUSAL = "single-stock bar: "
+#: the part of the bar the model is not told (the confidence number): a refusal
+#: carrying it is the rule working, never the model breaking an instruction
+BAR_BLIND = BAR_REFUSAL + "confidence "
+#: the prefix of a refusal the rules-first arm made (equal to ``lab.rules_first.REFUSAL``, tested)
+RULES_FIRST_REFUSAL = "rules-first: "
 #: the named levels each setup may use (None: the setup computes its own)
 LEVELS = {
     "orb": (None,),
@@ -130,6 +137,11 @@ class Row:
     vs_sma20: Optional[Decimal] = None
     vs_sma50: Optional[Decimal] = None
     sma20: Optional[Decimal] = None
+    #: the short trend (improvement plan, arm 1): computed on every row, shown only on the arm's days
+    change_10d: Optional[Decimal] = None
+    vs_sma5: Optional[Decimal] = None
+    vs_sma10: Optional[Decimal] = None
+    sma5_above_sma10: Optional[bool] = None
     atr: Optional[Decimal] = None            # fraction of price
     prior_high: Optional[Decimal] = None
     prior_low: Optional[Decimal] = None
@@ -172,6 +184,11 @@ def row_from_daily(symbol: str, daily: list[dict], day: date, gap_price: Optiona
     row.sma20, s50 = sma(closes, 20), sma(closes, 50)
     row.vs_sma20 = closes[-1] / row.sma20 - 1 if row.sma20 else None
     row.vs_sma50 = closes[-1] / s50 - 1 if s50 else None
+    s5, s10 = sma(closes, 5), sma(closes, 10)
+    row.change_10d = change(10)
+    row.vs_sma5 = closes[-1] / s5 - 1 if s5 else None
+    row.vs_sma10 = closes[-1] / s10 - 1 if s10 else None
+    row.sma5_above_sma10 = (s5 > s10) if s5 and s10 else None
     row.atr = atr_fraction_from_bars(bars)
     row.prior_high, row.prior_low = _d(bars[-1].get("h")), _d(bars[-1].get("l"))
     volumes = [(_d(b.get("c")) or Decimal(0)) * (_d(b.get("v")) or Decimal(0)) for b in bars[-20:]]
@@ -195,8 +212,36 @@ class Regime:
     breadth_up: Optional[Decimal] = None        # share of the universe that closed up on the prior day
     breadth_above_sma20: Optional[Decimal] = None
     breadth_n: int = 0
+    #: SPY's short trend (improvement plan, arm 1, human ruling 2026-12-21):
+    #: recorded on every pass, rendered only on the arm's days (``fast``)
+    spy_vs_sma5: Optional[Decimal] = None
+    spy_vs_sma10: Optional[Decimal] = None
+    spy_change_10d: Optional[Decimal] = None
+    spy_sma5_above_sma10: Optional[bool] = None
 
-    def lines(self) -> list[str]:
+    def short_trend_line(self) -> str:
+        def p(x: Optional[Decimal]) -> str:
+            return "n/a" if x is None else f"{x:+.1%}"
+        cross = ("n/a" if self.spy_sma5_above_sma10 is None else
+                 "its 5-day average is ABOVE its 10-day average" if self.spy_sma5_above_sma10 else
+                 "its 5-day average is BELOW its 10-day average")
+        line = (f"SPY short trend, to the prior close: {p(self.spy_vs_sma5)} against its 5-day average, "
+                f"{p(self.spy_vs_sma10)} against its 10-day; 10-day {p(self.spy_change_10d)}; {cross}")
+        if self.spy_gap is not None and self.spy_vs_sma5 is not None and self.spy_vs_sma10 is not None:
+            # the same averages against the price NOW, so a turn inside today's session shows at a re-plan
+            # (golden 2026-12-21: read to the prior close only, the line held the call down through a turn day)
+            now5 = (1 + self.spy_vs_sma5) * (1 + self.spy_gap) - 1
+            now10 = (1 + self.spy_vs_sma10) * (1 + self.spy_gap) - 1
+            line += f". At the price now: {p(now5)} against the 5-day average, {p(now10)} against the 10-day"
+        return line
+
+    def lines(self, fast: bool = False) -> list[str]:
+        out = self._lines()
+        if fast:
+            out.insert(1, self.short_trend_line())
+        return out
+
+    def _lines(self) -> list[str]:
         def p(x: Optional[Decimal]) -> str:
             return "n/a" if x is None else f"{x:+.1%}"
         out = [f"SPY: prior close {self.spy_close if self.spy_close is not None else 'n/a'}; "
@@ -217,7 +262,9 @@ class Regime:
 def regime_inputs(spy: Row, vix_rows: Sequence[tuple[date, Decimal]], day: date, rows: Iterable[Row]) -> Regime:
     """``vix_rows``: (date, close) oldest first; only closes before ``day`` count."""
     reg = Regime(spy_close=spy.close, spy_vs_sma20=spy.vs_sma20, spy_vs_sma50=spy.vs_sma50,
-                 spy_change_5d=spy.change_5d, spy_gap=spy.gap)
+                 spy_change_5d=spy.change_5d, spy_gap=spy.gap, spy_vs_sma5=spy.vs_sma5,
+                 spy_vs_sma10=spy.vs_sma10, spy_change_10d=spy.change_10d,
+                 spy_sma5_above_sma10=spy.sma5_above_sma10)
     past = [(d, c) for d, c in vix_rows if d < day]
     if len(past) >= 2:
         reg.vix_date, reg.vix = past[-1]
@@ -350,9 +397,44 @@ class Market:
     trends: dict = field(default_factory=dict)
     defensive: frozenset = frozenset()
     inverse: Any = None          # callable(symbol) -> bool
+    #: THE SINGLE-STOCK BAR (improvement plan, arm 3, human ruling 2026-12-21):
+    #: on the arm's days, the confidence a single company needs; None: no bar
+    stock_bar: Optional[int] = None
+    #: the configured funds (never single names)
+    funds: frozenset = frozenset()
+    #: callable(symbol) -> bool from the broker's asset name, where the caller has one
+    fund: Any = None
+    #: names known to be companies whatever a trigger labels them: the liquid-stock list, built from
+    #: the broker's non-fund equities (golden 2026-12-21: PANW came back labelled "etf")
+    companies: frozenset = frozenset()
+    #: THE RULES-FIRST ARM (improvement plan, arm 7): on the arm's days, the
+    #: (symbol, setup, direction) keys a trigger may carry; None: no list
+    candidates: Optional[frozenset] = None
 
     def is_inverse(self, symbol: str) -> bool:
         return bool(self.inverse(symbol)) if self.inverse is not None else False
+
+    def single_name(self, instrument: str, symbol: str) -> bool:
+        """A single company: a stock, or an option on one. A fund is a
+        configured fund or a defensive instrument, else what the broker's
+        asset name says (an unknown name reads as a company: the reading that
+        asks more); with no broker lookup, a name on the liquid-stock list is a
+        company and any other goes by the instrument's own label."""
+        if symbol in self.funds or symbol in self.defensive:
+            return False
+        if symbol in self.companies:
+            return True
+        if self.fund is not None:
+            return not bool(self.fund(symbol))
+        return instrument != "etf"
+
+
+def stock_bar(cfg: Any, sides: Optional[dict]) -> Optional[int]:
+    """The single-stock bar on the arm's days (``cfg``: PlannerConfig;
+    ``sides``: ``lab.arms.drawn``); None on every other day."""
+    if (sides or {}).get("single_stock_bar") != "on":
+        return None
+    return int(cfg.arms.single_stock_bar.min_confidence)
 
 
 def exposure(item_instrument: str, symbol: str, market: Market) -> str:
@@ -393,6 +475,9 @@ def validate(item: dict, *, tid: str, now: datetime, market: Market, universe: s
     setup = item.get("setup")
     if setup not in PLAYBOOK:
         return no(f"setup {setup!r} is not in the playbook")
+    if market.candidates is not None and (symbol, setup, direction) not in market.candidates:
+        # arm 7 of the improvement plan (human ruling 2026-12-21): it can only refuse more
+        return no(f"{RULES_FIRST_REFUSAL}{symbol} {setup} {direction} is not on today's candidate list")
     level = item.get("level") or None
     own = OWN_LEVELS.get(setup)
     if own is not None and level is not None:
@@ -443,6 +528,13 @@ def validate(item: dict, *, tid: str, now: datetime, market: Market, universe: s
         return no("confidence is not a number")
     if confidence < ai.min_confidence:
         return no(f"confidence {confidence} below {ai.min_confidence}")
+    if market.stock_bar is not None and market.single_name(instrument, symbol):
+        # arm 3 of the improvement plan (human ruling 2026-12-21): it can only refuse more. The prompt
+        # states the catalyst rule; the confidence bar is applied here and never told to the model
+        if not str(item.get("catalyst") or "").strip():
+            return no(f"{BAR_REFUSAL}no catalyst stated for a single company")
+        if confidence < market.stock_bar:
+            return no(f"{BAR_BLIND}{confidence} below {market.stock_bar} for a single company")
     expires = str(item.get("expires") or "")
     if not _HHMM.match(expires):
         return no(f"expiry {expires!r} is not HH:MM")

@@ -41,7 +41,8 @@ from pathlib import Path
 from statistics import mean
 from typing import Any, Callable, Optional
 
-from lab import planner, rmultiple
+from lab import arms as ab_arms
+from lab import planner, rmultiple, rules_first
 from lab.planner import NY, Trigger
 from lab.planner_data import PlannerData, intraday_figures, last_price_before
 from lab.planner_prompts import system_prompt, tool, user_prompt
@@ -102,6 +103,11 @@ def _levels(instrument: str, anchor: float, stop: float, target: float) -> tuple
 
 
 class Replay:
+    def leaders(self) -> list[str]:
+        if not hasattr(self, "_leaders"):
+            self._leaders = current_leaders()
+        return self._leaders
+
     def __init__(self, ai: Any, data: PlannerData, llm: Any, sim: Any, *, sector_of: Callable[[str], str],
                  evidence: Optional[str], calendar: Any, log: Callable[[str], None] = print,
                  cases: Optional[Callable[[datetime, list], tuple[Optional[str], list]]] = None) -> None:
@@ -184,12 +190,16 @@ class Replay:
                         for t in live if t.tid not in out.ended] if replan else []
                 past, ids = self.cases(when, refs)
                 out.cases_shown.append((label, ids))
+            sides = ab_arms.drawn(getattr(self.cfg, "arms", None), day)
+            found = (rules_first.candidates(trends, funds, stocks, self.leaders())
+                     if sides.get("rules_first") == "on" else None)
             user = user_prompt(when, plan=label, regime=regime, funds=[rows[s] for s in funds if rows[s].close],
                                stocks=[rows[s] for s in stocks if rows[s].close], armed=live, held=held,
                                traded_today=sorted(traded), free_slots=free, search=False, brief=self.evidence,
-                               session_close=session.close, past_cases=past)
+                               session_close=session.close, past_cases=past, arms=sides,
+                               candidates=rules_first.block(found, list(funds) + list(stocks)) if found is not None else None)
             try:
-                result = self.llm.confirm(system=system_prompt(self.ai), user=user,
+                result = self.llm.confirm(system=system_prompt(self.ai, sides), user=user,
                                           tool=tool(list(self.ai.concentration.themes), replan),
                                           max_tokens=self.cfg.max_tokens)
             except Exception as error:  # noqa: BLE001 - a failed plan arms nothing, said
@@ -200,7 +210,11 @@ class Replay:
             reg = plan.get("regime") or {}
             out.regimes.append((label, reg.get("trend"), reg.get("risk")))
             market = planner.Market(trend=reg.get("trend"), risk=reg.get("risk"), trends=trends,
-                                    defensive=frozenset(self.cfg.defensive), inverse=self.inverse)
+                                    defensive=frozenset(self.cfg.defensive), inverse=self.inverse,
+                                    stock_bar=planner.stock_bar(self.cfg, sides),
+                                    funds=frozenset(self.cfg.universe_funds),
+                                    companies=frozenset(stocks) - frozenset(self.cfg.universe_funds),
+                                    candidates=rules_first.allowed(found) if found is not None else None)
             if replan:
                 for tid in plan.get("cancel") or []:
                     if tid in armed and tid not in cancelled_at:
@@ -260,7 +274,8 @@ class Replay:
                 out.notes.append(f"{label} armed {tid} {symbol} {v.trigger.instrument} {v.trigger.setup}"
                                  f"{' at ' + v.trigger.level if v.trigger.level else ''} "
                                  f"stop {v.trigger.stop_pct}% target {v.trigger.target_pct}% "
-                                 f"exp {v.trigger.expires}")
+                                 f"exp {v.trigger.expires} conf {v.trigger.confidence}"
+                                 + (f" catalyst: {v.trigger.catalyst[:60]}" if v.trigger.catalyst else ""))
             # the triggers through this segment, in order of time
             self._segment(day, session, armed, cancelled_at, when, until, minutes, daily, sessions, traded, reg, out)
         out.expired = sum(1 for t in armed.values() if t.tid not in cancelled_at and t.tid not in out.ended)
@@ -462,6 +477,18 @@ def grade(result: DayResult) -> tuple[bool, list[str]]:
     return not problems, problems
 
 
+def current_leaders() -> list[str]:
+    """The rules-first arm's momentum leaders for a replay: TODAY's shortlist
+    file (it is not kept point in time, so a past session is replayed with the
+    current leaders: the replay grades the plan's shape, never its edge)."""
+    import datasafety
+
+    try:
+        return rules_first.read_leaders(datasafety.production_data_dir())
+    except Exception:  # noqa: BLE001 - a replay without the file has no leaders: its candidate list shows none
+        return []
+
+
 def live_plan(ai: Any, data: PlannerData, llm: Any, now: datetime, stocks: list[str],
               past_cases: Optional[str] = None) -> tuple[bool, str, float]:
     """The production request path - one plan pass WITH SEARCH (``llm.scan``)
@@ -477,15 +504,22 @@ def live_plan(ai: Any, data: PlannerData, llm: Any, now: datetime, stocks: list[
     rows = {s: planner.row_from_daily(s, daily.get(s, []), day, prices.get(s)) for s in symbols}
     regime = planner.regime_inputs(rows["SPY"], data.vix_rows(), day, rows.values())
     trends = {s: planner.own_trend(r) for s, r in rows.items()}
+    sides = ab_arms.drawn(getattr(cfg, "arms", None), day)
+    found = (rules_first.candidates(trends, funds, stocks, current_leaders())
+             if sides.get("rules_first") == "on" else None)
     user = user_prompt(now, plan="premarket", regime=regime, funds=[rows[s] for s in funds if rows[s].close],
                        stocks=[rows[s] for s in stocks if rows[s].close], free_slots=ai.max_positions, search=True,
-                       past_cases=past_cases)
-    result = llm.scan(system=system_prompt(ai), user=user, tool=tool(list(ai.concentration.themes), False))
+                       past_cases=past_cases, arms=sides,
+                       candidates=rules_first.block(found, list(funds) + list(stocks)) if found is not None else None)
+    result = llm.scan(system=system_prompt(ai, sides), user=user, tool=tool(list(ai.concentration.themes), False))
     plan = result.structured or {}
     reg = plan.get("regime") or {}
     market = planner.Market(trend=reg.get("trend"), risk=reg.get("risk"), trends=trends,
                             defensive=frozenset(cfg.defensive),
-                            inverse=lambda s: (ai.leverage_factors.get(s.upper()) or 1) < 0)
+                            inverse=lambda s: (ai.leverage_factors.get(s.upper()) or 1) < 0,
+                            stock_bar=planner.stock_bar(cfg, sides), funds=frozenset(cfg.universe_funds),
+                            companies=frozenset(stocks) - frozenset(cfg.universe_funds),
+                            candidates=rules_first.allowed(found) if found is not None else None)
     news = list(getattr(result, "sources", ()) or ())
     lines = [f"model {result.model}, {result.searches} search(es), ${float(result.cost_usd):.3f}; regime "
              f"{reg.get('trend')}/{reg.get('risk')}: {str(reg.get('reasoning'))[:300]}",

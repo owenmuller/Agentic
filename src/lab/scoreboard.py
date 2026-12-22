@@ -123,6 +123,9 @@ class Board:
     #: the strategy decay alarm (human request 2026-12-21, item 8; ``lab.decay``), set by the command
     decay_lines: list[str] = field(default_factory=list)
     decay_card: str = ""
+    #: the improvement plan's A/B arms by side (human rulings 2026-12-21; ``lab.arms``), set by the command
+    arms_lines: list[str] = field(default_factory=list)
+    arms_card: str = ""
 
 
 def _day(stamp: str) -> date:
@@ -563,6 +566,8 @@ def render(board: Board, as_of: date) -> str:
         lines.extend(board.attribution_lines + [""])
     if board.decay_lines:
         lines.extend(board.decay_lines + [""])
+    if board.arms_lines:
+        lines.extend(board.arms_lines + [""])
     if board.goal_lines:
         lines.extend(["GOALS (for the human only; human ruling 2026-12-08)"] + board.goal_lines + [""])
     lines.extend(board.notes)

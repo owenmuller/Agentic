@@ -72,6 +72,14 @@ active:
     rule: "Read at 6 months. A book that beats SPY for its risk becomes a candidate sleeve, or a source of candidates for the AI trader's rules-first plans; you rule. Nothing trades until then."
     progress: {kind: days, start: 2026-12-22, until: 2027-06-22}
 
+  - id: ai_trader_tests
+    question: "Do three changes to how the AI picks trades make it better?"
+    title: "AI trader: three changes tried on alternate days"
+    started: 2026-12-23
+    measures: "Three changes, each switched on for about half the days by its own coin flip. One: an idea in a single company needs a real, dated reason and high confidence. Two: ideas come from a list made by fixed rules, and the AI chooses among them. Three: the AI is shown a faster read of the market's direction. Each is compared with its own days off, per $1 risked."
+    rule: "No comparison is drawn before 20 closed trades on each side. Then you rule on each: keep it every day, drop it, or run it longer."
+    progress: {kind: sessions, start: 2026-12-23, target: 60, milestone: 20}
+
   - id: contract_awards
     question: "Are contract awards worth trading?"
     title: "Government contract awards: an edge worth sizing?"

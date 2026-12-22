@@ -148,6 +148,8 @@ def board_section(feed: dict, directory: Path) -> Any:
         feed["attribution"] = src.extra.get("attribution") or {}
         # the strategy decay alarm (human request 2026-12-21, item 8): report only
         feed["decay"] = src.extra.get("decay") or []
+        # the improvement plan's A/B arms by side (human rulings 2026-12-21): report only
+        feed["arms"] = src.extra.get("arms") or []
         try:
             cards = scoreboard_run.goal_scorecards(src.config, src.ai_events, windows)
             feed["goals"] = [_card(c) for c in cards]

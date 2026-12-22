@@ -1301,11 +1301,43 @@ def _past_cases_golden(config):
     return config, source, directory
 
 
+def _arms_golden(config, names):
+    """The improvement plan's arms for a golden replay (human rulings
+    2026-12-21): each named arm ALWAYS on, so the replay runs the arm's own
+    prompt and rule; every other arm as configured."""
+    from lab import arms as ab_arms
+
+    if not names:
+        return config
+    ai = config.ai_trader
+    block = ai.planner.arms
+    for name in names:
+        if name not in ab_arms.NAMES:
+            raise SystemExit(f"unknown arm {name!r}: one of {', '.join(ab_arms.NAMES)}")
+        block = block.model_copy(update={name: getattr(block, name).model_copy(update={"mode": "always",
+                                                                                      "start": None})})
+    ai = ai.model_copy(update={"planner": ai.planner.model_copy(update={"arms": block})})
+    print(f"arms forced on: {', '.join(names)} (module {ab_arms.__file__})")
+    return config.model_copy(update={"ai_trader": ai})
+
+
+def _bar_apart(problems: list, arms: tuple) -> tuple[list, list]:
+    """With the single-stock bar forced on, its confidence refusals are the
+    rule working - the model is not told the number - so the golden counts
+    them apart and never as a failure. A single-company idea with no catalyst
+    stated stays a problem: the prompt states that rule."""
+    from lab import planner
+
+    if "single_stock_bar" not in arms:
+        return problems, []
+    return ([p for p in problems if planner.BAR_BLIND not in p], [p for p in problems if planner.BAR_BLIND in p])
+
+
 def _cases_lines(shown) -> list[str]:
     return [f"past cases at {label}: {len(ids)} ({', '.join(ids[:5])})" for label, ids in shown]
 
 
-def planner_golden(runs: int, live: bool, with_cases: bool = False) -> int:
+def planner_golden(runs: int, live: bool, with_cases: bool = False, arms: tuple = ()) -> int:
     """The planner prompt's golden replay (CLAUDE.md § LLM Request-Path
     Changes): each case is a real past session (``config/golden/lab_planner.yaml``)
     replayed through its three plans with no search, graded structurally; with
@@ -1318,6 +1350,7 @@ def planner_golden(runs: int, live: bool, with_cases: bool = False) -> int:
     from risk_gate.sectors import SectorMap
 
     config, data, calendar, sim, _events, closers = _planner_parts("planner golden calendar")
+    config = _arms_golden(config, arms)
     cases_source = None
     if with_cases:
         config, cases_source, _directory = _past_cases_golden(config)
@@ -1339,11 +1372,16 @@ def planner_golden(runs: int, live: bool, with_cases: bool = False) -> int:
                 result = replay.day(day, [day])
                 spend += result.cost
                 ok, problems = rp.grade(result)
+                problems, by_bar = _bar_apart(problems, arms)
+                ok = not problems
                 print(f"  {case['id']:22} run {run + 1} {'PASS' if ok else 'FAIL'}  regimes "
                       f"{[f'{t}/{r}' for _, t, r in result.regimes]}; armed {result.armed}, entered {result.fired}, "
-                      f"refused at the plan {result.refused_at_plan}; ${result.cost:.3f}")
-                for line in ([n for n in result.notes if " armed " in n][:8] + _cases_lines(result.cases_shown)
-                             + problems[:6]):
+                      f"refused at the plan {result.refused_at_plan}; ${result.cost:.3f}"
+                      + (f"; turned away by the bar {len(by_bar)}" if "single_stock_bar" in arms else ""))
+                # with an arm forced on, also what the plans' items were refused for (the arm's own rule among them)
+                refusals = [n for n in result.notes if " refused " in n and n not in problems[:6]][:8] if arms else []
+                for line in ([n for n in result.notes if " armed " in n][:8] + refusals
+                             + _cases_lines(result.cases_shown) + problems[:6]):
                     print(f"      {line[:220]}")
                 if not ok:
                     failed.append(f"{case['id']} run {run + 1}")
@@ -1436,7 +1474,8 @@ def ai_prep(step: Optional[str]) -> int:
     return 0
 
 
-def prep_dryrun(evenings_text: str, runs: int = 1, golden: bool = False, with_cases: bool = False) -> int:
+def prep_dryrun(evenings_text: str, runs: int = 1, golden: bool = False, with_cases: bool = False,
+                arms: tuple = ()) -> int:
     """Read-only (ruling 2026-12-04): the prep cycle on past evenings, the
     morning update and the session's triggers; ``golden`` grades it."""
     from lab import planner_prep as prep
@@ -1445,6 +1484,7 @@ def prep_dryrun(evenings_text: str, runs: int = 1, golden: bool = False, with_ca
     from risk_gate.sectors import SectorMap
 
     config, data, calendar, sim, _events, closers = _planner_parts("prep dry run calendar")
+    config = _arms_golden(config, arms)
     cases_dir = None
     if with_cases:
         config, _source, cases_dir = _past_cases_golden(config)
@@ -1460,9 +1500,12 @@ def prep_dryrun(evenings_text: str, runs: int = 1, golden: bool = False, with_ca
                 run = dry.run_day(evening, cycle, ai, data, cycle.llm, calendar, replay, cycle._brief())
                 all_runs.append(run)
                 ok, problems = dry.grade(run)
+                problems, by_bar = _bar_apart(problems, arms)
+                ok = not problems
                 print(f"{evening} run {n + 1}: {'PASS' if ok else 'FAIL'}; draft {run.scenarios}, armed "
-                      f"{len(run.armed)}, ${run.evening_cost + run.morning_cost:.2f}", flush=True)
-                for p in (_cases_lines(run.cases_shown) if with_cases else []) + problems[:6]:
+                      f"{len(run.armed)}, ${run.evening_cost + run.morning_cost:.2f}"
+                      + (f"; turned away by the bar {len(by_bar)}" if "single_stock_bar" in arms else ""), flush=True)
+                for p in (_cases_lines(run.cases_shown) if with_cases else []) + problems[:6] + by_bar[:8]:
                     print(f"    {p[:200]}")
                 if not ok:
                     failed.append(f"{evening} run {n + 1}")
@@ -1731,6 +1774,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--evenings", default="2026-12-01,2026-12-03")
     p.add_argument("--runs", type=int, default=2)
     p.add_argument("--past-cases", action="store_true", help="the cases arm on (past cases in plans)")
+    p.add_argument("--arm", action="append", default=[], help="an improvement-plan arm forced on (repeatable)")
     p = sub.add_parser("inverse-dryrun")
     p.add_argument("--replay", required=True)
     p.add_argument("--equity", default="976")
@@ -1738,6 +1782,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--live", action="store_true")
     p.add_argument("--past-cases", action="store_true", help="the cases arm on (past cases in plans)")
+    p.add_argument("--arm", action="append", default=[], help="an improvement-plan arm forced on (repeatable)")
     p = sub.add_parser("day-trader-dryrun")
     p.add_argument("--day", required=True)
     p.add_argument("--confirm", action="store_true")
@@ -1770,7 +1815,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "planner-replay":
         return planner_replay(args.sessions, args.out)
     if args.command == "planner-golden":
-        return planner_golden(args.runs, args.live, args.past_cases)
+        return planner_golden(args.runs, args.live, args.past_cases, tuple(args.arm))
     if args.command == "inverse-dryrun":
         return inverse_dryrun(args.replay, args.equity)
     if args.command == "ai-prep":
@@ -1778,7 +1823,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "prep-dryrun":
         return prep_dryrun(args.evenings)
     if args.command == "prep-golden":
-        return prep_dryrun(args.evenings, runs=args.runs, golden=True, with_cases=args.past_cases)
+        return prep_dryrun(args.evenings, runs=args.runs, golden=True, with_cases=args.past_cases,
+                           arms=tuple(args.arm))
     if args.command == "review-shadows":
         return review_shadows()
     if args.command == "monthly-review":
