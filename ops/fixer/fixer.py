@@ -76,6 +76,12 @@ the executor starts at once; outside it the order is written with
 ``not_before`` and logged "waiting", and this program's 5-minute pass
 (``start_waiting_deploys``) starts it when the window opens, or drops it
 after DEPLOY_WAIT_HOURS.
+
+Seen (human ruling 2026-12-22, low risk): the parameter is a red strategy
+card's key (its slug and the recommendation shown, ``STRATEGY``). Nothing
+runs: the audit row (outcome "seen") is the mark. The dashboard's feed and
+Inbox read it and stop counting that card, which stays shown until its
+check clears.
 """
 from __future__ import annotations
 
@@ -337,7 +343,11 @@ ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "deploy": ("high", "fix", ()),
     # the overhaul (human ruling 2026-12-15, decision 2): clear one red Inbox item; only recorded here
     "dismiss": ("low", "incident", ()),
+    # human ruling 2026-12-22: mark one red strategy card as seen; only recorded here
+    "seen": ("low", "strategy", ()),
 }
+#: a red strategy card's key: equal to dashboard.actions.STRATEGY_RE (tested)
+STRATEGY = re.compile(r"^[a-z0-9-]{1,60}:(shrink|retire)$")
 #: a deploy's confirmation word (what the human types: "install", human ruling 2026-12-15), its commit's shape
 DEPLOY = "install"
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -470,6 +480,9 @@ def _check(request: object, name: str, now: float, key: Optional[bytes], owner: 
         if set(params) != names or not ID.match(str(params.get("fix", ""))) or \
                 not SHA.match(str(params.get("commit", ""))):
             raise Refused("not a proposed fix and its commit")
+    elif action == "seen":
+        if set(params) != names or not isinstance(params[pname], str) or not STRATEGY.match(params[pname]):
+            raise Refused("not a strategy warning that can be marked seen")
     elif action in NOTE_ACTIONS:
         if set(params) != names or not isinstance(params[pname], str) or not INCIDENT.match(params[pname]):
             raise Refused("not an Inbox item the investigator can take")
@@ -590,6 +603,10 @@ def process_queue(now: datetime, paths: Optional[QueuePaths] = None, systemctl: 
                         raise Refused(f"the executor could not be started: {out.strip()[:200]}")
                     log(request["id"], action, target, "started", f"approved; running {action} {target}: {reason}",
                         login)
+            elif action == "seen":
+                # the audit row IS the mark: the feed and the Inbox read it and stop counting the red
+                # strategy card (which stays shown). Nothing else is written, started or changed.
+                log(request["id"], action, target, "seen", "marked seen on the Inbox", login)
             elif action == "dismiss":
                 # the audit row IS the dismissal: the feed reads it and the Inbox moves the item to a
                 # grey line. Nothing else is written, started or changed; it never touches trading.

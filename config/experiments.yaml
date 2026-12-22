@@ -77,14 +77,14 @@ active:
     title: "AI trader: three changes tried on alternate days"
     started: 2026-12-23
     measures: "Three changes, each switched on for about half the days by its own coin flip, and the coins are never flipped again. One, funds only (in practice): an idea in a single company needs a real, dated reason and high confidence, and almost none pass, so those days trade funds; the ideas turned away are followed on paper. Two: ideas come from a list made by fixed rules, and the AI chooses among them. Three: the AI is shown a faster read of the market's direction. Each is compared with its own days off, per $1 risked, always with its 95% range. Days when one and two are both on are counted apart."
-    rule: "Twenty closed trades on each side is a first look, not a verdict. No change is adopted or retired before 60 trading days. Then you rule on each: keep it every day, drop it, or run it longer."
+    rule: "Twenty closed trades on each side is a first look, not a verdict. A verdict needs both 60 trading days on which a plan was made while the test ran, whichever way its coin fell, and 20 closed trades on each side. Then you rule on each: keep it every day, drop it, or run it longer."
     progress: {kind: sessions, start: 2026-12-23, target: 60, milestone: 20}
 
   - id: balance_sheet_flag
     question: "Do companies whose debts and assets grow much faster than their sales go on to lag?"
     title: "Balance-sheet flag: do flagged companies lag?"
     started: 2026-12-26
-    measures: "Each Saturday the 500 largest companies are checked against their own filings: total assets or debt growing much faster than sales, or building spending jumping while sales stand still. About one in eight is flagged. Each flagged company is then followed for 20 and 60 trading days beside the companies not flagged. It is logged only: nothing the AI trader or the momentum rules decide can see it."
+    measures: "Each Saturday the 500 largest companies are checked against their own filings: total assets or debt growing much faster than sales, or building spending jumping while sales stand still. About one in eight is flagged. Each flagged company is then followed for 20 and 60 trading days beside the companies not flagged. It is logged only: nothing the AI trader or the momentum rules decide can see it. A check on past years, 2019 to 2026, found no evidence either way and is closed; no further analysis is planned."
     rule: "No comparison is drawn before 20 flagged companies have been followed the full stretch. If they clearly lag, you rule on showing the flag to the AI trader and to the momentum check."
     progress: {kind: sessions, start: 2026-12-28, target: 60, milestone: 20}
 

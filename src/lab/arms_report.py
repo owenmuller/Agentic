@@ -59,6 +59,7 @@ class Side:
     measured: int = 0
     mean_r: Optional[float] = None
     values: list = field(default_factory=list)     # per $1 risked, each measured closed trade
+    last_day: str = ""             # the latest session day a plan pass recorded this side
 
 
 def _day(event: Mapping) -> Optional[date]:
@@ -69,12 +70,13 @@ def _day(event: Mapping) -> Optional[date]:
 
 
 def report(events: Iterable[Mapping], results: Mapping[str, Optional[float]], *, funds: Iterable[str] = (),
-           bar: int = 70) -> dict[str, dict[str, Side]]:
+           bar: int = 70, names: Iterable[str] = ()) -> dict[str, dict[str, Side]]:
     """``{arm: {side: Side}}`` from the AI trader's ledger. ``results``: per
     $1 risked for every CLOSED position by pid (None where the risk was
-    undefined: counted as closed, left out of the mean)."""
+    undefined: counted as closed, left out of the mean). ``names``: the arms
+    the config runs as A/B tests, listed even before their first plan pass."""
     funds = set(funds)
-    out: dict[str, dict[str, Side]] = {}
+    out: dict[str, dict[str, Side]] = {name: {s: Side() for s in SIDES} for name in names}
     days: dict[tuple[str, str], set] = {}
 
     def slot(name: str, side: str) -> Side:
@@ -117,7 +119,7 @@ def report(events: Iterable[Mapping], results: Mapping[str, Optional[float]], *,
                     if r is not None:
                         s.values.append(float(r))
     for (name, side), found in days.items():
-        out[name][side].days = len(found)
+        out[name][side].days, out[name][side].last_day = len(found), max(found).isoformat()
     for sides in out.values():
         for s in sides.values():
             _settle(s)
@@ -293,9 +295,12 @@ def _n(count: int, word: str) -> str:
 
 
 def reading(sides: Mapping[str, Side]) -> str:
-    """How far the test may be read (human ruling 2026-12-21, night): the gap
-    with its 95% range, a first look from 20 closed trades a side, and no
-    arm adopted or retired before 60 sessions."""
+    """How far the test may be read (human rulings 2026-12-21, night, and
+    2026-12-22): the gap with its 95% range, a first look from 20 closed
+    trades a side, and a verdict only with BOTH 60 sessions and 20 closed
+    trades on each side. A session counts when a plan was made that day while
+    the test was running, whichever side the coin fell (``on.days + off.days``:
+    the days a plan pass recorded the arm)."""
     on, off = sides["on"], sides["off"]
     found = gap(on.values, off.values)
     if found is None:
@@ -312,9 +317,12 @@ def reading(sides: Mapping[str, Side]) -> str:
     sessions = on.days + off.days
     if sessions < MIN_SESSIONS:
         text += (f" {_n(sessions, 'session')} of {MIN_SESSIONS} so far: nothing is adopted or retired before "
-                 f"{MIN_SESSIONS}.")
+                 f"{MIN_SESSIONS}, and a verdict also needs {MIN_SIDE} closed trades on each side.")
+    elif min(on.measured, off.measured) < MIN_SIDE:
+        text += (f" {MIN_SESSIONS} sessions are in, but a verdict also needs {MIN_SIDE} closed trades on each side "
+                 f"({on.measured} and {off.measured} so far).")
     else:
-        text += f" {MIN_SESSIONS} sessions are in: it is yours to rule on."
+        text += f" {MIN_SESSIONS} sessions and {MIN_SIDE} closed trades on each side are in: it is yours to rule on."
     return text
 
 
@@ -411,12 +419,20 @@ def card_line(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] =
                     for name in sorted(found))
 
 
-def as_dicts(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None) -> list[dict]:
-    """For the dashboard's feed: one row an arm, its plain sentence and both sides."""
+def as_dicts(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None,
+             starts: Optional[Mapping[str, Optional[date]]] = None) -> list[dict]:
+    """For the dashboard's feed: one row an arm, its plain sentence and both
+    sides, and what a verdict needs (the sessions so far, the last one, the
+    arm's start), from which the feed estimates the earliest verdict date."""
     out = []
     for name in sorted(found):
         g = gap(found[name]["on"].values, found[name]["off"].values)
+        on, off = found[name]["on"], found[name]["off"]
+        start = (starts or {}).get(name)
         row = {"name": name, "label": LABELS.get(name, name.replace("_", " ")),
+               "sessions": on.days + off.days, "need_sessions": MIN_SESSIONS, "need_side": MIN_SIDE,
+               "last_day": max(on.last_day, off.last_day) or None,
+               "start": start.isoformat() if isinstance(start, date) else None,
                "words": words(name, found[name], overlap_words(both) if name == "rules_first" else ""),
                "sides": {side: dict(found[name][side].__dict__) for side in SIDES},
                "gap": None if g is None else {"diff": g[0], "low": g[1], "high": g[2]}}

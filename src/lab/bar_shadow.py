@@ -54,6 +54,8 @@ from lab.arms import BAR_REFUSAL
 
 NY = ZoneInfo("America/New_York")
 SOURCE = "AI trader bar shadow"
+#: printed beside the paper grades wherever they appear (human ruling 2026-12-22)
+CAVEAT = "best case, not comparable to real trades"
 #: conviction bands (the ruling's three): label, from (inclusive), to (exclusive)
 BANDS = (("under 60", None, 60), ("60 to 69", 60, 70), ("70 and over", 70, None))
 #: a row that will not change: kept by the caller, never fetched again
@@ -404,8 +406,8 @@ def words(found: Mapping) -> str:
                 + (f" ({found['armed_later']} came back the same day with a dated reason and were armed)."
                    if found.get("armed_later") else "."))
     parts = [f"Single-company ideas turned away on the test's days: {total.turned_away}, "
-             f"{total.no_catalyst} of them for having no dated reason. Followed on paper with their own entry, "
-             f"stop and exit, {_result(total)}."]
+             f"{total.no_catalyst} of them for having no dated reason. Followed on paper ({CAVEAT}) with "
+             f"their own entry, stop and exit, {_result(total)}."]
     for b in found["bands"]:
         if b.turned_away:
             parts.append(f"Conviction {b.label}: {b.turned_away} turned away, {_result(b)}.")
@@ -414,14 +416,15 @@ def words(found: Mapping) -> str:
         parts.append(f"{idle} never reached {'its' if idle == 1 else 'their'} entry.")
     if total.waiting:
         parts.append(f"{total.waiting} still running or waiting for prices.")
-    parts.append("Paper results assume nothing else stood in the way, so they overstate what was missed.")
+    parts.append(f"These paper results are a {CAVEAT}: they assume nothing else stood in the way.")
     return " ".join(parts)
 
 
 def lines(found: Mapping) -> list[str]:
     """The scoreboard's block."""
     total: Band = found["all"]
-    out = ["SINGLE-STOCK BAR, TURNED-AWAY IDEAS ON PAPER (human ruling 2026-12-21, night; report only): each idea "
+    out = [f"SINGLE-STOCK BAR, TURNED-AWAY IDEAS ON PAPER: {CAVEAT.upper()} (human ruling 2026-12-21, night; "
+           "report only): each idea "
            "the bar refused, replayed with its own setup, stop, target and horizon on one-minute SIP bars, as if the "
            "bar were the only rule in its way (an upper bound; no stop slippage; options on the underlying)"]
     for b in list(found["bands"]) + [total]:

@@ -44,6 +44,7 @@ PROGRAMS = {"agentic-paper": "The main book's trading program", "agentic-lab-ai-
 #: a dashboard request, as a verb
 VERBS = {"halt": "pause an account", "resume": "resume an account", "restart": "restart a program",
          "deploy": "install a fix", "tighten": "tighten a limit", "dismiss": "dismiss an item",
+         "seen": "mark a warning as seen",
          "investigate": "ask the investigator"}
 #: how sure the investigator is
 SURE = {"high": "it is sure", "medium": "it is fairly sure", "low": "it is not sure"}
@@ -93,9 +94,15 @@ def card_for(item: dg.Item, now: datetime) -> Card:
         # counted; the decision is the human's, and nothing changes until it is made
         verdict = str(facts[0].get("verdict"))
         said = str(facts[0].get("sentence") or "").split(" We recommend:")[0].strip()
-        return Card(f"{STRATEGY_HEAD.get(verdict, 'Worth a look')}: {facts[0]['strategy']}", said,
-                    f"{'Retire' if verdict == 'retire' else 'Shrink'} it, or decide to keep it as it is. "
-                    f"Nothing changes until you decide.", "bad")
+        name = str(facts[0]["strategy"])
+        rec = (f"{'Retire' if verdict == 'retire' else 'Shrink'} it, or decide to keep it as it is. This is a "
+               f"warning only: nothing changes until you decide.")
+        if name in STRATEGY_RULED:
+            rec += " " + STRATEGY_RULED[name]
+        rec += (" You marked it seen, so it is no longer counted; it stays here until the check clears, and "
+                "counts again if the recommendation gets worse." if facts[0].get("seen") else
+                " Tap Seen once you have read it: it stays here until the check clears, but is no longer counted.")
+        return Card(f"{STRATEGY_HEAD.get(verdict, 'Worth a look')}: {name}", said, rec, "bad")
     if kind == "kill":
         return _kill(item)
     if kind == "gap":
@@ -181,6 +188,10 @@ def buttons(card: Card, item: dg.Item, report: Optional[dict], fix: Optional[dic
         lead.append(("Approve a restart" if "restart" in item.action else "Controls", item.action))
     if item.key and actions.dismissable(item.key):
         lead.append(("Dismiss", f"/action?do=dismiss&incident={item.key}"))
+    strategy = item.facts[0] if item.facts and isinstance(item.facts[0], dict) else {}
+    if strategy.get("strategy") and strategy.get("key") and not strategy.get("seen"):
+        # human ruling 2026-12-22: Seen, through the same signed request as every button
+        lead.append(("Seen", f"/action?do=seen&strategy={strategy['key']}"))
     card.buttons.extend(("pri" if k == 0 else "sec", label, href) for k, (label, href) in enumerate(lead))
     if report is not None:
         card.buttons.append(("sec", "Read the report", f"/investigation?id={report.get('id')}"))
@@ -225,6 +236,9 @@ def _card_html(card: Card, item: dg.Item, now: datetime) -> str:
 
 
 STRATEGY_HEAD = {"watch": "Worth watching", "shrink": "Doing worse than usual", "retire": "Far worse than usual"}
+#: what the human has already ruled about a strategy's check, said on its red card (static text;
+#: human ruling 2026-12-22: the AI trader's check is a warning only, its risk per trade stays at 2%)
+STRATEGY_RULED = {"AI trader": "You have ruled that its risk per trade stays at 2% whatever this check says."}
 
 
 def strategy_section(feed: dict) -> str:
@@ -282,7 +296,8 @@ def page(src: views.Sources, q: dict, now: datetime) -> str:
                     else "Nothing in the last day", fixed_lines)
             + _fold("Notes", f"{plain.count(len(note_lines), 'small thing')}, no action" if note_lines
                     else "Nothing", note_lines))
-    updated = f"{plain.count(count, 'thing')} to review" if count else "Nothing to review"
+    updated = (f"{plain.count(count, 'thing')} to review" if count else
+               "Nothing new to review" if st.red else "Nothing to review")
     return shell.app("/inbox", "Inbox", body, feed, now, count=count, live=False, updated=updated)
 
 

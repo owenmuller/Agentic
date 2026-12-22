@@ -246,13 +246,40 @@ def arms_cards(feed: dict) -> list[str]:
         head, _, rest = text.partition(": ")
         label = str(arm.get("label") or "").strip()
         title = (label[:1].upper() + label[1:]) if label else "A test"
-        out.append(_hc("flat", title, (rest or head)))
+        out.append(_hc("flat", title, (rest or head) + verdict_words(arm)))
     # the single-company ideas the funds-only test turned away, followed on paper (human ruling
     # 2026-12-21, night): by conviction, the board's own plain sentence
     paper = str((feed.get("bar_shadow") or {}).get("words") or "")
     if paper:
-        out.append(_hc("flat", "Funds only (in practice): the ideas turned away, on paper", paper))
+        out.append(_hc("flat", "Funds only (in practice): the ideas turned away, on paper (best case, not "
+                               "comparable to real trades)", paper))
     return out
+
+
+def verdict_words(arm: dict) -> str:
+    """When a test can first be ruled on (human ruling 2026-12-22): its 60th
+    session (a day counts when a plan was made while the test ran, either
+    side of the coin) AND 20 closed trades on each side. The date is the
+    feed's estimate."""
+    need, side = arm.get("need_sessions"), arm.get("need_side")
+    if not need or not side:
+        return ""
+    sides = arm.get("sides") or {}
+    on, off = (int((sides.get(s) or {}).get("measured") or 0) for s in ("on", "off"))
+    trades = f"{on} with the change and {off} without so far"
+    try:
+        due = date.fromisoformat(str(arm.get("verdict_due")))
+    except ValueError:
+        due = None
+    if int(arm.get("sessions") or 0) < int(need):
+        if due is None:
+            return ""
+        return (f" Earliest verdict: about {due:%B} {due.day}, {due.year}, when it reaches {need} trading days, and "
+                f"only once each side also has {side} closed trades ({trades}).")
+    if min(on, off) < int(side):
+        return (f" Its {need} trading days are in; a verdict waits for {side} closed trades on each side "
+                f"({trades}).")
+    return " It has what a verdict needs: it is yours to rule on."
 
 
 def attribution_cards(feed: dict, acct: str) -> list[str]:

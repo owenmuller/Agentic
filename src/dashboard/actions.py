@@ -123,7 +123,13 @@ ACTIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     # the overhaul (human ruling 2026-12-15, decision 2): clear one red Inbox item. The fixer only
     # records it; nothing else changes, and it never touches trading. A safety stop cannot be dismissed.
     "dismiss": ("low", "incident", ()),
+    # human ruling 2026-12-22 (reading 5): mark one red strategy card as seen. The fixer only records
+    # it: the card stays red until the check clears and is no longer counted, until the recommendation
+    # worsens or the check clears and later returns. Nothing else changes; it never touches trading.
+    "seen": ("low", "strategy", ()),
 }
+#: a red strategy card: the strategy's slug and the recommendation the card showed (``digest.strategy_key``)
+STRATEGY_RE = re.compile(r"^[a-z0-9-]{1,60}:(shrink|retire)$")
 #: actions that carry a note in the request's ``reason`` field: is the note required?
 NOTE_ACTIONS = {"investigate": False, "reply": True, "dismiss": False}
 #: the incident kinds Dismiss may not clear: a safety stop tripped, halted or near stays red
@@ -177,6 +183,8 @@ def validate(action: str, params: dict) -> Optional[str]:
     if action == "dismiss":
         return None if dismissable(params[name]) else \
             "not an Inbox item that can be dismissed (a safety stop stays until it clears)"
+    if action == "seen":
+        return None if STRATEGY_RE.match(params[name]) else "not a strategy warning that can be marked seen"
     if action in NOTE_ACTIONS:
         return None if investigations.KEY_RE.match(params[name]) else "not an Inbox item the investigator can take"
     if action == "deploy":

@@ -1168,6 +1168,8 @@ def action_preview(src: views.Sources, action: str, params: dict, form: Optional
         return layout("/action", "Action", body, feed, now)
     if action == "dismiss":
         return _dismiss_preview(feed, value, hidden, expiry, now)
+    if action == "seen":
+        return _seen_preview(feed, value, hidden, expiry, now)
     if action in actions.NOTE_ACTIONS:
         return _investigate_preview(src, feed, action, value, hidden, expiry, now)
     if action == "deploy":
@@ -1240,6 +1242,30 @@ def _deploy_preview(src: views.Sources, feed: dict, report_id: str, commit: str,
         + "</dl>" + _high_risk_inputs(hidden, actions.DEPLOY, "Install this fix") + expiry)
     body = (f'<section class="card highrisk"><h2>HIGH RISK: install {e(fx.get("branch"))}</h2>'
             f'{qmark("action_high_risk")}{panel}</section>')
+    return layout("/action", "Action", body, feed, now)
+
+
+def _seen_preview(feed: dict, key: str, hidden: str, expiry: str, now: datetime) -> str:
+    """Mark one red strategy card as seen (human ruling 2026-12-22): low risk,
+    no code. The fixer records it; the card stays red until the check clears
+    and is no longer counted. No form unless that card is red, unseen and at
+    that recommendation now."""
+    item = next((i for i in dg.live_status(feed, now).red
+                 if i.facts and isinstance(i.facts[0], dict) and i.facts[0].get("key") == key), None)
+    if item is None or item.facts[0].get("seen"):
+        body = card("Mark as seen", (
+            "<p>This warning is not waiting to be seen now: it has cleared or changed, or you already marked "
+            "it.</p><p class='muted'>Nothing was queued.</p><p><a href='/inbox'>Back to the Inbox</a></p>"),
+            "action_seen")
+        return layout("/action", "Action", body, feed, now)
+    body = card("Mark as seen", (
+        f"<dl class='facts'><dt>Warning</dt><dd>{e(item.text)}</dd>"
+        "<dt>What it does</dt><dd>The card stays red on the Inbox until the check clears, but it is no longer "
+        "counted in the red number. Nothing else changes: no program, order, limit, size or account is touched."
+        "</dd><dt>When it counts again</dt><dd>If the recommendation gets worse, or if the check clears and later "
+        "comes back.</dd></dl>"
+        f'<form method="post" action="/action/confirm" class="act">{hidden}'
+        '<button type="submit" class="go">Seen</button></form>' + expiry), "action_seen")
     return layout("/action", "Action", body, feed, now)
 
 
@@ -1486,7 +1512,7 @@ def _et(stamp: str) -> str:
 
 
 _OUTCOME = {"refused": "b-bad", "restarted": "b-good", "started": "b-good", "sent": "b-good", "done": "b-good",
-            "failed": "b-bad", "waiting": "b-warn", "expired": "b-bad", "dismissed": "b-na"}
+            "failed": "b-bad", "waiting": "b-warn", "expired": "b-bad", "dismissed": "b-na", "seen": "b-na"}
 
 
 def actions_page(src: views.Sources, q: dict, now: datetime) -> str:

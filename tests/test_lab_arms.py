@@ -236,7 +236,7 @@ def test_the_report_counts_each_side_and_says_it_in_plain_words():
     # human ruling 2026-12-21, night: the 95% range always, a first look at 20 a side, nothing before 60 sessions
     assert "Too few closed trades for a 95% range yet (two a side needed)." in text
     assert "Under 20 closed trades a side: too early even for a first look." in text
-    assert "3 sessions of 60 so far: nothing is adopted or retired before 60." in text
+    assert "3 sessions of 60 so far: nothing is adopted or retired before 60, and a verdict also needs 20 closed trades on each side." in text
     assert plain.code_speak(text) == []
     block = arms_report.lines(found)
     assert block[0].startswith("A/B ARMS") and any("refused by the bar 2" in line for line in block)
@@ -309,15 +309,21 @@ def test_the_gap_always_carries_its_95_range_and_20_a_side_is_a_first_look_never
     text = arms_report.reading(few)
     assert "with a 95% range from" in text and "so it could still be luck" in text
     assert "Under 20 closed trades a side: too early even for a first look." in text
-    assert "9 sessions of 60 so far: nothing is adopted or retired before 60." in text
+    assert "9 sessions of 60 so far: nothing is adopted or retired before 60, and a verdict also needs 20 closed trades on each side." in text
     # 20 a side: a first look, and still nothing adopted or retired before 60 sessions
     many = {"on": side([1.0, 0.8, 1.2, 0.9] * 5, 22), "off": side([-1.0, -0.8, -0.6, -0.9] * 5, 21)}
     text = arms_report.reading(many)
     assert "in favour of the days with the change" in text and "could still be luck" not in text
     assert "20 closed trades a side is a first look, not a verdict." in text
-    assert "43 sessions of 60 so far: nothing is adopted or retired before 60." in text
+    assert "43 sessions of 60 so far: nothing is adopted or retired before 60, and a verdict also needs 20 closed trades on each side." in text
     done = {"on": side([1.0, 0.8] * 10, 31), "off": side([-1.0, 0.9] * 10, 30)}
-    assert "60 sessions are in: it is yours to rule on." in arms_report.reading(done)
+    assert ("60 sessions and 20 closed trades on each side are in: it is yours to rule on."
+            in arms_report.reading(done))
+    # human ruling 2026-12-22: 60 sessions alone are no verdict; it also needs 20 closed trades a side
+    thin = {"on": side([0.5, -1.0, 0.25], 31), "off": side([-1.0, -0.5, 0.75], 30)}
+    assert ("60 sessions are in, but a verdict also needs 20 closed trades on each side (3 and 3 so far)."
+            in arms_report.reading(thin))
+    assert "yours to rule on" not in arms_report.reading(thin)
     assert "in favour of the days without the change" in arms_report.reading({"on": many["off"], "off": many["on"]})
     # the faster market call's replays were permission to test, never evidence
     fast = arms_report.words("fast_market_call", few)
@@ -427,3 +433,50 @@ def test_the_runner_reads_the_months_plan_as_a_file_and_never_guesses(tmp_path, 
     assert held(date(2027, 1, 4)) is None                                    # no plan for the month: unknown
     monkeypatch.setattr(datasafety, "production_data_dir", lambda: None)
     assert scoreboard_run._plan_holder()(date(2026, 12, 23)) is None
+
+
+def test_a_session_counts_whichever_way_the_coin_fell_and_progress_shows_the_earliest_verdict_date():
+    # human ruling 2026-12-22 (reading 4): a session counts toward the 60 when a plan was made that day
+    # while the test was running, on or off; Progress shows each test's expected verdict date
+    from datetime import date
+
+    from dashboard import feed as feed_mod, plain, progress
+    from lab import arms_report
+
+    rows = [{"event": "plan_pass", "at": "2026-12-23T14:00:00+00:00", "arms": {"rules_first": "on"}},
+            {"event": "plan_pass", "at": "2026-12-23T17:00:00+00:00", "arms": {"rules_first": "on"}},
+            {"event": "plan_pass", "at": "2026-12-24T14:00:00+00:00", "arms": {"rules_first": "off"}}]
+    start = date(2026, 12, 23)
+    found = arms_report.report(rows, {}, names=("rules_first", "fast_market_call"))
+    out = {r["name"]: r for r in arms_report.as_dicts(found, starts={"rules_first": start, "fast_market_call": start})}
+    ran, idle = out["rules_first"], out["fast_market_call"]
+    assert (ran["sessions"], ran["last_day"], ran["start"]) == (2, "2026-12-24", "2026-12-23")
+    assert (ran["need_sessions"], ran["need_side"]) == (60, 20)
+    # a test the config runs is listed before its first plan
+    assert (idle["sessions"], idle["last_day"], idle["sides"]["on"]["days"]) == (0, None, 0)
+    assert "2 sessions of 60 so far" in ran["words"] and "0 sessions of 60 so far" in idle["words"]
+    # before the start: the 60th session counting the start as the first (Dec 25, Jan 1, Jan 18, Feb 15 closed)
+    early = [dict(idle)]
+    feed_mod.verdict_dates(early, [date(2026, 12, 21)], date(2026, 12, 22))
+    assert early[0]["verdict_due"] == "2027-03-22"
+    days = [date(2026, 12, 22), date(2026, 12, 23), date(2026, 12, 24)]
+    both = [dict(ran), dict(idle)]
+    feed_mod.verdict_dates(both, days, date(2026, 12, 24))
+    # two sessions in: still March 22; a test that made no plan on those two days is two sessions later
+    assert [a["verdict_due"] for a in both] == ["2027-03-22", "2027-03-24"]
+    text = progress.verdict_words(both[0])
+    assert text == (" Earliest verdict: about March 22, 2027, when it reaches 60 trading days, and only once each "
+                    "side also has 20 closed trades (0 with the change and 0 without so far).")
+    assert plain.code_speak(text) == []
+    (card, _) = progress.arms_cards({"arms": both})
+    assert "Earliest verdict: about March 22, 2027" in card
+    # no estimate from the feed: no date line, never a wrong one
+    assert progress.verdict_words(dict(ran)) == "" and progress.verdict_words({}) == ""
+    # the 60 are in: the date gives way to what is still missing, then to "yours to rule on"
+    full = dict(ran, sessions=60, verdict_due=None)
+    assert "Its 60 trading days are in; a verdict waits for 20 closed trades on each side" in progress.verdict_words(full)
+    full["sides"] = {"on": {"measured": 20}, "off": {"measured": 21}}
+    assert progress.verdict_words(full) == " It has what a verdict needs: it is yours to rule on."
+    done = [dict(full)]
+    feed_mod.verdict_dates(done, days, date(2027, 3, 30))
+    assert done[0]["verdict_due"] is None

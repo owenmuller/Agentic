@@ -4167,6 +4167,53 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-22 (after midnight, second) — CLOSE-OUT: readings ruled; Seen on red strategy cards; FREEZE until the Dec 30 fund-shadow result
+
+Rulings (human, 2026-12-22) are recorded in CLAUDE.md § AI Trader Improvement Plan. No risk cap,
+stop, size, prompt or live switch changed. No prompt changed, so no golden replay was owed.
+
+**FREEZE.** No new features and no new tests until the Dec 30 fund-shadow result (the droplet check
+`ai-trader-fund-book` runs after the 2026-12-30 close), except fixes for faults.
+
+**What was ruled and built.**
+- **Paper grades (readings 1-3 approved as built).** "Best case, not comparable to real trades" is
+  printed beside them wherever they appear: the scoreboard block's heading, the plain sentence (twice)
+  on the Friday card and Progress, and the Progress card's title (`bar_shadow.CAVEAT`).
+- **What a verdict needs (reading 4).** Already built as ruled for sessions: a day counts toward the
+  60 when a plan pass recorded the test that day, coin on or off (`on.days + off.days`). My earlier
+  wording ("a plan pass under the arm") described it badly. Changed: a verdict now also needs 20
+  closed trades on each side; with the 60 in and a side short the report says "60 sessions are in,
+  but a verdict also needs 20 closed trades on each side (N and M so far)".
+  - Progress shows each test's earliest verdict date: about March 22, 2027 if a plan is made every
+    session from 12-23 (Dec 25, Jan 1, Jan 18 and Feb 15 closed), with the closed trades each side
+    has. The feed estimates it (`feed.verdict_dates`); a test that makes no plan on a day slips a day.
+  - The three tests are now listed from before their first plan (`arms_report.report(names=)`).
+  - My reading, flagged: the 20 a side counts closed trades whose risk could be measured.
+  - The past-cases test (started 12-14) is not one of these three and has no such rule; not touched.
+- **Seen on red strategy cards (reading 5).** A new low-risk action `seen` through the signed queue:
+  the preview (GET, renders only), the one POST, the fixer's check, one audit row (outcome "seen").
+  Nothing else is written, started or changed.
+  - The feed keeps, per red check, when its current red stretch began and what was seen in it
+    (`strategy_seen.json`, its own directory). The Inbox also reads the fixer's log, so a Seen
+    applies at once. The card stays red, with no button, and leaves the red number.
+  - It counts again when the recommendation worsens past what was seen, or when the check clears
+    and later returns (a new stretch; an older mark never counts). A lost state file counts again.
+  - My readings, flagged: seen at "retire" stays uncounted if it eases to "shrink"; no form is
+    offered unless the card is red, unseen and at that recommendation now.
+  - **The fixer's root copy must be re-installed by the human** (`ops/fixer/SETUP.md` step 2; new
+    sha256 `d33668a8…2442`, 33,880 bytes). Until then the installed fixer refuses a Seen request
+    ("not on the allowlist"): nothing breaks, the card just stays counted.
+- **The check is a warning only.** The AI trader's risk per trade stays at 2%, including if its
+  check says "shrink" after session 60; its red card says so (static text).
+- **Balance-sheet flag: CLOSED as no evidence.** The weekly log and the planned live grading
+  continue; no further analysis, and the capital-spending result is not followed up. The
+  Experiments card says the past-years check is closed.
+
+**State at close.** The AI trader's check reads "watch" (provisional, 49 of its first 60 sessions),
+so no strategy card is red today. The A/B tests start with the 12-23 session; the 12-22 evening
+draft is their first pass. The first balance-sheet snapshot is written Saturday 12-26, the same day
+as the server's planned updates and restart (the Inbox checklist).
+
 ### 2026-12-22 (after midnight) — CLOSE-OUT: the balance-sheet backtest's result; the night's rulings built (report only)
 
 Rulings (human, 2026-12-21, night) are recorded in CLAUDE.md § AI Trader Improvement Plan. No risk

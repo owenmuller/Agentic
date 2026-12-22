@@ -35,6 +35,9 @@ ASSET_CACHE = "asset_names.json"
 #: the paper grades of the single-stock bar's turned-away ideas, kept so each idea's bars are
 #: fetched at most once a day (human ruling 2026-12-21, night; ``lab.bar_shadow``)
 BAR_SHADOW_CACHE = "bar_shadow.json"
+#: each red strategy check's current stretch and what the human marked seen in it (human ruling
+#: 2026-12-22, reading 5), in the feed's own directory
+STRATEGY_MARKS = "strategy_seen.json"
 #: units the health page shows (system units; the user timers are listed whole)
 UNIT_PREFIX = "agentic-"
 #: environment names whose values are secrets: every one is scrubbed from the feed
@@ -146,6 +149,75 @@ def _keep_bar_rows(directory: Path, found: dict) -> dict:
     return {k: v for k, v in found.items() if k != "rows"}
 
 
+def strategy_marks(directory: Path, checks: list, now: Optional[datetime] = None,
+                   audit: Optional[list] = None) -> None:
+    """Stamp each red strategy check (a "shrink" or "retire") with ``since``,
+    when its current red stretch began, and ``seen``, the worst recommendation
+    the human marked seen in that stretch (the fixer's "seen" rows). The Inbox
+    stops counting a seen card but keeps it red; it counts again when the
+    recommendation worsens past what was seen, or when the check clears and
+    later returns (a new ``since``; marks made before it never count). The
+    state is one small file in the feed's own directory; if it is lost every
+    red check starts a new stretch and counts again (the reading that shows
+    more). Report only: no decision reads it."""
+    from dashboard import digest as dg
+    from dashboard.actions import read_audit
+
+    path = directory / STRATEGY_MARKS
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    before = json.dumps(state, sort_keys=True)
+    rows = read_audit(limit=2000) if audit is None else audit
+    marks = [(a.at, a.target) for a in rows if a.action == "seen" and a.outcome == "seen"]
+    stamp = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+    for c in checks:
+        if not isinstance(c, dict):
+            continue
+        slug = dg.strategy_slug(c.get("name"))
+        if c.get("verdict") not in dg.STRATEGY_RED:
+            state.pop(slug, None)          # cleared: a later return is a new stretch
+            continue
+        s = state.get(slug)
+        if not isinstance(s, dict) or dg._at(s.get("since")) is None:
+            s = state[slug] = {"since": stamp, "seen": None}
+        s["verdict"] = c["verdict"]
+        c["since"], c["seen"] = s["since"], s.get("seen")
+        rank = dg.seen_rank(c, marks)
+        s["seen"] = c["seen"] = next((v for v, r in dg.STRATEGY_RANK.items() if r == rank), None)
+    if json.dumps(state, sort_keys=True) != before:
+        directory.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+
+
+def verdict_dates(arms: list, spy_days: list, today: date) -> None:
+    """When each A/B test can first be ruled on (human ruling 2026-12-22):
+    ``verdict_due``, the estimated day its 60th session falls on (a session
+    counts when a plan was made that day while the test ran, either side of
+    the coin), skipping the known holidays. An estimate for Progress, which
+    says "about"; a verdict also needs 20 closed trades on each side."""
+    from dashboard import experiments
+
+    for arm in arms:
+        need, done = int(arm.get("need_sessions") or 0), int(arm.get("sessions") or 0)
+        arm["verdict_due"] = None
+        if not need or done >= need:
+            continue
+        base = [d for d in spy_days[-1:] if d <= today]
+        for key, back in (("last_day", 0), ("start", 1)):
+            try:
+                base.append(date.fromisoformat(str(arm.get(key))) - timedelta(days=back))
+            except ValueError:
+                pass
+        if base:
+            arm["verdict_due"] = experiments.add_sessions(max(base), need - done).isoformat()
+
+
 def market_open(now: datetime) -> bool:
     local = now.astimezone(NY)
     return local.weekday() < 5 and (9, 25) <= (local.hour, local.minute) <= (16, 15)
@@ -175,8 +247,14 @@ def board_section(feed: dict, directory: Path) -> Any:
         feed["attribution"] = src.extra.get("attribution") or {}
         # the strategy decay alarm (human request 2026-12-21, item 8): report only
         feed["decay"] = src.extra.get("decay") or []
+        try:
+            strategy_marks(directory, feed["decay"])
+        except Exception as error:  # noqa: BLE001 - the cards then count (the reading that shows more)
+            datahealth.report("dashboard feed", f"the strategy cards' seen marks could not be read "
+                                                f"({type(error).__name__}: {error}); each red one counts")
         # the improvement plan's A/B arms by side (human rulings 2026-12-21): report only
         feed["arms"] = src.extra.get("arms") or []
+        verdict_dates(feed["arms"], sorted(src.spy), today)
         try:
             cards = scoreboard_run.goal_scorecards(src.config, src.ai_events, windows)
             feed["goals"] = [_card(c) for c in cards]

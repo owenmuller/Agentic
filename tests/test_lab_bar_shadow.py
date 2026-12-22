@@ -202,10 +202,13 @@ def test_the_summary_splits_by_conviction_and_always_carries_the_range():
     assert "Conviction under 60: 3 turned away, 3 would have been bought and on average lost 50¢ per $1 risked" in text
     assert "95% range" in text and "one trade has no range" in text
     assert "Conviction 70 and over: 1 turned away" in text and "1 still running or waiting for prices." in text
-    assert "so they overstate what was missed" in text
+    # human ruling 2026-12-22: "best case, not comparable to real trades" beside the grades, everywhere
+    assert text.count(bar_shadow.CAVEAT) == 2 and bar_shadow.CAVEAT == "best case, not comparable to real trades"
+    assert "Followed on paper (best case, not comparable to real trades)" in text
     assert plain.code_speak(text) == []
     block = bar_shadow.lines(found)
     assert block[0].startswith("SINGLE-STOCK BAR, TURNED-AWAY IDEAS ON PAPER") and "under 60: refused 3" in block[1]
+    assert "BEST CASE, NOT COMPARABLE TO REAL TRADES" in block[0]
     feed = bar_shadow.as_dict(found, rows)
     assert feed["words"] == text and len(feed["rows"]) == 7 and "values" not in feed["all"]
     empty = bar_shadow.summary([])
@@ -227,7 +230,9 @@ def test_progress_and_the_friday_card_show_the_paper_grades_in_plain_words():
     assert plain.code_speak(bar_shadow.words(found)) == []
     # the Friday card carries the board's line under its own heading
     import inspect
-    assert "Funds only (in practice), on paper" in inspect.getsource(reports)
+    assert "Funds only (in practice), on paper (best case, not comparable to real trades)" in inspect.getsource(reports)
+    assert "on paper (best case, not comparable to real trades)" in cards[0]
+    assert cards[0].count("best case, not comparable to real trades") == 3
 
 
 def test_the_feed_keeps_the_rows_in_its_own_directory_and_serves_only_the_summary(tmp_path):

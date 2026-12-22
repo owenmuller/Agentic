@@ -73,6 +73,8 @@ PARAMS = {
     "value": re.compile(r"^\d{1,2}(\.\d{1,2})?$"),
     # step 6a: one red Inbox item, for the investigator
     "incident": investigations.KEY_RE,
+    # human ruling 2026-12-22: one red strategy card, to mark as seen
+    "strategy": actions.STRATEGY_RE,
     # step 6c: a proposed fix (its report id) and the exact commit to deploy
     "fix": investigations.ID_RE,
     "commit": actions.SHA_RE,

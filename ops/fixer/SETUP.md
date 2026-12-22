@@ -28,9 +28,10 @@ it is below 1000).
 ```powershell
 ssh root@137.184.59.200 'install -d -m 0755 /usr/local/lib/agentic-fixer && install -m 0644 -o root -g root /home/agentic/Agentic/ops/fixer/fixer.py /usr/local/lib/agentic-fixer/fixer.py && ls -l /usr/local/lib/agentic-fixer/fixer.py && sha256sum /usr/local/lib/agentic-fixer/fixer.py'
 ```
-Prints: `-rw-r--r-- 1 root root 23285 ... /usr/local/lib/agentic-fixer/fixer.py` and
-`1ce161abb233c1bb1f2155113b1612910183b634f73159199e97011459bd06a8  /usr/local/lib/agentic-fixer/fixer.py`
-(the hash of `ops/fixer/fixer.py` since step 5d, which added limit tightening).
+Prints: `-rw-r--r-- 1 root root 33880 ... /usr/local/lib/agentic-fixer/fixer.py` and
+`d33668a87242774346a16a25baea57f5ed50af7d5b58d32be6ce1783d00a2442  /usr/local/lib/agentic-fixer/fixer.py`
+(the hash of `ops/fixer/fixer.py` since the ruling of 2026-12-22, which added Seen on red strategy
+cards; until this copy is installed the fixer refuses a Seen request, the safe direction).
 
 ## 3. The polkit rule: restart on the six units, nothing else
 

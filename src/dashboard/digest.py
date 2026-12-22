@@ -48,7 +48,8 @@ class Item:
 #: a dashboard request in words, for the Inbox's grey notes
 ASKED = {"restart": "restart a stopped program", "halt": "pause an account", "resume": "resume an account",
          "deploy": "install a fix", "install": "install a fix", "tighten": "tighten a limit",
-         "investigate": "ask the investigator", "reply": "reply to the investigator", "dismiss": "dismiss an item"}
+         "investigate": "ask the investigator", "reply": "reply to the investigator", "dismiss": "dismiss an item",
+         "seen": "mark a warning as seen"}
 DONE = {"restarted": "went through", "started": "started", "waiting": "is waiting for its time window",
         "expired": "expired before it could run"}
 
@@ -259,6 +260,7 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
     decision 5). The web passes both (``live_status``); without them only the
     feed's own record counts."""
     today = now.astimezone(views.NY).date()
+    audit = list(audit)
     red: list[Item] = list(_kill_items(feed.get("kill") or [], today))
     notes: list[Item] = []
     since = now - timedelta(hours=24)
@@ -282,12 +284,20 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
                         extra))
     # the strategy decay alarm (human ruling 2026-12-21, night): a check is red, and counted, only when
     # it recommends "shrink" or "retire"; "watch" stays a grey card in the Inbox's Strategy check. No
-    # key: it cannot be dismissed or sent to the investigator, and it clears when the check does
+    # incident key: it cannot be dismissed or sent to the investigator, and it clears when the check
+    # does. Seen (human ruling 2026-12-22): the card stays red but is not counted, until the
+    # recommendation worsens or the check clears and later returns (``seen_rank``).
+    marks = [(a.at, a.target) for a in audit if a.action == "seen" and a.outcome == "seen"]
+    marks += [(a.get("at"), a.get("target")) for a in feed.get("actions") or []
+              if a.get("action") == "seen" and a.get("outcome") == "seen"]
     for c in feed.get("decay") or []:
         if isinstance(c, dict) and c.get("verdict") in STRATEGY_RED:
-            red.append(Item(str(c.get("sentence") or f"{c.get('name')}: {c.get('verdict')}"), "/inbox",
-                            facts=({"strategy": str(c.get("name") or ""), "verdict": c.get("verdict"),
-                                    "sentence": str(c.get("sentence") or "")},)))
+            verdict = str(c.get("verdict"))
+            seen = seen_rank(c, marks) >= STRATEGY_RANK[verdict]
+            red.append(Item(str(c.get("sentence") or f"{c.get('name')}: {verdict}"), "/inbox", 0 if seen else 1,
+                            facts=({"strategy": str(c.get("name") or ""), "verdict": verdict,
+                                    "sentence": str(c.get("sentence") or ""), "seen": seen,
+                                    "key": strategy_key(c.get("name"), verdict)},)))
     gaps: dict[str, list[dict]] = {}
     fixed: dict[str, tuple[list[dict], dict]] = {}
     back = [a for a in production if a.get("resolves")]
@@ -424,6 +434,41 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
         notes[:0] = [Item(f"fixed itself: {i.text} (the investigator found nothing to do)", i.href, group="fixed")
                      for i in quiet]
     return Status(red, notes, settled)
+
+
+#: how bad a red strategy recommendation is: a Seen covers its own recommendation and any milder one
+STRATEGY_RANK = {"shrink": 1, "retire": 2}
+
+
+def strategy_slug(name: Any) -> str:
+    """A strategy check's name as a key part: "AI trader" -> "ai-trader"."""
+    return re.sub(r"[^a-z0-9]+", "-", str(name or "").lower()).strip("-")[:60]
+
+
+def strategy_key(name: Any, verdict: str) -> str:
+    """What the Seen button carries (``actions.STRATEGY_RE``): the slug and the recommendation shown."""
+    return f"{strategy_slug(name)}:{verdict}"
+
+
+def seen_rank(check: dict, marks: Iterable[tuple]) -> int:
+    """The worst recommendation the human has marked seen in this check's
+    CURRENT red stretch (0: none). ``check`` carries the feed's ``since``
+    (when the stretch began; a check that clears and returns gets a new one)
+    and ``seen`` (what the feed has recorded for it); ``marks``: (at, target)
+    of the fixer's "seen" rows, so a mark counts at once. A mark made before
+    ``since`` belongs to an earlier stretch and never counts; without
+    ``since`` nothing counts (the reading that shows more)."""
+    since = _at(check.get("since"))
+    if since is None:
+        return 0
+    rank = STRATEGY_RANK.get(str(check.get("seen")), 0)
+    slug = strategy_slug(check.get("name"))
+    for at, target in marks:
+        name, _, verdict = str(target or "").partition(":")
+        when = _at(at)
+        if name == slug and when is not None and when >= since:
+            rank = max(rank, STRATEGY_RANK.get(verdict, 0))
+    return rank
 
 
 def settles(item: Item, report: dict) -> bool:

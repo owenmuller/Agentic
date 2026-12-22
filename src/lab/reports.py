@@ -179,7 +179,7 @@ def scoreboard_report(board: Any, as_of: date, table: str, grade_at: int, verdic
         lines.append(cards.BoardLine("Tests on alternate days", None, None, None, board.arms_card))
     if getattr(board, "bar_card", ""):
         # the single-stock bar's turned-away ideas, graded on paper (human ruling 2026-12-21, night)
-        lines.append(cards.BoardLine("Funds only (in practice), on paper", None, None, None, board.bar_card))
+        lines.append(cards.BoardLine("Funds only (in practice), on paper (best case, not comparable to real trades)", None, None, None, board.bar_card))
     if getattr(board, "refusal_card", ""):
         # plan triggers the engine refused, by reason (human ruling 2026-12-08, third, item 3)
         lines.append(cards.BoardLine("Planner refusals", None, None, None, board.refusal_card))

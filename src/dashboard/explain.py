@@ -233,6 +233,11 @@ HELP: dict[str, str] = {
         "Clears this one item from the red list, and nothing else: no program, order, limit or account is "
         "touched. The same problem on another day shows red again, and a safety stop cannot be dismissed. Good "
         "looks like a red list that holds only what needs you."),
+    "action_seen": (
+        "Marks one strategy warning as read, and nothing else: no program, order, limit, size or account is "
+        "touched. The card stays red until the check clears but is no longer counted, and it counts again if "
+        "the recommendation gets worse or the check clears and later comes back. Good looks like a red number "
+        "that holds only what you have not yet read."),
     "trades_list": (
         "The AI trader's trades, newest first, each with its result in dollars or Open while it is held. The "
         "chips narrow the list: winners, losers, the ones the live account copied. Good looks like winners that "

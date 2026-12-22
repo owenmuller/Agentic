@@ -316,19 +316,26 @@ def board(src: Inputs, *, chase: bool = True, bar_known: Optional[dict] = None):
     # the improvement plan's A/B arms by side (human rulings 2026-12-21): report only
     if paper is not None:
         try:
-            from lab import arms_report as ab_arms
+            from lab import arms as ab_arm_names, arms_report as ab_arms
 
             planner_cfg = getattr(getattr(src.config, "ai_trader", None), "planner", None)
+            # the arms the config runs as A/B tests, listed from before their first plan pass so
+            # Progress can show when each can first be ruled on (human ruling 2026-12-22)
+            running = {}
+            for name in ab_arm_names.NAMES:
+                arm = getattr(getattr(planner_cfg, "arms", None), name, None)
+                if arm is not None and getattr(arm, "mode", "off") == "ab":
+                    running[name] = getattr(arm, "start", None)
             found = ab_arms.report(
                 ai_events, {t.pid: t.r for t in paper},
                 funds=getattr(planner_cfg, "universe_funds", ()) or (),
                 bar=getattr(getattr(getattr(planner_cfg, "arms", None), "single_stock_bar", None),
-                            "min_confidence", 70))
+                            "min_confidence", 70), names=running)
             # the days with the single-stock bar and rules-first both on, apart, and the momentum
             # leaders (human rulings 2026-12-21, night): read at report time, for the human only
             both = ab_arms.overlap(ai_events, {t.pid: t.r for t in paper}, held_for=_plan_holder())
             b.arms_lines, b.arms_card = ab_arms.lines(found, both), ab_arms.card_line(found, both)
-            src.extra["arms"] = ab_arms.as_dicts(found, both)
+            src.extra["arms"] = ab_arms.as_dicts(found, both, starts=running)
         except Exception as error:  # noqa: BLE001 - a report line; the board still goes
             datahealth.report("lab scoreboard", f"the A/B arms report failed ({type(error).__name__}: {error}); "
                                                 f"the card goes without it")
