@@ -4167,6 +4167,64 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-21 (late night, third) — PRE-REGISTRATION: the balance-sheet flag on past years (human ruling 2026-12-21, night)
+
+Written and committed BEFORE the backtest is run. Analysis only: nothing live changes whatever it
+shows. The flag's rules are `momentum.balance` v1, unchanged (the thresholds of the entry below).
+No forward return of any flagged company has been looked at; the one thing seen so far is the
+2026-12-18 dry-run snapshot's list of flagged names.
+
+**Data.**
+- Prices and the universe: the momentum store built from a COPY of production's weekly cache
+  (`weekly-2026-12-18`: daily bars 2019-12-01 to 2026-12-18, Alpaca's active AND inactive assets,
+  universe version 2). The window is what the cache holds; no longer history is on the server.
+- Filings: SEC company facts, each fact counted only from its `filed` date (`balance.known`).
+- The universe on each date: the 500 largest companies by market cap at that close
+  (`engine.universe`, the live rule: shares known on that date x close, a 10-K/10-Q filed within
+  18 months of that date, price above $5), companies later delisted included wherever the store
+  has them.
+
+**Design.**
+- Snapshots: the last session of each month, 2019-12 through 2026-10 (the live log is weekly; a
+  flag changes only with a filing, so a monthly snapshot enters up to a month after it).
+- A company (by SEC number) counts once per unbroken run of flagged snapshots, at the first. The
+  first snapshot (2019-12) is burn-in: its flagged companies start no episode, since how long they
+  had been flagged is unknown.
+- Entry at the close of the first session after the snapshot; held 20 and 60 sessions; a company
+  that stops trading inside the window keeps its last close.
+- Compared with the equal-weighted mean return, over the same sessions, of the companies NOT
+  flagged (clear or partial) in the same snapshot.
+
+**The one primary measure.** The mean, over all episodes, of the newly flagged company's
+60-session return less its snapshot's not-flagged mean. Its 95% interval comes from a bootstrap
+that resamples whole snapshot months in blocks of three consecutive months (4,000 draws, fixed
+seed), because flags in one month share a market and 60-session windows overlap three months.
+- Reading, fixed now: the upper end below zero = flagged companies lagged; the lower end above
+  zero = they led; an interval that includes zero = no evidence either way.
+
+**Secondary, reported beside it, never the verdict.**
+- The same at 20 sessions; both against SPY.
+- Each of the three flags on its own.
+- By sector (the store's 12 groups): each flagged company against the not-flagged companies of its
+  OWN sector in the same snapshot.
+- With the largest AI builders excluded from both sides. The list, fixed now (my reading):
+  GOOG, GOOGL, AMZN, META, MSFT, NVDA, ORCL, CRWV.
+- By calendar year of the snapshot.
+- A standing version: every flagged company in every snapshot (not only the newly flagged), its
+  20-session return less the not-flagged mean, averaged by month.
+
+**Data quality, reported with the result whatever it is.**
+- Per snapshot: members found (500 expected), members that later stopped trading, members ranked
+  on the Finnhub fallback (today's market cap carried back: only today's survivors can have it, a
+  survivorship lean), readings unmeasured.
+- Episodes with no price on the entry day (left out, counted).
+- Inactive assets the store dropped for want of an SEC match (they cannot be ranked): the count,
+  and the recognisable large names among them.
+- The direction of each bias is stated beside its count.
+
+**One run.** No threshold is tuned on the result. A second run happens only to fix a defect, and
+then the defect and both results are reported.
+
 ### 2026-12-21 (late night, second) — improvement plan item 6: the balance-sheet stress flag, PRE-REGISTERED, log only
 
 **What shipped.** `momentum/balance.py` (the rules, pure), `orchestrator/balance_flags.py` (snapshots,
