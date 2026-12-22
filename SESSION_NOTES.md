@@ -4167,6 +4167,26 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-22 (midday, second) — CLOSE-OUT: the three display readings approved; how to work during the freeze
+
+Rulings (human, 2026-12-22, fourth). Recorded in CLAUDE.md § AI Trader Improvement Plan.
+
+- **The three readings of the entry below are approved as built:** each side's own average and
+  win count hidden before 20 a side; the 20 counts closed trades whose risk could be measured;
+  rules-first's two groups of days show no averages until each has 20 closed trades.
+- **The freeze stands until the Dec 30 fund-shadow result: faults only.**
+- **During the freeze, do NOT send the human readings to approve for wording or display choices.**
+  Pick the more cautious option and note it here. Still ask before anything that touches risk
+  caps, stops, sizing, prompts, the live mirror or root.
+- **State at close-out:** code is commit `8b4baff` on GitHub, the server's repository and its
+  checkout (full suite 2,834 passed, 13 skipped); this entry is a notes-only commit after it. The
+  feed runs clean. All four tests read "Too early to compare" with counts. The human ran the
+  dashboard restart (checked from the server before this entry was committed).
+- **Open, nothing to do before Dec 30:** the fund-shadow check `ai-trader-fund-book` fires after
+  the 2026-12-30 close; the three arms start at the 2026-12-23 session (tonight's evening draft is
+  their first pass); the Dec 26 server-updates checklist is on the Inbox; Seen is owed its live
+  confirmation the first time a strategy card turns red (§ Standing reminders).
+
 ### 2026-12-22 (midday) — nothing compared before 20 closed trades a side; the past-cases threshold is fixed
 
 Rulings (human, 2026-12-22, third). The freeze otherwise stands until the Dec 30 fund-shadow
@@ -10153,7 +10173,10 @@ tests now use distinct names.
   has only run in the test suite.
 - **FREEZE (human ruling 2026-12-22):** no new features and no new tests until the Dec 30
   fund-shadow result (droplet check `ai-trader-fund-book`, after the 2026-12-30 close), except
-  fixes for faults.
+  fixes for faults. During it, wording and display choices are NOT sent to the human as readings
+  to approve: pick the more cautious option and note it in this file. Still ask before anything
+  that touches risk caps, stops, sizing, prompts, the live mirror or root (ruling 2026-12-22,
+  fourth).
 - **Calibration block golden replay owed (2026-10-07):** the `MEASURED RECORD` block renders only
   once a source × voted-band × horizon × direction cell reaches n ≥ 20 at 5d; until then every
   prompt is byte-identical and no replay was spent. When the health/weekly first shows a cell
