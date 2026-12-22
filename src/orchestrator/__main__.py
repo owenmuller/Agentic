@@ -3081,6 +3081,11 @@ def main() -> int:
         return contracts_evening()
     if command == "contracts-backtest":
         return contracts_backtest()
+    if command == "balance-backtest":
+        # the balance-sheet flag on past years (ruling 2026-12-21, night): analysis only, scratch output
+        from orchestrator import balance_backtest
+
+        return balance_backtest.main(sys.argv[2:])
     if command == "check":
         return check()
     if command == "health":

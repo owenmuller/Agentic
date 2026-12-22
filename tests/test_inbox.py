@@ -202,14 +202,32 @@ def test_the_recommended_button_is_the_blue_one():
     assert 'class="btn pri" href="/action?do=dismiss' in gap
 
 
-def test_a_strategy_flag_shows_on_the_inbox_but_not_in_its_count():
-    # human request 2026-12-21, item 8: report only, a decision when you are ready
+def test_a_strategy_flag_is_counted_only_when_it_recommends_shrink_or_retire():
+    # human request 2026-12-21, item 8: report only. Human ruling 2026-12-21, night: a flag is in the
+    # red number only when it recommends "shrink" or "retire"; "watch" is shown and never counted
     import re
-    badge = re.compile(r'class="badge"[^>]*>(\d+)<')
+    badge = re.compile(r"(\d+) things? to review")
+
+    def counted(page):
+        return [int(n) for n in badge.findall(page)]
     feed = _feed()
-    before = badge.findall(inbox.page(_Src(feed), {}, NOW))
+    before = counted(inbox.page(_Src(feed), {}, NOW))
+    assert before and before[0] == sum(i.count for i in dg.live_status(feed, NOW).red)
     feed["decay"] = [{"name": "AI trader", "verdict": "watch",
                       "sentence": "AI trader: its last 20 trades lost 39¢ per $1 risked. We recommend: watch it."}]
     html = inbox.page(_Src(feed), {}, NOW)
-    assert "Worth watching: AI trader" in html and badge.findall(html) == before
+    assert "Worth watching: AI trader" in html and counted(html) == before
     assert plain.code_speak(html) == []
+    for verdict, head in (("shrink", "Doing worse than usual"), ("retire", "Far worse than usual")):
+        feed["decay"] = [{"name": "AI trader", "verdict": verdict,
+                          "sentence": f"AI trader: its last 20 trades lost 39¢ per $1 risked. We recommend: "
+                                      f"{verdict} it. Nothing changes until you decide."}]
+        html = inbox.page(_Src(feed), {}, NOW)
+        assert counted(html) == [n + 1 for n in before], (verdict, before, counted(html))
+        assert sum(i.count for i in dg.live_status(feed, NOW).red) == before[0] + 1
+        assert f"{head}: AI trader" in html and "Nothing changes until you decide." in html
+        # a decision, not an incident: no Dismiss and no Investigate on its card
+        mine = html.split(f"{head}: AI trader", 1)[1].split('class="card ic"', 1)[0]
+        assert "do=dismiss" not in mine and "do=investigate" not in mine
+        assert "Strategy check" not in html            # not repeated in the grey section
+        assert plain.code_speak(html) == []

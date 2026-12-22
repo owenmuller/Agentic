@@ -5,20 +5,43 @@ REPORT ONLY, for the human: aggregated decision outcomes per unit of risk, by
 arm and side. Nothing here feeds a prompt, a sizing input or a rule
 (Constraint #6; CLAUDE.md § Standards, item 1): only the Friday board's runner
 imports this module (``tests/test_lab_arms.py``).
+
+Rulings of 2026-12-21, night, on how the tests are read:
+  - the coins are never re-flipped or rebalanced;
+  - 20 closed trades a side is a FIRST LOOK, not a verdict; no arm is adopted
+    or retired before 60 sessions; the 95% range is always shown (a bootstrap
+    on the gap between the two sides, from two closed trades a side);
+  - the days when the single-stock bar and rules-first are both on are
+    reported apart (``overlap``): there the bar stands in front of the
+    momentum leaders, which are single companies;
+  - the faster market call's golden replays (11 of 13) were permission to
+    test, not evidence that it works;
+  - rules-first keeps its one outside name a day: how often that limit turns
+    away a second momentum leader, and how often a leader is a name the
+    momentum sleeve's monthly plan already holds, are counted (``leaders``).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import random
+import statistics
+from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Iterable, Mapping, Optional
+from typing import Callable, Iterable, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo
 
-from lab.arms import LABELS, REFUSALS, SIDES
+from lab.arms import BAR_REFUSAL, LABELS, REFUSALS, SIDES
 
 _NY = ZoneInfo("America/New_York")
-#: closed trades a side before the two sides are compared (the n >= 20 rule; my reading for arms)
+#: closed trades a side for a first look (the n >= 20 rule; a first look, never a verdict)
 MIN_SIDE = 20
+#: sessions before any arm may be adopted or retired (human ruling 2026-12-21, night)
+MIN_SESSIONS = 60
 SINGLE = ("stock", "call", "put")
+DRAWS = 4000
+SEED = 20261221
+#: ``planner.validate``'s refusal when the day's outside-universe exception is spent
+LIMIT_USED = "exception is used"
+NO_JUSTIFICATION = "carries no justification"
 
 
 @dataclass
@@ -35,6 +58,7 @@ class Side:
     won: int = 0
     measured: int = 0
     mean_r: Optional[float] = None
+    values: list = field(default_factory=list)     # per $1 risked, each measured closed trade
 
 
 def _day(event: Mapping) -> Optional[date]:
@@ -52,7 +76,6 @@ def report(events: Iterable[Mapping], results: Mapping[str, Optional[float]], *,
     funds = set(funds)
     out: dict[str, dict[str, Side]] = {}
     days: dict[tuple[str, str], set] = {}
-    rs: dict[tuple[str, str], list] = {}
 
     def slot(name: str, side: str) -> Side:
         return out.setdefault(name, {s: Side() for s in SIDES})[side]
@@ -92,14 +115,161 @@ def report(events: Iterable[Mapping], results: Mapping[str, Optional[float]], *,
                     s.closed += 1
                     r = results[pid]
                     if r is not None:
-                        rs.setdefault((name, side), []).append(r)
+                        s.values.append(float(r))
     for (name, side), found in days.items():
         out[name][side].days = len(found)
-    for (name, side), values in rs.items():
-        s = out[name][side]
-        s.measured, s.won, s.mean_r = len(values), sum(1 for r in values if r > 0), sum(values) / len(values)
+    for sides in out.values():
+        for s in sides.values():
+            _settle(s)
     return out
 
+
+def _settle(s: Side) -> None:
+    if s.values:
+        s.measured, s.won = len(s.values), sum(1 for r in s.values if r > 0)
+        s.mean_r = sum(s.values) / len(s.values)
+
+
+def gap(on: Sequence[float], off: Sequence[float], draws: int = DRAWS, seed: int = SEED
+        ) -> Optional[tuple[float, float, float]]:
+    """(mean on - mean off, low, high): the gap between the two sides and its
+    95% bootstrap range, each side resampled apart. None under two trades a side."""
+    if len(on) < 2 or len(off) < 2:
+        return None
+    rnd = random.Random(seed)
+    diffs = sorted(statistics.fmean(rnd.choices(on, k=len(on))) - statistics.fmean(rnd.choices(off, k=len(off)))
+                   for _ in range(draws))
+    return (statistics.fmean(on) - statistics.fmean(off), diffs[int(0.025 * draws)],
+            diffs[min(draws - 1, int(0.975 * draws))])
+
+
+# -- the overlap and the leaders -------------------------------------------------------------------
+
+@dataclass
+class Group:
+    days: int = 0
+    opened: int = 0
+    closed: int = 0
+    measured: int = 0
+    mean_r: Optional[float] = None
+    values: list = field(default_factory=list)
+
+
+@dataclass
+class Leaders:
+    days: int = 0                  # rules-first days that logged their leaders
+    listed: int = 0                # leader slots listed (a name on a day)
+    names: int = 0                 # distinct names
+    proposed: int = 0              # leader ideas the plans proposed
+    armed: int = 0
+    by_bar: int = 0                # turned away by the single-stock bar (the days with both tests on)
+    by_limit: int = 0              # turned away because the day's one outside name was used
+    no_reason: int = 0             # outside the usual list with no written justification
+    other: int = 0
+    held_known: int = 0            # leader slots on days the sleeve's monthly plan could be read
+    held: int = 0                  # of them, names that plan holds
+    held_names: int = 0
+
+
+@dataclass
+class Overlap:
+    both: Group = field(default_factory=Group)       # rules-first days with the single-stock bar also on
+    alone: Group = field(default_factory=Group)      # rules-first days without it
+    proposed_both: int = 0         # leader ideas proposed on the days with both
+    by_bar_both: int = 0           # of them, turned away by the bar
+    armed_both: int = 0
+    leaders: Leaders = field(default_factory=Leaders)
+
+
+def overlap(events: Iterable[Mapping], results: Mapping[str, Optional[float]],
+            held_for: Optional[Callable[[date], Optional[set]]] = None) -> Optional[Overlap]:
+    """Rules-first's days split by whether the single-stock bar was also on,
+    and what happened to the momentum leaders. None before rules-first has a
+    day. ``held_for(day)``: the names in the momentum sleeve's plan for that
+    month (read by the runner as a file; the AI trader never sees it), or
+    None when it cannot be read."""
+    rows = list(events)
+    sides_of: dict[date, dict] = {}
+    leaders_of: dict[date, list] = {}
+    for e in rows:
+        if e.get("event") != "plan_pass" or not isinstance(e.get("arms"), dict):
+            continue
+        d = _day(e)
+        if d is None:
+            continue
+        sides_of.setdefault(d, {}).update(e["arms"])
+        if e.get("leaders"):
+            leaders_of[d] = [str(s).upper() for s in e["leaders"]]
+    on_days = {d for d, sides in sides_of.items() if sides.get("rules_first") == "on"}
+    if not on_days:
+        return None
+    both_days = {d for d in on_days if sides_of[d].get("single_stock_bar") == "on"}
+    out = Overlap()
+    out.both.days, out.alone.days = len(both_days), len(on_days - both_days)
+    lead = out.leaders
+    names: set[str] = set()
+    held_names: set[str] = set()
+    for d in sorted(on_days):
+        todays = leaders_of.get(d)
+        if todays is None:
+            continue
+        lead.days += 1
+        lead.listed += len(todays)
+        names.update(todays)
+        held = held_for(d) if held_for is not None else None
+        if held is not None:
+            lead.held_known += len(todays)
+            mine = [s for s in todays if s in held]
+            lead.held += len(mine)
+            held_names.update(mine)
+    lead.names, lead.held_names = len(names), len(held_names)
+    for e in rows:
+        kind, d = e.get("event"), _day(e)
+        if d not in on_days:
+            continue
+        todays = set(leaders_of.get(d) or ())
+        if kind == "plan_pass":
+            hits = sum(1 for item in e.get("watchlist") or [] if str(item.get("symbol", "")).upper() in todays)
+            lead.proposed += hits
+            if d in both_days:
+                out.proposed_both += hits
+        elif kind == "trigger_armed":
+            t = e.get("trigger") if isinstance(e.get("trigger"), dict) else {}
+            if str(t.get("symbol", "")).upper() in todays:
+                lead.armed += 1
+                out.armed_both += d in both_days
+        elif kind == "trigger_refused":
+            item = e.get("item") if isinstance(e.get("item"), dict) else {}
+            if str(item.get("symbol", "")).upper() not in todays:
+                continue
+            reason = str(e.get("reason") or "")
+            if reason.startswith(BAR_REFUSAL):
+                lead.by_bar += 1
+                out.by_bar_both += d in both_days
+            elif LIMIT_USED in reason:
+                lead.by_limit += 1
+            elif NO_JUSTIFICATION in reason:
+                lead.no_reason += 1
+            else:
+                lead.other += 1
+        elif kind == "position_opened":
+            sides = e.get("arms") if isinstance(e.get("arms"), dict) else {}
+            if sides.get("rules_first") != "on":
+                continue
+            g = out.both if sides.get("single_stock_bar") == "on" else out.alone
+            g.opened += 1
+            pid = e.get("pid")
+            if pid in results:
+                g.closed += 1
+                if results[pid] is not None:
+                    g.values.append(float(results[pid]))
+    for g in (out.both, out.alone):
+        if g.values:
+            g.measured, g.mean_r = len(g.values), sum(g.values) / len(g.values)
+    return out
+
+
+# -- words -----------------------------------------------------------------------------------------
 
 def _cents(r: Optional[float]) -> str:
     if r is None:
@@ -109,7 +279,72 @@ def _cents(r: Optional[float]) -> str:
     return ("earned " if r >= 0 else "lost ") + amount + " per $1 risked"
 
 
-def words(name: str, sides: Mapping[str, Side]) -> str:
+def _amount(r: float) -> str:
+    c = round(abs(r) * 100)
+    return f"${c / 100:.2f}" if c >= 100 else f"{c}¢"
+
+
+def _signed(r: float) -> str:
+    return ("+" if r >= 0 else "−") + _amount(r)
+
+
+def _n(count: int, word: str) -> str:
+    return f"{count} {word}{'s' if count != 1 else ''}"
+
+
+def reading(sides: Mapping[str, Side]) -> str:
+    """How far the test may be read (human ruling 2026-12-21, night): the gap
+    with its 95% range, a first look from 20 closed trades a side, and no
+    arm adopted or retired before 60 sessions."""
+    on, off = sides["on"], sides["off"]
+    found = gap(on.values, off.values)
+    if found is None:
+        text = " Too few closed trades for a 95% range yet (two a side needed)."
+    else:
+        diff, low, high = found
+        text = (f" The gap is {_amount(diff)} per $1 risked in favour of the days "
+                f"{'with' if diff >= 0 else 'without'} the change, with a 95% range from {_signed(low)} to "
+                f"{_signed(high)}" + (", so it could still be luck." if low <= 0 <= high else "."))
+    if min(on.measured, off.measured) < MIN_SIDE:
+        text += f" Under {MIN_SIDE} closed trades a side: too early even for a first look."
+    else:
+        text += f" {MIN_SIDE} closed trades a side is a first look, not a verdict."
+    sessions = on.days + off.days
+    if sessions < MIN_SESSIONS:
+        text += (f" {_n(sessions, 'session')} of {MIN_SESSIONS} so far: nothing is adopted or retired before "
+                 f"{MIN_SESSIONS}.")
+    else:
+        text += f" {MIN_SESSIONS} sessions are in: it is yours to rule on."
+    return text
+
+
+def overlap_words(found: Optional[Overlap]) -> str:
+    """The days with both tests on, apart, and the leader counts, in plain English."""
+    if found is None:
+        return ""
+    both, alone, lead = found.both, found.alone, found.leaders
+    text = (f" It ran on {_n(both.days, 'day')} when the funds-only test was also on and {_n(alone.days, 'day')} "
+            f"when it was not; the two are counted apart, because the funds-only test stands in front of the "
+            f"momentum leaders, which are single companies.")
+    if both.days:
+        text += (f" On the days with both, the AI proposed {_n(found.proposed_both, 'leader idea')}: "
+                 f"{found.by_bar_both} turned away by the funds-only test, {found.armed_both} armed.")
+    for label, g in (("with both", both), ("with rules-first alone", alone)):
+        if g.days:
+            text += (f" Trades from days {label}: {g.closed} closed"
+                     + (f", on average {_cents(g.mean_r)}" if g.measured else "") + ".")
+    if lead.days:
+        text += (f" The limit of one name a day from outside the usual list turned away a second leader "
+                 f"{_n(lead.by_limit, 'time')} in {_n(lead.days, 'day')}.")
+        if lead.held_known:
+            text += (f" Of {_n(lead.held_known, 'leader slot')} listed, {lead.held} were names the momentum "
+                     f"rules' own monthly plan already holds.")
+        else:
+            text += " Whether the momentum rules' own plan holds a leader could not be read."
+    return text
+
+
+def words(name: str, sides: Mapping[str, Side], extra: str = "") -> str:
     """One arm in plain English."""
     on, off = sides["on"], sides["off"]
     label = LABELS.get(name, name.replace("_", " "))
@@ -118,22 +353,27 @@ def words(name: str, sides: Mapping[str, Side]) -> str:
             + (f" and on average {_cents(on.mean_r)}" if on.measured else "")
             + f"; without it, {off.closed} closed" + (f" and on average {_cents(off.mean_r)}" if off.measured else "")
             + ".")
-    if name == "single_stock_bar" and on.days:
-        text += (f" The change turned away {on.refused_by_arm} single-company idea"
-                 f"{'s' if on.refused_by_arm != 1 else ''}.")
+    if name == "single_stock_bar":
+        text += (" On its days an idea in a single company needs a dated reason and high confidence, and almost "
+                 "none qualify, so in practice those days trade funds only.")
+        if on.days:
+            text += (f" It turned away {on.refused_by_arm} single-company idea"
+                     f"{'s' if on.refused_by_arm != 1 else ''}; {on.single_at_bar} of the {on.single_proposed} "
+                     f"proposed on its days were confident enough.")
     if name == "rules_first" and on.days:
         text += (f" The AI proposed {on.refused_by_arm} idea{'s' if on.refused_by_arm != 1 else ''} from outside the "
                  f"rules' list, and each was turned away.")
-    if min(on.measured, off.measured) < MIN_SIDE:
-        text += f" Too few trades to compare yet ({MIN_SIDE} a side needed)."
-    return text
+    if name == "fast_market_call":
+        text += " Its practice runs before the start were permission to test it, not evidence that it works."
+    return text + reading(sides) + extra
 
 
-def lines(found: Mapping[str, Mapping[str, Side]]) -> list[str]:
+def lines(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None) -> list[str]:
     """The scoreboard's block."""
     if not found:
         return []
-    out = ["A/B ARMS (improvement plan, rulings 2026-12-21; each arm its own coin per session day)"]
+    out = ["A/B ARMS (improvement plan, rulings 2026-12-21; each arm its own coin per session day, never re-flipped; "
+           f"{MIN_SIDE} closed trades a side is a first look, no arm adopted or retired before {MIN_SESSIONS} sessions)"]
     for name in sorted(found):
         out.append(f" {name}:")
         for side in SIDES:
@@ -147,15 +387,42 @@ def lines(found: Mapping[str, Mapping[str, Side]]) -> list[str]:
             elif name in REFUSALS and side == "on":
                 row += f"; refused by the arm's rule {s.refused_by_arm}"
             out.append(row)
-        out.append(f"  {words(name, found[name])}")
+        g = gap(found[name]["on"].values, found[name]["off"].values)
+        out.append("  on - off: " + ("n/a (under two closed trades a side)" if g is None
+                                     else f"{g[0]:+.2f}R [95% {g[1]:+.2f}, {g[2]:+.2f}]"))
+        if name == "rules_first" and both is not None:
+            lead = both.leaders
+            for label, grp in (("with the single-stock bar also on", both.both), ("rules-first alone", both.alone)):
+                mean = "n/a" if grp.mean_r is None else f"{grp.mean_r:+.2f}R"
+                out.append(f"  days {label}: {grp.days} days, {grp.opened} opened, {grp.closed} closed, mean {mean}")
+            out.append(f"  leaders on the both-on days: proposed {both.proposed_both}, refused by the bar "
+                       f"{both.by_bar_both}, armed {both.armed_both}")
+            out.append(f"  leaders, all rules-first days ({lead.days} logged): {lead.listed} slots, {lead.names} names; "
+                       f"proposed {lead.proposed}, armed {lead.armed}, refused by the bar {lead.by_bar}, by the "
+                       f"one-outside-name limit {lead.by_limit}, no justification {lead.no_reason}, other {lead.other}; "
+                       f"in the momentum sleeve's monthly plan {lead.held} of {lead.held_known} slots "
+                       f"({lead.held_names} names)")
+        out.append(f"  {words(name, found[name], overlap_words(both) if name == 'rules_first' else '')}")
     return out
 
 
-def card_line(found: Mapping[str, Mapping[str, Side]]) -> str:
-    return " ".join(words(name, found[name]) for name in sorted(found))
+def card_line(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None) -> str:
+    return " ".join(words(name, found[name], overlap_words(both) if name == "rules_first" else "")
+                    for name in sorted(found))
 
 
-def as_dicts(found: Mapping[str, Mapping[str, Side]]) -> list[dict]:
+def as_dicts(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None) -> list[dict]:
     """For the dashboard's feed: one row an arm, its plain sentence and both sides."""
-    return [{"name": name, "label": LABELS.get(name, name.replace("_", " ")), "words": words(name, found[name]),
-             "sides": {side: dict(found[name][side].__dict__) for side in SIDES}} for name in sorted(found)]
+    out = []
+    for name in sorted(found):
+        g = gap(found[name]["on"].values, found[name]["off"].values)
+        row = {"name": name, "label": LABELS.get(name, name.replace("_", " ")),
+               "words": words(name, found[name], overlap_words(both) if name == "rules_first" else ""),
+               "sides": {side: dict(found[name][side].__dict__) for side in SIDES},
+               "gap": None if g is None else {"diff": g[0], "low": g[1], "high": g[2]}}
+        if name == "rules_first" and both is not None:
+            row["overlap"] = {"both": dict(both.both.__dict__), "alone": dict(both.alone.__dict__),
+                              "proposed_both": both.proposed_both, "by_bar_both": both.by_bar_both,
+                              "armed_both": both.armed_both, "leaders": dict(both.leaders.__dict__)}
+        out.append(row)
+    return out

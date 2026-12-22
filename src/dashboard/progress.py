@@ -247,6 +247,11 @@ def arms_cards(feed: dict) -> list[str]:
         label = str(arm.get("label") or "").strip()
         title = (label[:1].upper() + label[1:]) if label else "A test"
         out.append(_hc("flat", title, (rest or head)))
+    # the single-company ideas the funds-only test turned away, followed on paper (human ruling
+    # 2026-12-21, night): by conviction, the board's own plain sentence
+    paper = str((feed.get("bar_shadow") or {}).get("words") or "")
+    if paper:
+        out.append(_hc("flat", "Funds only (in practice): the ideas turned away, on paper", paper))
     return out
 
 

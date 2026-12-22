@@ -229,9 +229,14 @@ def test_the_report_counts_each_side_and_says_it_in_plain_words():
     assert (off.days, off.opened, off.closed, off.mean_r, off.refused_by_arm) == (1, 1, 1, -1.0, 0)
     assert (on.single_proposed, on.single_at_bar, off.single_proposed, off.single_at_bar) == (4, 2, 2, 1)
     text = arms_report.words("single_stock_bar", found["single_stock_bar"])
-    assert text.startswith("Test, single stocks need more conviction: 2 days with the change and 1 without.")
+    assert text.startswith("Test, funds only (in practice): 2 days with the change and 1 without.")
     assert "earned 50¢ per $1 risked" in text and "lost $1.00 per $1 risked" in text
-    assert "turned away 2 single-company ideas" in text and "Too few trades to compare yet (20 a side needed)." in text
+    assert "turned away 2 single-company ideas; 2 of the 4 proposed on its days were confident enough" in text
+    assert "in practice those days trade funds only" in text
+    # human ruling 2026-12-21, night: the 95% range always, a first look at 20 a side, nothing before 60 sessions
+    assert "Too few closed trades for a 95% range yet (two a side needed)." in text
+    assert "Under 20 closed trades a side: too early even for a first look." in text
+    assert "3 sessions of 60 so far: nothing is adopted or retired before 60." in text
     assert plain.code_speak(text) == []
     block = arms_report.lines(found)
     assert block[0].startswith("A/B ARMS") and any("refused by the bar 2" in line for line in block)
@@ -246,7 +251,7 @@ def test_progress_shows_each_test_in_plain_words_on_the_ai_trader_only():
 
     found = arms_report.report(_events(), {"p22": 0.5, "p23": -1.0}, funds={"SPY", "QQQ"})
     (card,) = progress.arms_cards({"arms": arms_report.as_dicts(found)})
-    assert "Single stocks need more conviction" in card and "2 days with the change and 1 without" in card
+    assert "Funds only (in practice)" in card and "2 days with the change and 1 without" in card
     assert plain.code_speak(card) == []
     assert progress.arms_cards({}) == []
 
@@ -285,3 +290,140 @@ def test_only_the_friday_board_reads_the_arms_report_and_the_coin_reads_no_resul
     # the coin and the ledger fields are stdlib only: nothing of results can reach a prompt through them
     assert not {m for m in imports(src / "lab" / "arms.py")
                 if m.split(".")[0] in ("lab", "execution", "learning", "orchestrator", "research", "dashboard")}
+
+
+# -- how the tests are read (human rulings 2026-12-21, night) ------------------------------------
+
+def test_the_gap_always_carries_its_95_range_and_20_a_side_is_a_first_look_never_a_verdict():
+    from dashboard import plain
+    from lab import arms_report
+
+    def side(values, days):
+        s = arms_report.Side(days=days, closed=len(values), values=list(values))
+        arms_report._settle(s)
+        return s
+    assert arms_report.gap([0.5], [0.1, 0.2]) is None and arms_report.gap([], []) is None
+    few = {"on": side([0.5, -1.0, 0.25], 4), "off": side([-1.0, -0.5, 0.75], 5)}
+    diff, low, high = arms_report.gap(few["on"].values, few["off"].values)
+    assert low <= diff <= high and arms_report.gap(few["on"].values, few["off"].values) == (diff, low, high)
+    text = arms_report.reading(few)
+    assert "with a 95% range from" in text and "so it could still be luck" in text
+    assert "Under 20 closed trades a side: too early even for a first look." in text
+    assert "9 sessions of 60 so far: nothing is adopted or retired before 60." in text
+    # 20 a side: a first look, and still nothing adopted or retired before 60 sessions
+    many = {"on": side([1.0, 0.8, 1.2, 0.9] * 5, 22), "off": side([-1.0, -0.8, -0.6, -0.9] * 5, 21)}
+    text = arms_report.reading(many)
+    assert "in favour of the days with the change" in text and "could still be luck" not in text
+    assert "20 closed trades a side is a first look, not a verdict." in text
+    assert "43 sessions of 60 so far: nothing is adopted or retired before 60." in text
+    done = {"on": side([1.0, 0.8] * 10, 31), "off": side([-1.0, 0.9] * 10, 30)}
+    assert "60 sessions are in: it is yours to rule on." in arms_report.reading(done)
+    assert "in favour of the days without the change" in arms_report.reading({"on": many["off"], "off": many["on"]})
+    # the faster market call's replays were permission to test, never evidence
+    fast = arms_report.words("fast_market_call", few)
+    assert "permission to test it, not evidence that it works" in fast
+    for name in arms.NAMES:
+        assert plain.code_speak(arms_report.words(name, few)) == [], name
+    (row,) = arms_report.as_dicts({"fast_market_call": few})
+    assert row["gap"] == {"diff": diff, "low": low, "high": high}
+    assert any(line.startswith("  on - off: ") and "[95% " in line for line in arms_report.lines({"rules_first": few}))
+
+
+def _both_events():
+    def at(day, hour=14):
+        return f"2026-12-{day:02d}T{hour}:30:00+00:00"
+    both, alone, off = ({"single_stock_bar": "on", "rules_first": "on"}, {"single_stock_bar": "off", "rules_first": "on"},
+                        {"single_stock_bar": "on", "rules_first": "off"})
+    leaders = ["NVDA", "DELL", "TGT"]
+    rows = [
+        # 12-23: both on. Two leader ideas proposed: one turned away by the bar, one by another rule
+        dict(event="plan_pass", at=at(23), arms=both, leaders=leaders,
+             watchlist=[dict(symbol="NVDA", instrument="stock", confidence=62),
+                        dict(symbol="DELL", instrument="call", confidence=58),
+                        dict(symbol="SPY", instrument="etf", confidence=55)]),
+        dict(event="trigger_refused", at=at(23), arms=both, item=dict(symbol="NVDA"),
+             reason=arms.BAR_REFUSAL + "confidence 62 below 70 for a single company"),
+        dict(event="trigger_refused", at=at(23), arms=both, item=dict(symbol="DELL"),
+             reason="reward:risk 1.50 below 2.0"),
+        dict(event="trigger_armed", at=at(23), arms=both, trigger=dict(symbol="SPY", direction="up")),
+        dict(event="position_opened", at=at(23, 15), pid="b1", arms=both),
+        # 12-28: rules-first alone. One leader armed, a second turned away by the one-outside-name limit,
+        # a third for carrying no justification
+        dict(event="plan_pass", at=at(28), arms=alone, leaders=leaders,
+             watchlist=[dict(symbol="NVDA", instrument="stock", confidence=62),
+                        dict(symbol="DELL", instrument="stock", confidence=60),
+                        dict(symbol="TGT", instrument="stock", confidence=60)]),
+        dict(event="plan_pass", at=at(28, 17), arms=alone, leaders=leaders, watchlist=[]),
+        dict(event="trigger_armed", at=at(28), arms=alone, trigger=dict(symbol="NVDA", direction="up")),
+        dict(event="trigger_refused", at=at(28), arms=alone, item=dict(symbol="DELL"),
+             reason="DELL is outside the universe: today's 1 exception is used"),
+        dict(event="trigger_refused", at=at(28), arms=alone, item=dict(symbol="TGT"),
+             reason="TGT is outside the universe and carries no justification"),
+        dict(event="trigger_refused", at=at(28), arms=alone, item=dict(symbol="XOM"),
+             reason="XOM is outside the universe: today's 1 exception is used"),      # not a leader: not counted
+        dict(event="position_opened", at=at(28, 15), pid="a1", arms=alone),
+        dict(event="position_opened", at=at(28, 16), pid="a2", arms=alone),
+        # 12-24: rules-first off. Nothing of the overlap
+        dict(event="plan_pass", at=at(24), arms=off, watchlist=[dict(symbol="NVDA", instrument="stock")]),
+        dict(event="position_opened", at=at(24, 15), pid="o1", arms=off)]
+    return rows
+
+
+def test_the_days_with_both_tests_on_are_reported_apart_and_the_leaders_are_counted():
+    from dashboard import plain
+    from lab import arms_report
+
+    results = {"b1": 0.5, "a1": -1.0, "a2": 0.25, "o1": 2.0}
+    held = {date(2026, 12, 23): {"TGT", "KO"}, date(2026, 12, 28): {"TGT", "KO"}}
+    found = arms_report.overlap(_both_events(), results, held_for=lambda day: held.get(day))
+    assert (found.both.days, found.both.opened, found.both.closed, found.both.mean_r) == (1, 1, 1, 0.5)
+    assert (found.alone.days, found.alone.opened, found.alone.closed) == (1, 2, 2)
+    assert abs(found.alone.mean_r + 0.375) < 1e-9
+    # on the day with both, the bar stood in front of the leaders
+    assert (found.proposed_both, found.by_bar_both, found.armed_both) == (2, 1, 0)
+    lead = found.leaders
+    assert (lead.days, lead.listed, lead.names, lead.proposed, lead.armed) == (2, 6, 3, 5, 1)
+    assert (lead.by_bar, lead.by_limit, lead.no_reason, lead.other) == (1, 1, 1, 1)
+    assert (lead.held_known, lead.held, lead.held_names) == (6, 2, 1)       # TGT, on each of the two days
+    text = arms_report.overlap_words(found)
+    assert "It ran on 1 day when the funds-only test was also on and 1 day when it was not" in text
+    assert "On the days with both, the AI proposed 2 leader ideas: 1 turned away by the funds-only test, 0 armed." in text
+    assert "Trades from days with both: 1 closed, on average earned 50¢ per $1 risked." in text
+    assert "Trades from days with rules-first alone: 2 closed, on average lost 38¢ per $1 risked." in text
+    assert "turned away a second leader 1 time in 2 days" in text
+    assert "Of 6 leader slots listed, 2 were names the momentum rules' own monthly plan already holds." in text
+    assert plain.code_speak(text) == []
+    sides = arms_report.report(_both_events(), results)
+    block = arms_report.lines(sides, found)
+    assert any("days with the single-stock bar also on: 1 days, 1 opened, 1 closed, mean +0.50R" in x for x in block)
+    assert any("by the one-outside-name limit 1" in x and "in the momentum sleeve's monthly plan 2 of 6" in x
+               for x in block)
+    rows = {r["name"]: r for r in arms_report.as_dicts(sides, found)}
+    assert rows["rules_first"]["overlap"]["leaders"]["by_limit"] == 1 and "overlap" not in rows["single_stock_bar"]
+    assert rows["rules_first"]["words"].endswith(text)
+    assert text not in rows["single_stock_bar"]["words"]
+    assert text in arms_report.card_line(sides, found)
+    # the monthly plan unreadable: said, never a guess
+    blind = arms_report.overlap(_both_events(), results, held_for=lambda day: None)
+    assert blind.leaders.held_known == 0 and "could not be read" in arms_report.overlap_words(blind)
+    # before rules-first has had a day: nothing
+    assert arms_report.overlap([e for e in _both_events() if (e.get("arms") or {}).get("rules_first") != "on"],
+                               results) is None
+    assert arms_report.overlap_words(None) == ""
+
+
+def test_the_runner_reads_the_months_plan_as_a_file_and_never_guesses(tmp_path, monkeypatch):
+    import json
+
+    import datasafety
+    from lab import scoreboard_run
+
+    (tmp_path / "momentum").mkdir()
+    (tmp_path / "momentum" / "plan-2026-12.json").write_text(
+        json.dumps({"targets": [{"symbol": "tgt"}, {"symbol": "KO"}]}), encoding="utf-8")
+    monkeypatch.setattr(datasafety, "production_data_dir", lambda: tmp_path)
+    held = scoreboard_run._plan_holder()
+    assert held(date(2026, 12, 23)) == {"TGT", "KO"} and held(date(2026, 12, 31)) == {"TGT", "KO"}
+    assert held(date(2027, 1, 4)) is None                                    # no plan for the month: unknown
+    monkeypatch.setattr(datasafety, "production_data_dir", lambda: None)
+    assert scoreboard_run._plan_holder()(date(2026, 12, 23)) is None

@@ -60,16 +60,32 @@ def test_each_ab_arm_side_is_its_own_strategy():
     assert names == ["AI trader", "Live account", "AI trader, past cases shown", "AI trader, single-stock bar on"]
 
 
-def test_the_card_line_and_the_inbox_show_only_what_is_flagged_never_in_the_red_count():
+def test_the_card_line_and_the_inbox_show_only_what_is_flagged_and_only_shrink_or_retire_is_red():
     good = [1.0, 0.6, -0.5, 1.2, -0.4] * 8
     flagged = decay.trade_check("AI trader", _trades(good, 0) + _trades([-1.0] * 20, 70), SESSIONS[:90])
     fine = decay.trade_check("Live account", _trades(good * 2, 0), SESSIONS[:80])
     assert decay.card_line([flagged, fine]) == "AI trader: retire"
     assert decay.card_line([fine]).startswith("every strategy inside its normal range (1 checked")
     feed = {"decay": [decay.as_dict(flagged), decay.as_dict(fine)]}
-    html = inbox.strategy_section(feed)
-    assert "Far worse than usual: AI trader" in html and "Live account" not in html
-    assert plain.code_speak(html) == []
+    # human ruling 2026-12-21, night: "shrink" or "retire" is a red, counted card under "Needs you",
+    # so the grey Strategy check section does not repeat it; "watch" stays grey there, never counted
+    from datetime import datetime, timezone
+    from dashboard import digest as dg
+    now = datetime(2026, 12, 21, 21, 0, tzinfo=timezone.utc)
+    assert inbox.strategy_section(feed) == ""
+    (item,) = dg.status(feed, now).red
+    assert item.count == 1 and not item.key
+    card = inbox.card_for(item, now)
+    assert card.head == "Far worse than usual: AI trader" and card.tone == "bad"
+    assert card.rec.startswith("Retire it, or decide to keep it as it is.") and "We recommend" not in card.what
+    assert plain.code_speak(card.head + " " + card.what + " " + card.rec) == []
+    watch = dict(decay.as_dict(flagged), verdict="watch")
+    assert dg.status({"decay": [watch]}, now).red == []
+    assert "Worth watching: AI trader" in inbox.strategy_section({"decay": [watch]})
+    shrink = dict(decay.as_dict(flagged), verdict="shrink")
+    (item,) = dg.status({"decay": [shrink]}, now).red
+    assert inbox.card_for(item, now).head == "Doing worse than usual: AI trader"
+    assert inbox.card_for(item, now).rec.startswith("Shrink it")
     assert inbox.strategy_section({"decay": [decay.as_dict(fine)]}) == ""
 
 

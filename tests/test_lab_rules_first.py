@@ -346,3 +346,21 @@ def test_the_weekly_report_counts_the_rules_first_refusals_in_plain_words():
     assert fast.startswith("Test, a faster read of the market's direction: 2 days with the change and 0 without.")
     assert plain.code_speak(text) == [] and plain.code_speak(fast) == []
     assert any("refused by the arm's rule 1" in line for line in arms_report.lines(found))
+
+
+def test_a_rules_first_days_plan_pass_logs_its_leaders_and_no_other_day_does(tmp_path):
+    # human ruling 2026-12-21, night, item 2: logged for the weekly report's leader counts; logging only
+    clock = Clock(OPEN - timedelta(minutes=9))
+    eng, trader, _ = _plan_engine(tmp_path / "off", clock)
+    eng.plan_step(clock.now, "premarket")
+    assert "leaders" not in trader.account.ledger.events(["plan_pass"])[-1]
+    eng, trader, _ = _plan_engine(tmp_path / "control", clock, fast_market_call="always")
+    eng._leaders = ["NVDA"]
+    eng.plan_step(clock.now, "premarket")
+    assert "leaders" not in trader.account.ledger.events(["plan_pass"])[-1]      # rules-first not on: as before
+    eng, trader, _ = _plan_engine(tmp_path / "on", clock, rules_first="always")
+    eng._leaders = ["NVDA", "DELL", "NVDA"]
+    eng.plan_step(clock.now, "premarket")
+    assert trader.account.ledger.events(["plan_pass"])[-1]["leaders"] == ["NVDA", "DELL"]
+    from lab.planner_engine import _leader_fields
+    assert _leader_fields(None) == {} and _leader_fields([]) == {"leaders": []}

@@ -32,6 +32,9 @@ NY = ZoneInfo("America/New_York")
 SOURCE = "dashboard feed"
 FEED_NAME = "feed.json"
 ASSET_CACHE = "asset_names.json"
+#: the paper grades of the single-stock bar's turned-away ideas, kept so each idea's bars are
+#: fetched at most once a day (human ruling 2026-12-21, night; ``lab.bar_shadow``)
+BAR_SHADOW_CACHE = "bar_shadow.json"
 #: units the health page shows (system units; the user timers are listed whole)
 UNIT_PREFIX = "agentic-"
 #: environment names whose values are secrets: every one is scrubbed from the feed
@@ -121,6 +124,28 @@ def cached_asset_name(directory: Path, lookup: Callable[[str], Optional[str]]) -
     return name
 
 
+def _bar_known(directory: Path) -> dict:
+    """The paper grades kept from earlier runs, by key; empty when there are none."""
+    try:
+        rows = json.loads((directory / BAR_SHADOW_CACHE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(r["key"]): r for r in rows if isinstance(r, dict) and r.get("key")}
+
+
+def _keep_bar_rows(directory: Path, found: dict) -> dict:
+    """Write the graded rows to the feed's own directory and return the
+    section for the feed without them (the page shows the summary)."""
+    rows = found.get("rows")
+    if rows:
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / BAR_SHADOW_CACHE
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rows, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+    return {k: v for k, v in found.items() if k != "rows"}
+
+
 def market_open(now: datetime) -> bool:
     local = now.astimezone(NY)
     return local.weekday() < 5 and (9, 25) <= (local.hour, local.minute) <= (16, 15)
@@ -143,7 +168,9 @@ def board_section(feed: dict, directory: Path) -> Any:
         windows = [("month to date", today.replace(day=1), today),
                    (last_month_end.strftime("%B %Y"), last_month_end.replace(day=1), last_month_end),
                    ("3 months", None, today)]
-        b = scoreboard_run.board(src, chase=False)
+        b = scoreboard_run.board(src, chase=False, bar_known=_bar_known(directory))
+        # the single-stock bar's turned-away ideas on paper (human ruling 2026-12-21, night): report only
+        feed["bar_shadow"] = _keep_bar_rows(directory, src.extra.get("bar_shadow") or {})
         # per $1 risked by holding period, and slippage (human request 2026-12-21, item 5)
         feed["attribution"] = src.extra.get("attribution") or {}
         # the strategy decay alarm (human request 2026-12-21, item 8): report only

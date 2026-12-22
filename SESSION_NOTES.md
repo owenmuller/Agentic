@@ -4167,6 +4167,108 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-22 (after midnight) — CLOSE-OUT: the balance-sheet backtest's result; the night's rulings built (report only)
+
+Rulings (human, 2026-12-21, night) are recorded in CLAUDE.md § AI Trader Improvement Plan. No risk
+cap, stop, size or live switch changed. No prompt changed, so no golden replay or round trip was owed.
+
+**1. The balance-sheet flag on past years: NO EVIDENCE EITHER WAY. The flag stays log only.**
+One run, as pre-registered in the entry below (committed `4490857`, 23:34 ET, before the run), from a
+frozen copy of the tree (`~/scratch/wip-bt`), unit `balance-bt`. Outputs: `~/agentic-scratch/balance-bt/`
+(`report.json`, `snapshots.json`). `python -m orchestrator balance-backtest`
+(`orchestrator/balance_backtest.py`; read-only, scratch only).
+
+- 83 month ends, 2019-12-31 to 2026-10-30; 41,188 readings: 5,425 flagged, 23,409 clear, 10,252 with
+  a test not run, 2,102 unmeasured; no SEC fetch failed.
+- **PRIMARY (newly flagged, 60 sessions, less the not-flagged of the same snapshot):** n 780 in 77
+  months, mean **+0.71%, 95% −1.52% to +2.64%**; 385 of 780 lagged. The range includes zero.
+- Secondary, never the verdict:
+
+  | Cut | n | Mean | 95% range |
+  |---|---|---|---|
+  | 20 sessions | 789 | +0.02% | −1.09% to +1.10% |
+  | Against SPY, 20 sessions | 789 | −0.66% | −1.59% to +0.42% |
+  | Against SPY, 60 sessions | 780 | −0.03% | −2.13% to +2.26% |
+  | Against own sector's not-flagged, 20 | 789 | −0.13% | −0.96% to +0.74% |
+  | Against own sector's not-flagged, 60 | 780 | +0.24% | −1.50% to +2.09% |
+  | AI builders excluded, 20 | 774 | +0.07% | −1.00% to +1.11% |
+  | AI builders excluded, 60 | 765 | +0.80% | −1.39% to +2.69% |
+  | Assets outran revenue, 60 | 373 | +0.65% | −3.29% to +3.79% |
+  | Debt outran revenue, 60 | 491 | +0.94% | −0.93% to +2.65% |
+  | Capital spending surge, 60 | 61 | −3.51% | −7.65% to +0.97% |
+  | Capital spending surge, 20 | 61 | −1.48% | −4.86% to +1.44% |
+  | Standing version, monthly, 20 | 83 months | −0.03% | −0.59% to +0.63% |
+
+- By sector at 60 sessions (against the sector's own not-flagged): business equipment −1.17% (n 206),
+  chemicals −3.22% (25), consumer durables +3.66% (9), consumer non-durables +1.47% (32), energy
+  +1.80% (25), health +3.59% (63; −0.11% to +8.42%), manufacturing −0.72% (81), money +0.54% (118),
+  other +2.95% (108; −0.18% to +5.44%), shops −0.42% (68), telecom −5.98% (9), utilities −2.41% (36).
+  No sector's range is clear of zero.
+- By year at 60 sessions: 2020 +4.41% (+1.75% to +7.23%; n 256), 2021 −2.45%, 2022 +0.17%, 2023
+  −1.71% (−2.99% to −0.27%; n 82), 2024 +5.72%, 2025 −2.23%, 2026 −3.82% (−5.74% to −0.53%; n 80).
+  Three single years clear zero, in both directions; with seven years tested, that is not a finding.
+- Capital spending alone leans negative on 61 cases and its range still includes zero. It is a
+  secondary cut and not a verdict; the forward log keeps measuring it.
+
+**Data quality, with the direction of each bias.**
+- Members: 283 at 2019-12, 405 at 2020-01, 500 from 2020-02 (bars start 2019-12-01, so the first two
+  month ends lack history for some names). Unmeasured share 14% in 2019, 4 to 6% after.
+- 9 cases still pending at 60 sessions; none lacked an entry price; 2 stopped trading inside their
+  60 sessions (last close kept).
+- **Delisted names are mostly missing.** Of 1,109 companies, 30 later stopped trading, all gone by
+  about mid-2022 (6 of the 30 are mis-matched tickers such as COF.PRG and PNC.PRQ: 49 readings, none
+  flagged, negligible). The broker's inactive-asset LIST omits most names delisted after mid-2022,
+  though single lookups and bars exist for some (ATVI, TWTR, VMW, PXD answer; SIVB does not). Of
+  about 85 well-known names acquired or failed in 2020-2026 that I checked by hand, 26 are in the
+  data and about 59 are absent; about 30 of those were of top-500 size: ATVI, TWTR, CTXS, AMTD, VMW,
+  SPLK, SGEN, HZNP, PXD, HES, MRO, DFS, ANSS, JNPR, CTLT, SIVB, FRC, SBNY, INFO, ABMD, NLSN, DRE,
+  CHNG, Y, BKI, WRK, SWN, X, K, KRTX, CERE. The hand check is a sample, not a census.
+  - Direction: the three 2023 bank failures were fast balance-sheet growers, so a missing failure
+    most likely removes a flagged loser; buy-out premiums fall mostly on not-flagged peers, so their
+    absence lowers the comparison group. Both make flagged companies look BETTER than the truth,
+    which works against finding a lag.
+  - Size: three total losses among 780 cases move the mean by about 0.4 points at most, small beside
+    a range about 2 points either side. The reading would not change.
+- **Finnhub fallback** (today's market value carried back; only today's survivors can have one): 244
+  companies, 4,661 readings (about 11%), 88 cases. It tilts membership toward survivors; its
+  direction on the flagged-less-not-flagged difference is unknown.
+- No second run was made: the gap is in the data source, not a defect in the code.
+
+**2. Built for the rulings (report only; nothing decides on any of it).**
+- **Funds only (in practice):** the single-stock bar's label (`arms.LABELS`). `lab/bar_shadow.py`
+  grades every single-company idea the bar turns away, on paper, with its own planned entry, stop,
+  target and horizon, per $1 risked, by conviction (under 60, 60 to 69, 70 and over), always with a
+  95% range. Friday scoreboard and card; Progress. The dashboard feed keeps the graded rows in its own
+  directory (`bar_shadow.json`) and retries an unfinished one at most once a day.
+- **Rules-first:** each plan pass on a rules-first day logs the day's leaders (`leaders`; logging
+  only). The report counts leaders proposed, armed, refused by the bar, refused by the one-outside-name
+  limit, and leader slots already held by the momentum sleeve (the month's plan targets, read at
+  report time).
+- **A/B reading** (`lab/arms_report.py`): every comparison carries its gap and 95% range; "20 a side
+  is a first look, not a verdict"; "N sessions of 60: nothing is adopted or retired before 60"; the
+  overlap days apart; the faster market call's "permission to test, not evidence" sentence.
+- **Decay alarm:** thresholds unchanged. A "shrink" or "retire" recommendation is a red Inbox card
+  and counts in the red number; "watch" stays grey and uncounted (`digest.STRATEGY_RED`).
+- `config/experiments.yaml` (`ai_trader_tests`) and two help texts reworded to match.
+
+**The coins, untouched.** The deployed draw through year-end: 12-23 bar on, rules on, fast off; 12-24
+bar on, rules off, fast on; 12-28 bar on, rules on, fast off; 12-29 all on; 12-30 bar off, rules off,
+fast on; 12-31 bar on, rules off, fast on. Every rules-first day through year-end is also a
+funds-only day, so until January rules-first is measured only together with the bar. A leader refused
+by the bar never reaches the outside-name limit, so the limit's count on those days is a floor.
+
+**Readings of mine, flagged.** The paper grade is an upper bound (the bar taken as the only rule in
+the way; no slot, sector or premium limit; no stop slippage; an option graded on its underlying). One
+idea per name, direction and day; an idea armed later the same day is counted apart. An evening-draft
+scenario is graded only when the open put it on its branch. A "session" for the 60 is a session day
+with a plan pass under the arm. A red strategy card has no Dismiss or Investigate button and clears
+when the check clears. A provisional baseline caps at "watch", so no strategy can reach "shrink" or
+"retire" before its own 60 sessions.
+
+**Checks.** Targeted tests green on the scratch tree; the full suite's count is in the commit
+message. The AI trader reads the leader log at its next start; the web needs the human's root restart
+to show the new Progress and Inbox wording.
+
 ### 2026-12-21 (late night, third) — PRE-REGISTRATION: the balance-sheet flag on past years (human ruling 2026-12-21, night)
 
 Written and committed BEFORE the backtest is run. Analysis only: nothing live changes whatever it

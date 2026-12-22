@@ -462,7 +462,7 @@ def test_a_failed_step_is_a_data_card_never_a_failed_prep(tmp_path, monkeypatch)
 
 #: the only modules that may name the flag: its rules, its files, the prep's wiring, the weekly's text
 ALLOWED = {"momentum/balance.py", "orchestrator/balance_flags.py", "orchestrator/__main__.py",
-           "orchestrator/momentum_report.py"}
+           "orchestrator/momentum_report.py", "orchestrator/balance_backtest.py"}
 
 
 def test_nothing_that_decides_reads_the_flag():

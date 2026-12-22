@@ -88,6 +88,14 @@ def card_for(item: dg.Item, now: datetime) -> Card:
     """The plain card for one red item, by its kind (the key's first part)."""
     kind = item.key.split(":", 1)[0] if item.key else ("kill" if item.href == "/home" else "")
     facts = [f for f in item.facts if isinstance(f, dict)]
+    if facts and facts[0].get("strategy"):
+        # the decay alarm recommending "shrink" or "retire" (human ruling 2026-12-21, night): red and
+        # counted; the decision is the human's, and nothing changes until it is made
+        verdict = str(facts[0].get("verdict"))
+        said = str(facts[0].get("sentence") or "").split(" We recommend:")[0].strip()
+        return Card(f"{STRATEGY_HEAD.get(verdict, 'Worth a look')}: {facts[0]['strategy']}", said,
+                    f"{'Retire' if verdict == 'retire' else 'Shrink'} it, or decide to keep it as it is. "
+                    f"Nothing changes until you decide.", "bad")
     if kind == "kill":
         return _kill(item)
     if kind == "gap":
@@ -222,11 +230,13 @@ STRATEGY_HEAD = {"watch": "Worth watching", "shrink": "Doing worse than usual", 
 def strategy_section(feed: dict) -> str:
     """The strategy decay alarm (human request 2026-12-21, item 8): a strategy
     or A/B arm whose recent stretch fell below its own normal range, with the
-    recommendation. Report only, and never in the red count (my reading: it
-    asks for a decision when you are ready, not an action now)."""
+    recommendation. Report only. A "watch" is a grey card here and is never
+    counted; a "shrink" or "retire" is a red card under "Needs you" and is
+    counted in the red number (human ruling 2026-12-21, night), so it is not
+    repeated here."""
     cards = []
     for c in feed.get("decay") or []:
-        if c.get("verdict") not in STRATEGY_HEAD:
+        if c.get("verdict") not in STRATEGY_HEAD or c.get("verdict") in dg.STRATEGY_RED:
             continue
         cards.append(f'<div class="card ic"><div class="ic-top"><span class="ic-dot"></span>'
                      f'<b>{shell.e(STRATEGY_HEAD[c["verdict"]])}: {shell.e(c.get("name", ""))}</b></div>'

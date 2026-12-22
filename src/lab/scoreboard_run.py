@@ -123,10 +123,100 @@ def inputs(config: Optional[LabConfig] = None, *, asset_name: Optional[Callable[
     return out
 
 
-def board(src: Inputs, *, chase: bool = True):
+def _plan_holder() -> Callable[[date], Optional[set]]:
+    """day -> the names in the momentum sleeve's plan for that month (the
+    main book's ``plan-YYYY-MM.json``, read as a file), None when it cannot be
+    read. For the weekly report's count of momentum leaders the sleeve already
+    holds (human ruling 2026-12-21, night, item 2); my reading: "held" is the
+    month's plan, not the broker's positions. Never an input to the AI
+    trader, which may not see the control's holdings (ruling 2026-10-15)."""
+    main_data = datasafety.production_data_dir()
+    cache: dict[str, Optional[set]] = {}
+
+    def held(day: date) -> Optional[set]:
+        month = f"{day:%Y-%m}"
+        if month not in cache:
+            try:
+                plan = json.loads((main_data / "momentum" / f"plan-{month}.json").read_text(encoding="utf-8"))
+                cache[month] = {str(t.get("symbol", "")).upper() for t in plan.get("targets") or []}
+            except (OSError, ValueError, AttributeError, TypeError):
+                cache[month] = None
+        return cache[month]
+    return held
+
+
+def _bar_shadow(src: Inputs, b: Any, known: Optional[dict]) -> None:
+    """The single-stock bar's turned-away ideas, replayed on one-minute SIP
+    bars (``lab.bar_shadow``). Builds a data client only when an idea is still
+    to grade."""
+    import os
+
+    from lab import bar_shadow
+
+    config = src.config
+    drafts = []
+    for path in sorted(datasafety.lab_production_dir("ai-prep").glob("draft-*.json")):
+        try:
+            drafts.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue                     # the plan-refusal section cards an unreadable draft
+    found = bar_shadow.collect(src.ai_events, drafts)
+    bar_days = any(isinstance(e.get("arms"), dict) and e["arms"].get("single_stock_bar") == "on"
+                   for e in src.ai_events if e.get("event") == "plan_pass")
+    if not found and not bar_days:
+        return
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(bar_shadow.NY).date().isoformat()
+    known = known or {}
+    todo = [k for k in found if not (known.get(k, {}).get("status") in bar_shadow.FINAL
+                                     or known.get(k, {}).get("tried") == today)]
+    if not todo:
+        rows = [dict(known[k]) for k in sorted(found)]
+    else:
+        import httpx
+
+        from execution.market_data import DATA_BASE_URL, AlpacaMinuteBars
+        from lab import review_shadows as shadows
+        from lab.planner_data import PlannerData
+
+        key, secret = os.environ.get("ALPACA_API_KEY", ""), os.environ.get("ALPACA_API_SECRET", "")
+        cal = calendar(key, secret, "scoreboard calendar")
+        client = httpx.Client(base_url=DATA_BASE_URL, timeout=30.0,
+                              headers={"APCA-API-KEY-ID": key, "APCA-API-SECRET-KEY": secret})
+        minute = AlpacaMinuteBars()
+        try:
+            data = PlannerData(client, calendar=cal)
+            sim = shadows.Simulator(lambda symbol, a, z: minute.bars(symbol, a, z, "sip"), cal,
+                                    intraday_close=config.ai_trader.intraday_close,
+                                    horizon_sessions=dict(config.ai_trader.horizon_sessions), now=now,
+                                    report=datahealth.report)
+
+            def session_for(symbol: str, day: date):
+                session = cal.session(day)
+                if session is None or now < session.close + bar_shadow.SIP_DELAY:
+                    return None
+                bars = data.minutes([symbol], session.open, session.close, "sip").get(symbol, [])
+                daily = data.daily([symbol], day).get(symbol, [])
+                return data.session(symbol, day, bars, daily, history_feed="sip",
+                                    or_minutes=config.ai_trader.day_trader.opening_range_minutes)
+
+            rows = bar_shadow.grade(found, session_for=session_for, sim=sim, cfg=config.ai_trader.planner,
+                                    ai=config.ai_trader, now=now, gap_band=config.ai_trader.planner.gap_band,
+                                    known=known, report=datahealth.report)
+        finally:
+            minute.close()
+            client.close()
+    summary = bar_shadow.summary(rows)
+    b.bar_lines, b.bar_card = bar_shadow.lines(summary), bar_shadow.words(summary)
+    src.extra["bar_shadow"] = bar_shadow.as_dict(summary, rows)
+
+
+def board(src: Inputs, *, chase: bool = True, bar_known: Optional[dict] = None):
     """The Friday board from ``src``: the rows, then the sections the
     command adds (the chase shadow when ``chase``, the goals, the live
-    mirror's twins, the planner's refusals)."""
+    mirror's twins, the planner's refusals). ``bar_known``: the paper grades
+    of the single-stock bar's turned-away ideas a caller has kept, by key
+    (the dashboard's feed); None with ``chase`` off leaves that section out."""
     from lab import scoreboard as board_mod
 
     config, today, ai_events = src.config, src.today, src.ai_events
@@ -234,11 +324,23 @@ def board(src: Inputs, *, chase: bool = True):
                 funds=getattr(planner_cfg, "universe_funds", ()) or (),
                 bar=getattr(getattr(getattr(planner_cfg, "arms", None), "single_stock_bar", None),
                             "min_confidence", 70))
-            b.arms_lines, b.arms_card = ab_arms.lines(found), ab_arms.card_line(found)
-            src.extra["arms"] = ab_arms.as_dicts(found)
+            # the days with the single-stock bar and rules-first both on, apart, and the momentum
+            # leaders (human rulings 2026-12-21, night): read at report time, for the human only
+            both = ab_arms.overlap(ai_events, {t.pid: t.r for t in paper}, held_for=_plan_holder())
+            b.arms_lines, b.arms_card = ab_arms.lines(found, both), ab_arms.card_line(found, both)
+            src.extra["arms"] = ab_arms.as_dicts(found, both)
         except Exception as error:  # noqa: BLE001 - a report line; the board still goes
             datahealth.report("lab scoreboard", f"the A/B arms report failed ({type(error).__name__}: {error}); "
                                                 f"the card goes without it")
+    # the single-stock bar's turned-away ideas, graded on paper (human ruling 2026-12-21, night,
+    # item 1): report only. The Friday command grades every idea afresh; the dashboard's feed
+    # passes the rows it has kept, so each idea's bars are fetched at most once a day
+    if (chase or bar_known is not None) and config.ai_trader is not None:
+        try:
+            _bar_shadow(src, b, bar_known)
+        except Exception as error:  # noqa: BLE001 - a report line; the board still goes
+            datahealth.report("lab scoreboard", f"the single-stock bar's paper grades failed "
+                                                f"({type(error).__name__}: {error}); the card goes without them")
     # planner refusals by reason, by week (human ruling 2026-12-08, third, item 3)
     try:
         from lab import plan_refusals

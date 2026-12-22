@@ -340,8 +340,9 @@ HELP: dict[str, str] = {
         "turning to done by itself once the server shows the job finished."),
     "inbox_strategy": (
         "A strategy or test whose last 20 trades (or 30 days) fell below the range its own record makes normal, with "
-        "what we recommend: watch it, shrink it or retire it. Nothing changes until you decide, and it is not counted "
-        "as something that needs you now. Good looks like this section staying empty."),
+        "what we recommend. This section holds the mild ones, worth watching, which are not counted as something "
+        "that needs you; a recommendation to shrink or retire a strategy is a red card under Needs you instead, "
+        "and is counted, and nothing changes until you decide. Good looks like this section staying empty."),
     "inbox_cards": (
         "Each card is one thing that needs you: what happened, what we recommend, and its buttons. Dismiss clears "
         "it for the day; Investigate asks the investigator, whose answer appears on the card. Good looks like an "
@@ -361,8 +362,11 @@ HELP: dict[str, str] = {
         "cents per $1 risked."),
     "progress_arms": (
         "Changes to how the AI trader picks trades, each tried on about half the days, chosen by a coin flip, and "
-        "compared with the days without it. Results are per $1 risked, and nothing is judged before 20 trades on "
-        "each side. Good looks like the days with a change doing clearly better than the days without it."),
+        "compared with the days without it; the test called funds only (in practice) asks so much of an idea in a "
+        "single company that almost none pass, so its days trade funds and the ideas it turns away are followed on "
+        "paper. Results are per $1 risked, always with the range the true gap probably lies in: twenty closed "
+        "trades on each side is a first look, not a verdict, and no change is adopted or retired before 60 trading "
+        "days. Good looks like the days with a change doing clearly better than the days without it."),
     "progress_experiments": (
         "Each running test as a plain question, with a bar showing how close it is to an answer and when you will "
         "be asked to decide. Nothing changes until you decide. Good looks like each one reaching a clear answer."),

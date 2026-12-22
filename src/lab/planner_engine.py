@@ -35,6 +35,18 @@ from lab.planner_prompts import system_prompt, tool, user_prompt
 OPTIONS = ("call", "put")
 
 
+def _leader_fields(found: Optional[list]) -> dict:
+    """The day's momentum leaders on a rules-first day's plan pass (human
+    ruling 2026-12-21, night, item 2): logged for the weekly report, which
+    counts how often the outside-universe limit blocks one and how often the
+    momentum sleeve's plan holds one. Logging only: the names are the
+    shortlist's (scores and flags), which the pass already shows the model.
+    Nothing on any other day, so the rows are as before."""
+    if found is None:
+        return {}
+    return {"leaders": list(dict.fromkeys(c.symbol for c in found if c.kind == "momentum leader"))}
+
+
 def _cases_fields(arm: Optional[str], ids: Optional[list[str]] = None) -> dict:
     """The past-cases A/B on a row (rulings 2026-12-10): nothing while it is
     off, so the rows are as before."""
@@ -188,7 +200,7 @@ class PlannerEngine:
             regime=structured.get("regime"), watchlist=structured.get("watchlist"),
             cancel=structured.get("cancel"), update=structured.get("update"),
             no_trade_reason=structured.get("no_trade_reason"), universe=funds + stocks,
-            **_cases_fields(cases_arm, cases_ids), **ab_arms.fields(sides))
+            **_cases_fields(cases_arm, cases_ids), **ab_arms.fields(sides), **_leader_fields(found))
         if result.structured is None:
             trader._fault(f"plan {label}: the model returned no plan ({result.stop_reason}); nothing armed")
             return
@@ -581,7 +593,7 @@ class PlannerEngine:
             regime=structured.get("regime"), watchlist=items, no_trade_reason=structured.get("no_trade_reason"),
             universe=funds + stocks, draft_for=draft.get("for_session"), live_branches=live,
             branch_sources=sources, branch_unknown=unknown, watch=watch.as_dict(),
-            **_cases_fields(cases_arm, cases_ids), **ab_arms.fields(sides))
+            **_cases_fields(cases_arm, cases_ids), **ab_arms.fields(sides), **_leader_fields(found))
         if result.structured is None:
             trader._fault(f"morning update: the model returned no plan ({result.stop_reason}); "
                           f"the 09:21 plan runs instead")

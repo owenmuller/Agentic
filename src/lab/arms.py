@@ -23,8 +23,10 @@ from typing import Any, Optional
 #: every arm the config may carry, in build order
 NAMES = ("single_stock_bar", "rules_first", "fast_market_call")
 SIDES = ("on", "off")
-#: plain names for the reports (the dashboard's plain-words check reads them)
-LABELS = {"single_stock_bar": "single stocks need more conviction",
+#: plain names for the reports (the dashboard's plain-words check reads them). The single-stock
+#: bar is labelled by what it does in practice (human ruling 2026-12-21, night, item 1): since
+#: 2026-12-03 no single-company idea had reached 70, so its days are close to funds only
+LABELS = {"single_stock_bar": "funds only (in practice)",
           "rules_first": "ideas come from fixed rules and the AI chooses among them",
           "fast_market_call": "a faster read of the market's direction"}
 #: the prefix of a refusal the single-stock bar made (``planner.validate``)

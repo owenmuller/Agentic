@@ -126,6 +126,9 @@ class Board:
     #: the improvement plan's A/B arms by side (human rulings 2026-12-21; ``lab.arms``), set by the command
     arms_lines: list[str] = field(default_factory=list)
     arms_card: str = ""
+    #: the single-stock bar's turned-away ideas on paper (human ruling 2026-12-21, night; ``lab.bar_shadow``)
+    bar_lines: list[str] = field(default_factory=list)
+    bar_card: str = ""
 
 
 def _day(stamp: str) -> date:
@@ -568,6 +571,8 @@ def render(board: Board, as_of: date) -> str:
         lines.extend(board.decay_lines + [""])
     if board.arms_lines:
         lines.extend(board.arms_lines + [""])
+    if board.bar_lines:
+        lines.extend(board.bar_lines + [""])
     if board.goal_lines:
         lines.extend(["GOALS (for the human only; human ruling 2026-12-08)"] + board.goal_lines + [""])
     lines.extend(board.notes)

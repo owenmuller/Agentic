@@ -224,6 +224,10 @@ ACTION_UNIT = "agentic-action@"
 ACTION_STUCK = timedelta(minutes=30)
 
 
+#: the decay alarm's recommendations that count as red (human ruling 2026-12-21, night)
+STRATEGY_RED = ("shrink", "retire")
+
+
 @dataclass(frozen=True)
 class Status:
     red: list[Item]          # what needs the human: kill switches, production #urgent cards, failed units, data gaps
@@ -276,6 +280,14 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
         extra = len(urgent) - URGENT_SHOWN
         red.append(Item(f"{_plural(extra, 'more #urgent card')} in the last 24 hours.", "/health?channel=urgent",
                         extra))
+    # the strategy decay alarm (human ruling 2026-12-21, night): a check is red, and counted, only when
+    # it recommends "shrink" or "retire"; "watch" stays a grey card in the Inbox's Strategy check. No
+    # key: it cannot be dismissed or sent to the investigator, and it clears when the check does
+    for c in feed.get("decay") or []:
+        if isinstance(c, dict) and c.get("verdict") in STRATEGY_RED:
+            red.append(Item(str(c.get("sentence") or f"{c.get('name')}: {c.get('verdict')}"), "/inbox",
+                            facts=({"strategy": str(c.get("name") or ""), "verdict": c.get("verdict"),
+                                    "sentence": str(c.get("sentence") or "")},)))
     gaps: dict[str, list[dict]] = {}
     fixed: dict[str, tuple[list[dict], dict]] = {}
     back = [a for a in production if a.get("resolves")]
