@@ -369,9 +369,10 @@ HELP: dict[str, str] = {
         "Changes to how the AI trader picks trades, each tried on about half the days, chosen by a coin flip, and "
         "compared with the days without it; the test called funds only (in practice) asks so much of an idea in a "
         "single company that almost none pass, so its days trade funds and the ideas it turns away are followed on "
-        "paper. Results are per $1 risked, always with the range the true gap probably lies in: twenty closed "
-        "trades on each side is a first look, not a verdict, and no change is adopted or retired before 60 trading "
-        "days. Good looks like the days with a change doing clearly better than the days without it."),
+        "paper. Until each side has twenty closed trades a card says too early to compare and shows only the "
+        "counts; from then on results are per $1 risked with the range the true gap probably lies in, a first "
+        "look and not a verdict, and no change is adopted or retired before 60 trading days. Good looks like the "
+        "days with a change doing clearly better than the days without it."),
     "progress_experiments": (
         "Each running test as a plain question, with a bar showing how close it is to an answer and when you will "
         "be asked to decide. Nothing changes until you decide. Good looks like each one reaching a clear answer."),

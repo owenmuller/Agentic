@@ -4167,6 +4167,31 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-22 (midday) — nothing compared before 20 closed trades a side; the past-cases threshold is fixed
+
+Rulings (human, 2026-12-22, third). The freeze otherwise stands until the Dec 30 fund-shadow
+result. No prompt, cap, stop, size or live switch changed.
+
+- **Past-cases test: approved as read, and a FIXED threshold, not an estimate.** 60 sessions with
+  past cases and 60 without, plus at least 20 closed trades on each side. Recorded in CLAUDE.md
+  (§ Trade Library item 2; § AI Trader Improvement Plan, "How the tests are read").
+- **Display fault, fixed under the freeze.** On all four A/B tests, until BOTH sides have at least
+  20 closed trades, no 95% range and no average difference is printed: only "too early to compare"
+  with each side's sessions and closed trades. This replaces "always show the 95% range" for the
+  period before 20 a side. Origin: the past-cases card printed a range of −50¢ to −29¢ from 2
+  closed trades a side.
+  - Where: `arms_report.comparable` gates the plain sentence (Progress and the Friday card) and the
+    scoreboard block (`on - off: too early to compare`). The Experiments card and the "?" text say
+    the same.
+  - Kept, unshown: every trade's result in the ledger; each side's averages, the gap and its range
+    in the feed's row (`sides`, `gap`, with `comparable: false`).
+  - My readings, flagged for the human: each side's own average and win count are hidden too (two
+    averages side by side are a difference by eye); the 20 counts closed trades whose risk could be
+    measured; on rules-first, the two groups of days (with the funds-only test also on, and
+    without) show no averages until each has 20 closed trades.
+  - Not touched: the fund shadow's own gap and range (Dec 30), the paper grades of refused ideas,
+    the decay alarm. None is one of the four A/B tests.
+
 ### 2026-12-22 (after midnight, third) — the past-cases test's verdict rule; Seen owed a live confirmation; the freeze stands
 
 Rulings (human, 2026-12-22, later). The three readings of the entry below are approved as built.

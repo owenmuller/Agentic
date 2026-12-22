@@ -9,8 +9,14 @@ imports this module (``tests/test_lab_arms.py``).
 Rulings of 2026-12-21, night, on how the tests are read:
   - the coins are never re-flipped or rebalanced;
   - 20 closed trades a side is a FIRST LOOK, not a verdict; no arm is adopted
-    or retired before 60 sessions; the 95% range is always shown (a bootstrap
-    on the gap between the two sides, from two closed trades a side);
+    or retired before 60 sessions; from 20 a side the 95% range is always
+    shown (a bootstrap on the gap between the two sides);
+  - BEFORE 20 closed trades on each side nothing is compared (human ruling
+    2026-12-22, third: a display fault, a range from two trades a side read
+    as tight): no average, no difference and no range is SHOWN, only "too
+    early to compare" with each side's sessions and closed trades
+    (``comparable``). The figures are still computed and carried, unshown, in
+    the feed's row (``sides``, ``gap``); every trade stays in the ledger;
   - the days when the single-stock bar and rules-first are both on are
     reported apart (``overlap``): there the bar stands in front of the
     momentum leaders, which are single companies;
@@ -47,8 +53,9 @@ PAST_CASES = "past_cases"
 OWN_LABELS = {PAST_CASES: "similar past cases shown in the plan"}
 #: tests that need their 60 sessions on EACH side. The past-cases test's rule was written before it
 #: began (docs/design/2026-12-10-library-selfheal-ux.md, 1.5: "A verdict on R needs roughly 60
-#: sessions per arm"), and the ruling keeps a rule written before the start; the 20 closed trades
-#: a side and the 95% range are the bar every test is held to
+#: sessions per arm"), and the ruling keeps a rule written before the start. A FIXED threshold, not
+#: an estimate (human ruling 2026-12-22, third): 60 sessions with past cases and 60 without, plus
+#: the 20 closed trades a side every test is held to
 PER_SIDE = (PAST_CASES,)
 NO_JUSTIFICATION = "carries no justification"
 
@@ -325,27 +332,42 @@ def _n(count: int, word: str) -> str:
     return f"{count} {word}{'s' if count != 1 else ''}"
 
 
+def comparable(sides: Mapping[str, Side]) -> bool:
+    """Both sides have at least 20 closed trades whose risk could be measured
+    (human ruling 2026-12-22, third). Before that NOTHING is compared on any
+    display: no average, no difference, no range."""
+    return min(sides["on"].measured, sides["off"].measured) >= MIN_SIDE
+
+
+def _counts(s: Side) -> str:
+    """One side before it may be compared: its sessions and closed trades, no result."""
+    text = f"{_n(s.days, 'session')} and {_n(s.closed, 'closed trade')}"
+    return text + (f" ({s.measured} with a measurable result)" if s.measured != s.closed else "")
+
+
 def reading(sides: Mapping[str, Side], per_side: bool = False) -> str:
     """How far the test may be read (human rulings 2026-12-21, night, and
-    2026-12-22): the gap with its 95% range, a first look from 20 closed
-    trades a side, and a verdict only with BOTH 60 sessions and 20 closed
-    trades on each side. A session counts when a plan was made that day while
-    the test was running, whichever side the coin fell (``on.days + off.days``:
-    the days a plan pass recorded the arm). ``per_side``: the test needs its
-    60 sessions on EACH side (``PER_SIDE``)."""
+    2026-12-22). Under 20 closed trades on each side: "too early to compare",
+    and no figure. From 20 a side: the gap with its 95% range, a first look.
+    A verdict only with BOTH 60 sessions and 20 closed trades on each side. A
+    session counts when a plan was made that day while the test was running,
+    whichever side the coin fell (``on.days + off.days``: the days a plan pass
+    recorded the arm). ``per_side``: the test needs its 60 sessions on EACH
+    side (``PER_SIDE``)."""
     on, off = sides["on"], sides["off"]
-    found = gap(on.values, off.values)
-    if found is None:
-        text = " Too few closed trades for a 95% range yet (two a side needed)."
-    else:
-        diff, low, high = found
-        text = (f" The gap is {_amount(diff)} per $1 risked in favour of the days "
-                f"{'with' if diff >= 0 else 'without'} the change, with a 95% range from {_signed(low)} to "
-                f"{_signed(high)}" + (", so it could still be luck." if low <= 0 <= high else "."))
-    if min(on.measured, off.measured) < MIN_SIDE:
-        text += f" Under {MIN_SIDE} closed trades a side: too early even for a first look."
-    else:
-        text += f" {MIN_SIDE} closed trades a side is a first look, not a verdict."
+    if not comparable(sides):
+        return (f" Too early to compare: each side needs {MIN_SIDE} closed trades first." + needs(sides, per_side))
+    diff, low, high = gap(on.values, off.values)
+    return (f" The gap is {_amount(diff)} per $1 risked in favour of the days "
+            f"{'with' if diff >= 0 else 'without'} the change, with a 95% range from {_signed(low)} to "
+            f"{_signed(high)}" + (", so it could still be luck." if low <= 0 <= high else ".")
+            + f" {MIN_SIDE} closed trades a side is a first look, not a verdict." + needs(sides, per_side))
+
+
+def needs(sides: Mapping[str, Side], per_side: bool = False) -> str:
+    """What a verdict still needs: sessions and closed trades, counts only."""
+    on, off = sides["on"], sides["off"]
+    text = ""
     if per_side:
         if min(on.days, off.days) < MIN_SESSIONS:
             return text + (f" {_n(on.days, 'session')} with the change and {off.days} without, of the {MIN_SESSIONS} "
@@ -379,10 +401,14 @@ def overlap_words(found: Optional[Overlap]) -> str:
     if both.days:
         text += (f" On the days with both, the AI proposed {_n(found.proposed_both, 'leader idea')}: "
                  f"{found.by_bar_both} turned away by the funds-only test, {found.armed_both} armed.")
+    # the two groups of days are compared like two sides: no average before 20 closed trades in each
+    show = min(both.measured, alone.measured) >= MIN_SIDE
     for label, g in (("with both", both), ("with rules-first alone", alone)):
         if g.days:
             text += (f" Trades from days {label}: {g.closed} closed"
-                     + (f", on average {_cents(g.mean_r)}" if g.measured else "") + ".")
+                     + (f", on average {_cents(g.mean_r)}" if show else "") + ".")
+    if (both.days or alone.days) and not show:
+        text += " Too early to compare the two."
     if lead.days:
         text += (f" The limit of one name a day from outside the usual list turned away a second leader "
                  f"{_n(lead.by_limit, 'time')} in {_n(lead.days, 'day')}.")
@@ -398,11 +424,15 @@ def words(name: str, sides: Mapping[str, Side], extra: str = "") -> str:
     """One arm in plain English."""
     on, off = sides["on"], sides["off"]
     label = label_of(name)
-    text = (f"Test, {label}: {on.days} day{'s' if on.days != 1 else ''} with the change and {off.days} without. "
-            f"With it, {on.closed} trade{'s' if on.closed != 1 else ''} closed"
-            + (f" and on average {_cents(on.mean_r)}" if on.measured else "")
-            + f"; without it, {off.closed} closed" + (f" and on average {_cents(off.mean_r)}" if off.measured else "")
-            + ".")
+    show = comparable(sides)
+    if show:
+        text = (f"Test, {label}: {on.days} day{'s' if on.days != 1 else ''} with the change and {off.days} without. "
+                f"With it, {on.closed} trade{'s' if on.closed != 1 else ''} closed and on average {_cents(on.mean_r)}"
+                f"; without it, {off.closed} closed and on average {_cents(off.mean_r)}.")
+    else:
+        # under 20 closed trades a side: the counts and nothing else (human ruling 2026-12-22, third)
+        text = (f"Test, {label}: Too early to compare. With the change: {_counts(on)}. Without it: {_counts(off)}. "
+                f"Each side needs {MIN_SIDE} closed trades before the two are compared.")
     if name == "single_stock_bar":
         text += (" On its days an idea in a single company needs a dated reason and high confidence, and almost "
                  "none qualify, so in practice those days trade funds only.")
@@ -415,7 +445,8 @@ def words(name: str, sides: Mapping[str, Side], extra: str = "") -> str:
                  f"rules' list, and each was turned away.")
     if name == "fast_market_call":
         text += " Its practice runs before the start were permission to test it, not evidence that it works."
-    return text + reading(sides, name in PER_SIDE) + extra
+    per_side = name in PER_SIDE
+    return text + (reading(sides, per_side) if show else needs(sides, per_side)) + extra
 
 
 def lines(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None) -> list[str]:
@@ -423,14 +454,17 @@ def lines(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = Non
     if not found:
         return []
     out = ["A/B ARMS (improvement plan, rulings 2026-12-21; each arm its own coin per session day, never re-flipped; "
-           f"{MIN_SIDE} closed trades a side is a first look, no arm adopted or retired before {MIN_SESSIONS} sessions)"]
+           f"nothing compared before {MIN_SIDE} closed trades a side, which is a first look; no arm adopted or "
+           f"retired before {MIN_SESSIONS} sessions)"]
     for name in sorted(found):
         out.append(f" {name}:")
+        show = comparable(found[name])
         for side in SIDES:
             s = found[name][side]
             mean = "n/a" if s.mean_r is None else f"{s.mean_r:+.2f}R"
             row = (f"  {side:>3}: {s.days} days, {s.passes} plan passes, {s.armed} armed, {s.opened} opened, "
-                   f"{s.closed} closed, won {s.won}/{s.measured}, mean {mean}")
+                   f"{s.closed} closed" + (f", won {s.won}/{s.measured}, mean {mean}" if show
+                                           else f" ({s.measured} measured)"))
             if name == "single_stock_bar":
                 row += (f"; single-company ideas proposed {s.single_proposed} ({s.single_at_bar} at the bar or over)"
                         + (f", refused by the bar {s.refused_by_arm}" if side == "on" else ""))
@@ -438,13 +472,15 @@ def lines(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = Non
                 row += f"; refused by the arm's rule {s.refused_by_arm}"
             out.append(row)
         g = gap(found[name]["on"].values, found[name]["off"].values)
-        out.append("  on - off: " + ("n/a (under two closed trades a side)" if g is None
-                                     else f"{g[0]:+.2f}R [95% {g[1]:+.2f}, {g[2]:+.2f}]"))
+        out.append("  on - off: " + (f"{g[0]:+.2f}R [95% {g[1]:+.2f}, {g[2]:+.2f}]" if show and g is not None
+                                     else f"too early to compare (under {MIN_SIDE} closed trades a side)"))
         if name == "rules_first" and both is not None:
             lead = both.leaders
+            apart = min(both.both.measured, both.alone.measured) >= MIN_SIDE
             for label, grp in (("with the single-stock bar also on", both.both), ("rules-first alone", both.alone)):
                 mean = "n/a" if grp.mean_r is None else f"{grp.mean_r:+.2f}R"
-                out.append(f"  days {label}: {grp.days} days, {grp.opened} opened, {grp.closed} closed, mean {mean}")
+                out.append(f"  days {label}: {grp.days} days, {grp.opened} opened, {grp.closed} closed"
+                           + (f", mean {mean}" if apart else f" ({grp.measured} measured; too early to compare)"))
             out.append(f"  leaders on the both-on days: proposed {both.proposed_both}, refused by the bar "
                        f"{both.by_bar_both}, armed {both.armed_both}")
             out.append(f"  leaders, all rules-first days ({lead.days} logged): {lead.listed} slots, {lead.names} names; "
@@ -465,14 +501,17 @@ def as_dicts(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = 
              starts: Optional[Mapping[str, Optional[date]]] = None) -> list[dict]:
     """For the dashboard's feed: one row an arm, its plain sentence and both
     sides, and what a verdict needs (the sessions so far, the last one, the
-    arm's start), from which the feed estimates the earliest verdict date."""
+    arm's start), from which the feed estimates the earliest verdict date.
+    ``sides`` and ``gap`` carry the underlying figures whatever the counts
+    (kept, human ruling 2026-12-22, third); ``comparable`` says whether any
+    display may show them."""
     out = []
     for name in sorted(found):
         g = gap(found[name]["on"].values, found[name]["off"].values)
         on, off = found[name]["on"], found[name]["off"]
         start = (starts or {}).get(name)
         per_side = name in PER_SIDE
-        row = {"name": name, "label": label_of(name), "per_side": per_side,
+        row = {"name": name, "label": label_of(name), "per_side": per_side, "comparable": comparable(found[name]),
                "sessions": min(on.days, off.days) if per_side else on.days + off.days,
                "need_sessions": MIN_SESSIONS, "need_side": MIN_SIDE,
                "last_day": max(on.last_day, off.last_day) or None,

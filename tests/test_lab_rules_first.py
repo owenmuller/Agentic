@@ -339,11 +339,13 @@ def test_the_weekly_report_counts_the_rules_first_refusals_in_plain_words():
     assert (on.days, on.refused_by_arm, on.refused_other, off.refused_by_arm, off.refused_other) == (1, 1, 1, 0, 1)
     assert found["fast_market_call"]["on"].refused_by_arm == 0 and found["fast_market_call"]["on"].refused_other == 3
     text = arms_report.words("rules_first", found["rules_first"])
-    assert text.startswith("Test, ideas come from fixed rules and the AI chooses among them: 1 day with the change "
-                           "and 1 without.")
+    # human ruling 2026-12-22, third: under 20 closed trades a side, the counts and no comparison
+    assert text.startswith("Test, ideas come from fixed rules and the AI chooses among them: Too early to compare. "
+                           "With the change: 1 session and 1 closed trade. Without it: 1 session and 1 closed trade.")
     assert "The AI proposed 1 idea from outside the rules' list, and each was turned away." in text
     fast = arms_report.words("fast_market_call", found["fast_market_call"])
-    assert fast.startswith("Test, a faster read of the market's direction: 2 days with the change and 0 without.")
+    assert fast.startswith("Test, a faster read of the market's direction: Too early to compare. With the change: "
+                           "2 sessions and 2 closed trades. Without it: 0 sessions and 0 closed trades.")
     assert plain.code_speak(text) == [] and plain.code_speak(fast) == []
     assert any("refused by the arm's rule 1" in line for line in arms_report.lines(found))
 

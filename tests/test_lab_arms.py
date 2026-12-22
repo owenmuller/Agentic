@@ -229,20 +229,24 @@ def test_the_report_counts_each_side_and_says_it_in_plain_words():
     assert (off.days, off.opened, off.closed, off.mean_r, off.refused_by_arm) == (1, 1, 1, -1.0, 0)
     assert (on.single_proposed, on.single_at_bar, off.single_proposed, off.single_at_bar) == (4, 2, 2, 1)
     text = arms_report.words("single_stock_bar", found["single_stock_bar"])
-    assert text.startswith("Test, funds only (in practice): 2 days with the change and 1 without.")
-    assert "earned 50¢ per $1 risked" in text and "lost $1.00 per $1 risked" in text
+    # human ruling 2026-12-22, third: under 20 closed trades a side, "too early to compare" and the counts only
+    assert text.startswith("Test, funds only (in practice): Too early to compare. With the change: 2 sessions and "
+                           "2 closed trades (1 with a measurable result). Without it: 1 session and 1 closed trade. "
+                           "Each side needs 20 closed trades before the two are compared.")
+    assert not any(word in text for word in ("earned", "lost", "on average", "95%", "gap", "¢"))
     assert "turned away 2 single-company ideas; 2 of the 4 proposed on its days were confident enough" in text
     assert "in practice those days trade funds only" in text
-    # human ruling 2026-12-21, night: the 95% range always, a first look at 20 a side, nothing before 60 sessions
-    assert "Too few closed trades for a 95% range yet (two a side needed)." in text
-    assert "Under 20 closed trades a side: too early even for a first look." in text
     assert "3 sessions of 60 so far: nothing is adopted or retired before 60, and a verdict also needs 20 closed trades on each side." in text
     assert plain.code_speak(text) == []
     block = arms_report.lines(found)
     assert block[0].startswith("A/B ARMS") and any("refused by the bar 2" in line for line in block)
+    assert not any("mean " in line or "won " in line or "[95% " in line for line in block[1:-1])
+    assert "  on - off: too early to compare (under 20 closed trades a side)" in block
     assert arms_report.lines({}) == [] and arms_report.card_line({}) == ""
     (row,) = arms_report.as_dicts(found)
     assert row["name"] == "single_stock_bar" and row["words"] == text and row["sides"]["on"]["days"] == 2
+    # the underlying numbers are kept in the row, unshown
+    assert row["comparable"] is False and row["sides"]["on"]["mean_r"] == 0.5 and row["sides"]["off"]["mean_r"] == -1.0
 
 
 def test_progress_shows_each_test_in_plain_words_on_the_ai_trader_only():
@@ -251,7 +255,8 @@ def test_progress_shows_each_test_in_plain_words_on_the_ai_trader_only():
 
     found = arms_report.report(_events(), {"p22": 0.5, "p23": -1.0}, funds={"SPY", "QQQ"})
     (card,) = progress.arms_cards({"arms": arms_report.as_dicts(found)})
-    assert "Funds only (in practice)" in card and "2 days with the change and 1 without" in card
+    assert "Funds only (in practice)" in card and "Too early to compare. With the change: 2 sessions" in card
+    assert "95%" not in card and "on average" not in card and "¢" not in card
     assert plain.code_speak(card) == []
     assert progress.arms_cards({}) == []
 
@@ -294,8 +299,8 @@ def test_only_the_friday_board_reads_the_arms_report_and_the_coin_reads_no_resul
 
 # -- how the tests are read (human rulings 2026-12-21, night) ------------------------------------
 
-def test_the_gap_always_carries_its_95_range_and_20_a_side_is_a_first_look_never_a_verdict():
-    from dashboard import plain
+def test_nothing_is_compared_before_20_a_side_then_the_gap_carries_its_95_range_as_a_first_look():
+    from dashboard import plain, progress
     from lab import arms_report
 
     def side(values, days):
@@ -306,10 +311,30 @@ def test_the_gap_always_carries_its_95_range_and_20_a_side_is_a_first_look_never
     few = {"on": side([0.5, -1.0, 0.25], 4), "off": side([-1.0, -0.5, 0.75], 5)}
     diff, low, high = arms_report.gap(few["on"].values, few["off"].values)
     assert low <= diff <= high and arms_report.gap(few["on"].values, few["off"].values) == (diff, low, high)
+    # human ruling 2026-12-22, third (a display fault): under 20 closed trades on each side no average, no
+    # difference and no range is shown anywhere, only "too early to compare" with each side's counts
     text = arms_report.reading(few)
-    assert "with a 95% range from" in text and "so it could still be luck" in text
-    assert "Under 20 closed trades a side: too early even for a first look." in text
+    assert text.startswith(" Too early to compare: each side needs 20 closed trades first.")
+    assert "95%" not in text and "gap" not in text and "¢" not in text
     assert "9 sessions of 60 so far: nothing is adopted or retired before 60, and a verdict also needs 20 closed trades on each side." in text
+    # one side at 20 is not enough: BOTH sides need their 20
+    uneven = {"on": side([1.0, 0.8, 1.2, 0.9] * 5, 22), "off": side([-1.0, -0.8, -0.6, -0.9] * 4 + [-1.0] * 3, 21)}
+    assert (uneven["on"].measured, uneven["off"].measured) == (20, 19) and not arms_report.comparable(uneven)
+    for name in (*arms.NAMES, arms_report.PAST_CASES):
+        shown = arms_report.words(name, uneven)
+        assert shown.startswith(f"Test, {arms_report.label_of(name)}: Too early to compare. With the change: "
+                                f"22 sessions and 20 closed trades. Without it: 21 sessions and 19 closed trades."), name
+        assert not any(word in shown for word in ("earned", "lost", "on average", "95%", "The gap", "¢")), name
+        board = arms_report.lines({name: uneven})
+        assert "  on - off: too early to compare (under 20 closed trades a side)" in board, name
+        assert not any("mean " in x or "won " in x or "[95% " in x for x in board[1:-1]), name
+        assert arms_report.card_line({name: uneven}) == shown
+        (row,) = arms_report.as_dicts({name: uneven})
+        # the figures are still carried in the feed's row; Progress shows none of them
+        assert row["comparable"] is False and row["gap"] is not None and row["sides"]["on"]["mean_r"] is not None
+        (card,) = progress.arms_cards({"arms": [row]})
+        assert "Too early to compare" in card and "95%" not in card and "¢" not in card and "on average" not in card
+        assert plain.code_speak(card) == [], name
     # 20 a side: a first look, and still nothing adopted or retired before 60 sessions
     many = {"on": side([1.0, 0.8, 1.2, 0.9] * 5, 22), "off": side([-1.0, -0.8, -0.6, -0.9] * 5, 21)}
     text = arms_report.reading(many)
@@ -330,9 +355,19 @@ def test_the_gap_always_carries_its_95_range_and_20_a_side_is_a_first_look_never
     assert "permission to test it, not evidence that it works" in fast
     for name in arms.NAMES:
         assert plain.code_speak(arms_report.words(name, few)) == [], name
+        assert plain.code_speak(arms_report.words(name, many)) == [], name
     (row,) = arms_report.as_dicts({"fast_market_call": few})
-    assert row["gap"] == {"diff": diff, "low": low, "high": high}
-    assert any(line.startswith("  on - off: ") and "[95% " in line for line in arms_report.lines({"rules_first": few}))
+    assert row["gap"] == {"diff": diff, "low": low, "high": high} and row["comparable"] is False
+    # from 20 a side: the averages, the gap and its range, on the words, the board and the row
+    shown = arms_report.words("rules_first", many)
+    assert shown.startswith("Test, ideas come from fixed rules and the AI chooses among them: 22 days with the change "
+                            "and 21 without. With it, 20 trades closed and on average earned ")
+    assert "; without it, 20 closed and on average lost " in shown
+    assert "with a 95% range from" in shown and "Too early to compare" not in shown
+    board = arms_report.lines({"rules_first": many})
+    assert any(line.startswith("  on - off: ") and "[95% " in line for line in board)
+    assert any("won 20/20, mean +0.9" in line for line in board)
+    assert arms_report.as_dicts({"rules_first": many})[0]["comparable"] is True
 
 
 def _both_events():
@@ -394,14 +429,16 @@ def test_the_days_with_both_tests_on_are_reported_apart_and_the_leaders_are_coun
     text = arms_report.overlap_words(found)
     assert "It ran on 1 day when the funds-only test was also on and 1 day when it was not" in text
     assert "On the days with both, the AI proposed 2 leader ideas: 1 turned away by the funds-only test, 0 armed." in text
-    assert "Trades from days with both: 1 closed, on average earned 50¢ per $1 risked." in text
-    assert "Trades from days with rules-first alone: 2 closed, on average lost 38¢ per $1 risked." in text
+    # human ruling 2026-12-22, third: the two groups of days are not compared before 20 closed trades in each
+    assert "Trades from days with both: 1 closed. Trades from days with rules-first alone: 2 closed. Too early to compare the two." in text
+    assert "on average" not in text and "¢" not in text
     assert "turned away a second leader 1 time in 2 days" in text
     assert "Of 6 leader slots listed, 2 were names the momentum rules' own monthly plan already holds." in text
     assert plain.code_speak(text) == []
     sides = arms_report.report(_both_events(), results)
     block = arms_report.lines(sides, found)
-    assert any("days with the single-stock bar also on: 1 days, 1 opened, 1 closed, mean +0.50R" in x for x in block)
+    assert any("days with the single-stock bar also on: 1 days, 1 opened, 1 closed (1 measured; too early to compare)"
+               in x for x in block)
     assert any("by the one-outside-name limit 1" in x and "in the momentum sleeve's monthly plan 2 of 6" in x
                for x in block)
     rows = {r["name"]: r for r in arms_report.as_dicts(sides, found)}
@@ -484,8 +521,9 @@ def test_a_session_counts_whichever_way_the_coin_fell_and_progress_shows_the_ear
 
 def test_the_past_cases_test_keeps_the_rule_written_before_it_began_sixty_sessions_on_each_side():
     # human ruling 2026-12-22, later: a verdict rule written before a test started is kept. The
-    # past-cases design (2026-12-10, 1.5) says "A verdict on R needs roughly 60 sessions per arm";
-    # the 20 closed trades a side and the 95% range are the bar every test is held to
+    # past-cases design (2026-12-10, 1.5) says "A verdict on R needs roughly 60 sessions per arm".
+    # Ruled a FIXED threshold, not an estimate (2026-12-22, third): 60 sessions with past cases and
+    # 60 without, plus the 20 closed trades a side every test is held to
     from datetime import date
 
     from dashboard import feed as feed_mod, plain, progress
@@ -515,11 +553,12 @@ def test_the_past_cases_test_keeps_the_rule_written_before_it_began_sixty_sessio
     assert (on.days, on.passes, on.armed, on.closed, on.mean_r) == (2, 3, 1, 1, 0.5)
     assert (off.days, off.passes, off.armed, off.closed, off.mean_r) == (1, 1, 1, 1, -1.0)
     text = arms_report.words("past_cases", found["past_cases"])
-    assert text.startswith("Test, similar past cases shown in the plan: 2 days with the change and 1 without.")
+    assert text.startswith("Test, similar past cases shown in the plan: Too early to compare. With the change: "
+                           "2 sessions and 1 closed trade. Without it: 1 session and 1 closed trade.")
     assert ("2 sessions with the change and 1 without, of the 60 each side needs (the rule written before this test "
             "began): nothing is adopted or retired before then, and a verdict also needs 20 closed trades on each "
             "side.") in text
-    assert "Too few closed trades for a 95% range yet" in text and plain.code_speak(text) == []
+    assert "95%" not in text and "on average" not in text and plain.code_speak(text) == []
 
     def side(values, days):
         s = arms_report.Side(days=days, closed=len(values), values=list(values))
