@@ -4167,6 +4167,33 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-28 — catch-up Dec 23-28 (read-only); the ladder's failed run; the restart checklist moved to Sat Jan 2
+
+Read-only catch-up at the human's request, plus one change: the Inbox checklist moved. Nothing else changed.
+
+**Results, Dec 22 close to Dec 24 close (SPY +1.57%):** main book +1.27%, momentum sleeve +1.29%, ladder +2.44%, AI trader +0.57%, live mirror +0.54%. Through the Dec 28 close: AI trader +0.21% (91,862.92, flat), live +0.50% (965.03, all cash), ladder +2.23% (86,732.63). Safety stops at the Dec 28 close: AI trader 3,301 above its trip (88,561.88); live mirror 41.03 above both 12% trips (924.00).
+
+**Trades Dec 23-28:**
+- 12-23 (funds-only on, rules-first on, fast call off, past cases not shown): none. An IWM put never triggered; four fund-put triggers fired (XLF twice, TLT twice) and each was refused at the fire: "no put in the window clears delta, open-interest and spread floors".
+- 12-24, early close (funds-only on, rules-first off, fast call on): QQQ 681.52 -> 680.98, -0.04R; XLI 169.07 -> 169.61, +0.21R; both closed at 12:50 ET by the intraday close (the 15:50 rule moved with the 13:00 close). Live copies -0.05R and +0.21R.
+- 12-28 (funds-only on, rules-first on, fast call off): no entry (XLI, XLY and GLD triggers cancelled by the re-plans). The CRWD call from 12-21 closed at its 5-session horizon: 8.85 -> 6.95 on 2 contracts, -0.21R. The live stock proxy 254.45 -> 259.015, +0.44R.
+
+**A/B arms ran on the expected days.** Sessions and closed trades: funds-only on 3 / 2, off 0 / 0; rules-first on 2 / 0, off 1 / 2; faster market call on 1 / 2, off 2 / 0; past cases shown 3 / 2, not shown 7 / 6.
+
+**Recorded properly:** the three trend books (paths for 12-22, 23, 24; the index book moved half into QQQ at the 12-28 check); the first balance-sheet snapshot, Sat 12-26 09:06 ET (500 read, 0 not fetched, 62 flagged, 46 unmeasured), close to the dry run. The Saturday prep run took 67 minutes (08:00-09:07 ET).
+
+**Early close and holiday:** handled. On 12-25 the AI trader and the mirror logged "no session" and stopped; the Friday weekly, memo, scoreboard and letter went out. Small blemishes, nothing traded: the ladder wrote two snapshots dated the holiday (an extra point in its series); the overreaction screen scanned 12-25 as a session (0 events); the earnings logger ran on stale quotes.
+
+**The ladder's failed run (fault, not fixed: the human asked for read-only).** `agentic-lab-ladder.service` failed at 10:00:08 ET on 12-28, and the same way at 10:00 ET on 12-21: Alpaca answered HTTP 500 to `GET /v2/positions`, `AlpacaAdapter._request` makes one attempt, and `lab tick` lets the exception out, so the unit exits 1 with no card. Not on the fixer's list (a trading unit, by rule). Red on the Inbox as a stopped program; no Discord card. Its own 16:10 run succeeded both days and cleared the failed state. The ladder has no stops and no kill switch; its one check, the -25% alert, is made inside each tick, so only the 10:00 check and snapshot were missed. Both failures were on a Monday at 10:00; Mon 2027-01-04 is the January rebalance day, and a failed 10:00 run would push the rebalance to the next day (the 16:10 run is outside the trading window). Proposed, awaiting the human: retry the tick's two broker reads through the T1 retrier, and card a failed tick red before re-raising.
+
+**Open, not investigated:** since 12-21, 11 of 13 option checks at arming found no contract clearing the selector floors, and on 12-23 all four fund-put fires were refused for it (before 12-21 such refusals came about once a week). The X mirror `trump_mirror_ttox` carded silent for 2 trading days on 12-28.
+
+**The Dec 30 fund-shadow check** is installed and on track (session 18 of 20 on 12-28). A preview run on 12-28: as traded since Oct 13, funds +0.29R over 27, single names -0.20R over 56, gap +0.49 [95% +0.03, +0.97]. **The fund book itself holds only 3 fund ideas:** `fund_shadow.ideas` reads `llm_pass` rows, and the planner (on from 12-03) writes none, so the book is the Dec 2 scans only. Flagged to the human; not changed.
+
+**Not done:** the Dec 26 updates and restart (up since Aug 19; restart pending). The checklist moved to Saturday 2027-01-02 (`config/inbox_checklists.yaml`, id `reboot-2027-01-02`), with a line to start after 06:30 Pacific. Saturday rather than Friday Jan 1 (my choice, the quieter day): on a holiday Friday every weekday timer still fires, and the weekly runs at 17:00. `run-u50056.service` (failed since 12-15) is the leftover of fixer SETUP § 11's expected-to-fail write check; the human clears it with `systemctl reset-failed`.
+
+**Corrected from 12-22:** the agentic account can read the journal lines of units that run as `agentic` (`journalctl -u agentic-lab-ai-trader` and the others); only other users' and the system's lines are hidden.
+
 ### 2026-12-22 (afternoon) — standing rule: no full suite or deploy on the server in trading hours; today's runs checked
 
 Ruling (human, 2026-12-22, fifth). Recorded in CLAUDE.md § Server Work in Trading Hours. Nothing

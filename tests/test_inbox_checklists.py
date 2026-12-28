@@ -12,7 +12,7 @@ from dashboard import checklists, feed as feed_mod, inbox, plain
 from test_inbox import _feed, _Src
 
 BEFORE = datetime(2026, 12, 20, 15, 0, tzinfo=timezone.utc)     # Sunday, the day before it shows
-SHOWING = datetime(2026, 12, 26, 14, 0, tzinfo=timezone.utc)    # Saturday 09:00 ET
+SHOWING = datetime(2027, 1, 2, 14, 0, tzinfo=timezone.utc)      # Saturday 09:00 ET, the planned day
 
 
 def _real() -> list[dict]:
@@ -28,7 +28,7 @@ PENDING = {"reboot_required": True, "booted_at": "2026-08-19T17:42:00+00:00"}
 
 def test_the_restart_checklist_reads_plainly_and_keeps_its_commands_under_details():
     [restart] = _real()
-    assert len(restart["steps"]) == 8 and restart["day"] == "2026-12-26"
+    assert len(restart["steps"]) == 8 and restart["day"] == "2027-01-02"
     html = checklists.card_html(restart, None, SHOWING)
     assert plain.code_speak(html) == [], plain.code_speak(html)
     assert html.count('type="checkbox"') == 8 and "<form" not in html
@@ -43,20 +43,20 @@ def test_it_shows_from_its_first_day_until_done_then_two_days_more():
     assert done is None
     later = SHOWING + timedelta(days=5)                         # not done yet: it stays after the day
     assert len(checklists.shown(_feed_with(PENDING, later), later)) == 1
-    restarted = {"reboot_required": False, "booted_at": "2026-12-26T15:10:00+00:00"}
+    restarted = {"reboot_required": False, "booted_at": "2027-01-02T15:10:00+00:00"}
     [(restart, done)] = checklists.shown(_feed_with(restarted, SHOWING + timedelta(hours=3)),
                                          SHOWING + timedelta(hours=3))
     assert done is not None
     html = checklists.card_html(restart, done, SHOWING + timedelta(hours=3))
     assert "Done:" in html and "no update is waiting" in html and plain.code_speak(html) == []
-    gone = datetime(2026, 12, 29, 16, 0, tzinfo=timezone.utc)
+    gone = datetime(2027, 1, 5, 16, 0, tzinfo=timezone.utc)
     assert checklists.shown(_feed_with(restarted, gone), gone) == []
 
 
 def test_a_restart_before_the_day_or_a_pending_flag_is_not_done():
     [restart] = _real()
-    assert checklists.done_at(restart, {"reboot_required": False, "booted_at": "2026-12-24T12:00:00+00:00"}) is None
-    assert checklists.done_at(restart, {"reboot_required": True, "booted_at": "2026-12-26T15:00:00+00:00"}) is None
+    assert checklists.done_at(restart, {"reboot_required": False, "booted_at": "2027-01-01T12:00:00+00:00"}) is None
+    assert checklists.done_at(restart, {"reboot_required": True, "booted_at": "2027-01-02T15:00:00+00:00"}) is None
     assert checklists.done_at(restart, {"reboot_required": False, "booted_at": None}) is None
 
 

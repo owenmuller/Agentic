@@ -11,13 +11,14 @@
 #   steps    each: `do` (plain words, shown), and optionally `command` and
 #            `expect` (shown under Details: they are for the laptop)
 
-- id: reboot-2026-12-26
-  title: "Saturday Dec 26: server updates and restart"
+- id: reboot-2027-01-02
+  title: "Saturday Jan 2: server updates and restart"
   from: 2026-12-21
-  day: 2026-12-26
+  day: 2027-01-02
   done: reboot
   about: >-
-    About 30 minutes. Markets are shut, and nothing trades again until Monday
+    About 30 minutes. Start after 6:30 AM Pacific, once the Saturday morning job
+    has finished. Markets are shut, and nothing trades again until Monday
     morning. Run the commands from the laptop; tick each step here as you go
     (the ticks are not saved if the page reloads).
   steps:
