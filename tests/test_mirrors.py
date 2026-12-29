@@ -416,6 +416,52 @@ def test_an_empty_log_measures_no_silence(tmp_path, signals_config):
     assert mirror_silence(log, signals_config, NOW) == []
 
 
+def test_a_holiday_is_not_a_day_of_silence():
+    """Human ruling 2026-12-29. Monday 2026-12-28, 09:22 ET, before the first
+    poll: the last delivery was Thursday Dec 24 and Friday Dec 25 was closed.
+    Counting weekdays read 2 trading days and sent a false "silent" card (the
+    same on 2026-11-27, after Thanksgiving)."""
+    from datetime import date
+
+    from execution.market_calendar import MarketCalendar
+    from orchestrator import ops
+
+    rows = [{"date": f"2026-12-{d:02d}", "open": "09:30", "close": "16:00"}
+            for d in (21, 22, 23, 28, 29, 30, 31)] + [{"date": "2026-12-24", "open": "09:30", "close": "13:00"}]
+    monday = datetime(2026, 12, 28, 14, 22, tzinfo=timezone.utc)
+    assert ops._trading_days_between(date(2026, 12, 24), date(2026, 12, 28)) == 2     # weekdays: the old count
+    ops.install_calendar(MarketCalendar(lambda start, end: rows, lambda: monday))
+    try:
+        assert ops._trading_days_between(date(2026, 12, 24), date(2026, 12, 28)) == 1
+        # a real silence still counts: nothing on Monday, asked on Tuesday
+        assert ops._trading_days_between(date(2026, 12, 24), date(2026, 12, 29)) == 2
+        assert ops._trading_days_between(date(2026, 12, 28), date(2026, 12, 28)) == 0
+    finally:
+        ops.install_calendar(None)
+    # a calendar that cannot be read counts weekdays, as before
+    ops.install_calendar(MarketCalendar(lambda start, end: [], lambda: monday))
+    try:
+        assert ops._trading_days_between(date(2026, 12, 24), date(2026, 12, 28)) == 2
+    finally:
+        ops.install_calendar(None)
+
+
+def test_the_silence_check_reads_the_installed_calendar(tmp_path, signals_config):
+    """NOW is Monday Aug 17 and the delivery was Thursday Aug 13: two weekdays.
+    With Friday Aug 14 a closure, it is one trading day and no alarm."""
+    from execution.market_calendar import MarketCalendar
+    from orchestrator import ops
+
+    log = silence_fixture(tmp_path, signals_config, delivered_days_ago=4)
+    assert [m for m in mirror_silence(log, signals_config, NOW) if "trump_mirror_ttox" in m]
+    rows = [{"date": f"2026-08-{d:02d}", "open": "09:30", "close": "16:00"} for d in (10, 11, 12, 13, 17, 18)]
+    ops.install_calendar(MarketCalendar(lambda start, end: rows, lambda: NOW))
+    try:
+        assert [m for m in mirror_silence(log, signals_config, NOW) if "trump_mirror_ttox" in m] == []
+    finally:
+        ops.install_calendar(None)
+
+
 # ================================================================================
 # Content-key normalisation
 # ================================================================================
@@ -435,6 +481,59 @@ def test_genuinely_different_posts_keep_different_keys():
     assert mirror_content_key(ORIGINAL_TEXT) != mirror_content_key(
         "A 10% tariff on all foreign steel."
     )
+
+
+# ================================================================================
+# Relays with no text of their own (human ruling 2026-12-29)
+# ================================================================================
+
+#: @TrumpTruthOnX as it relays today: the stamp, then a run of zero-width characters.
+PAD = "\u200b\u200c\u200d" * 14
+MEDIA = "New media post from Donald J. Trump ( TS: Dec 29 2026, 2:23 PM ET )" + PAD
+MEDIA_EARLIER = "New media post from Donald J. Trump ( TS: Dec 23 2026, 8:20 PM ET )" + PAD
+RETRUTH = "Donald J. Trump ReTruthed his past post ( TS: Dec 28 2026, 7:02 AM ET )" + PAD
+LINK_ONLY = "https://t.co/AbC123 ( TS: Dec 25 2026, 6:01 AM ET )" + PAD
+
+
+def test_a_relay_with_no_text_of_its_own_is_keyed_by_its_post():
+    from signals import mirror_external_id
+    from signals.records import MIRROR_MIN_IDENTITY_WORDS
+
+    assert mirror_content_key(MEDIA) == mirror_content_key(MEDIA_EARLIER)      # the fault: one key for every image
+    assert mirror_external_id(MEDIA, "111") != mirror_external_id(MEDIA_EARLIER, "222")
+    assert mirror_external_id(MEDIA, "111") == f"{mirror_content_key(MEDIA)}:111"
+    assert mirror_external_id(MEDIA, "111") == mirror_external_id(MEDIA, "111")   # a re-poll is the same post
+    for text in (RETRUTH, LINK_ONLY, "( TS: Dec 25 2026, 6:01 AM ET )"):
+        assert mirror_external_id(text, "9").endswith(":9"), text
+    # a post with words of its own keeps the content key, so two mirrors still make one signal
+    assert mirror_external_id(TTOX_FORMAT, "111") == mirror_content_key(TTOX_FORMAT)
+    assert mirror_external_id(TDP_FORMAT, "222") == mirror_content_key(TTOX_FORMAT)
+    nine = " ".join(["word"] * (MIRROR_MIN_IDENTITY_WORDS - 1)) + " (TS: 18 Aug 14:31 ET)"
+    ten = " ".join(["word"] * MIRROR_MIN_IDENTITY_WORDS) + " (TS: 18 Aug 14:31 ET)"
+    assert mirror_external_id(nine, "1").endswith(":1") and ":" not in mirror_external_id(ten, "1")
+
+
+def test_every_image_post_is_recorded_not_dropped_as_already_seen(signals_config):
+    """The fault: the key of "New media post from Donald J. Trump" was first
+    recorded on 2026-08-21, and the queue (seeded from the audit log at every
+    start) silently dropped every later image post as already seen."""
+    seen_in_august = {("trump_posts", mirror_content_key(MEDIA)), ("trump_posts", mirror_content_key(RETRUTH))}
+    scanner, queue = scanner_with(feed(trump_mirror_ttox=[MEDIA, MEDIA_EARLIER, RETRUTH, TTOX_FORMAT]),
+                                  signals_config, queue=SignalQueue(seen=seen_in_august))
+    emitted = scanner.poll(force=True)
+    assert len(emitted) == 4
+    assert [s.external_id for s in emitted[:3]] == [
+        f"{mirror_content_key(MEDIA)}:trump_mirror_ttox-0",
+        f"{mirror_content_key(MEDIA)}:trump_mirror_ttox-1",
+        f"{mirror_content_key(RETRUTH)}:trump_mirror_ttox-2",
+    ]
+    assert all(s.source_id == "trump_posts" and s.metadata["delivered_by"] == "trump_mirror_ttox" for s in emitted)
+    # the same posts polled again are the same posts: nothing is queued twice
+    assert scanner.poll(force=True) == []
+    # and after a restart the audit log's ids seal them
+    restarted, _ = scanner_with(feed(trump_mirror_ttox=[MEDIA, MEDIA_EARLIER, RETRUTH, TTOX_FORMAT]), signals_config,
+                                queue=SignalQueue(seen={("trump_posts", s.external_id) for s in emitted}))
+    assert restarted.poll(force=True) == []
 
 
 # ================================================================================

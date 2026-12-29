@@ -47,6 +47,7 @@ from signals.records import (
     SignalQueue,
     as_data_block,
     mirror_content_key,
+    mirror_external_id,
     signal_id_for,
 )
 from signals.scanners import (
@@ -112,5 +113,6 @@ __all__ = [
     "extract_tickers",
     "is_market_hours",
     "mirror_content_key",
+    "mirror_external_id",
     "signal_id_for",
 ]

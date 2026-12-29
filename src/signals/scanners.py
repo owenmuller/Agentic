@@ -38,7 +38,7 @@ from signals.classification import ClassificationResult, classify_post, extract_
 from signals.config import ClassConfig, SignalsConfig, SourceConfig
 from signals.records import (
     Classification,
-    mirror_content_key,
+    mirror_external_id,
     CredibilityLog,
     CredibilityRecord,
     Priority,
@@ -239,9 +239,11 @@ class Scanner(ABC):
             # credibility, and attribution all key on the source whose words these
             # are. The audit record still knows who delivered them — and the
             # external id becomes a normalised content key, so the same original
-            # post arriving through two mirrors dedups to one signal.
+            # post arriving through two mirrors dedups to one signal. A relay
+            # with almost no text of its own (an image post, a re-post, a bare
+            # link) is keyed by the delivering post too (ruling 2026-12-29).
             attributed = source.mirror_of
-            external = mirror_content_key(item.content)
+            external = mirror_external_id(item.content, item.external_id)
             meta.update(
                 {
                     "delivered_by": source.id,

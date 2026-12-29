@@ -39,6 +39,12 @@ GRADE_SESSIONS = 20
 HISTORY_START = date(2026, 10, 13)
 NAV, RISK, CAP = 100_000.0, 0.02, 0.1875
 FATE = {"taken": 0, "unfilled": 1, "refused": 2, "unplaced": 3}
+#: The fund book is not read below this many scored ideas a side (human ruling
+#: 2026-12-29: "say 'too few to read' for the fund book"). The number is the
+#: project's standing bar for a comparison (20 a side, ruling 2026-12-22): my
+#: reading, the cautious one. A display rule only: every idea is still replayed
+#: and scored, and the counts are printed.
+READ_MIN = 20
 
 
 def _f(value: Any) -> Optional[float]:
@@ -185,11 +191,13 @@ def _drawdown(rows: list[Idea]) -> float:
     return worst
 
 
-def _book(name: str, rows: list[Idea]) -> str:
+def _book(name: str, rows: list[Idea], floor: int = 2) -> str:
+    """``floor``: below this many scored ideas the line gives counts only."""
     done = [g for g in rows if g.r is not None]
     pending = sum(1 for g in rows if g.note == "pending")
-    if len(done) < 2:
-        return f"  {name}: {len(rows)} idea(s), {len(done)} scored, {pending} pending"
+    if len(done) < floor:
+        few = f": too few to read (under {floor} scored)" if floor > 2 else ""
+        return f"  {name}: {len(rows)} idea(s), {len(done)} scored, {pending} pending{few}"
     m, lo, hi = interval([g.r for g in done])
     return (f"  {name}: {len(rows)} idea(s), {len(done)} scored ({pending} pending) - net ${sum(g.pnl for g in done):+,.0f}, "
             f"mean R {m:+.2f} [95% {lo:+.2f}, {hi:+.2f}], mean {statistics.mean(g.ret for g in done):+.2%} a trade, "
@@ -219,8 +227,14 @@ def _range_words(m: float, lo: float, hi: float) -> str:
     return "the range includes zero, so the gap could still be luck"
 
 
-def _split(name_a: str, a: list[float], name_b: str, b: list[float], what: str) -> str:
-    if len(a) < 2 or len(b) < 2:
+def _split(name_a: str, a: list[float], name_b: str, b: list[float], what: str, floor: int = 2,
+           why: str = "") -> str:
+    """``floor``: below this many on either side nothing is compared and no
+    average is printed, only the counts and ``why``."""
+    if len(a) < floor or len(b) < floor:
+        if floor > 2:
+            return (f"{what}: too few to read. {len(a)} {name_a} and {len(b)} {name_b} could be scored; a reading "
+                    f"needs at least {floor} of each.{' ' + why if why else ''}")
         return (f"{what}: too few to compare yet ({len(a)} {name_a}, {len(b)} {name_b}).")
     m, lo, hi = difference(a, b)
     better = "better" if m >= 0 else "worse"
@@ -234,7 +248,10 @@ def plain(events: list[dict], fund: Callable[[str], bool], history: list[Idea]) 
     """The fund-against-single-names split in plain words (human request
     2026-12-21, for the 2026-12-30 grading): as traded since HISTORY_START,
     and the fund book's replayed ideas from FORWARD_START. Figures are per $1
-    risked with a 95% bootstrap range on the difference."""
+    risked with a 95% bootstrap range on the difference.
+
+    The as-traded result and its range lead; the fund book says "too few to
+    read" below READ_MIN scored ideas a side (human ruling 2026-12-29)."""
     rs = traded_rs(events, fund, HISTORY_START)
     lines = ["IN PLAIN WORDS",
              _split("fund trades", rs[True], "single names", rs[False],
@@ -243,9 +260,15 @@ def plain(events: list[dict], fund: Callable[[str], bool], history: list[Idea]) 
                     "single-name ideas",
                     [g.r for g in history if g.day >= FORWARD_START and not g.fund and g.r is not None],
                     f"The fund book, every idea since {FORWARD_START:%b} {FORWARD_START.day} replayed at its own "
-                    "stop and target"),
+                    "stop and target", floor=READ_MIN, why=SCANS_ONLY),
              ""]
     return lines
+
+
+#: Why the fund book stopped growing: ``ideas`` reads the scans' proposals
+#: (``llm_pass`` rows), and the planner (on from 2026-12-03) arms triggers.
+SCANS_ONLY = ("This book counts ideas from the five daily scans only. Since Dec 3 the AI trader plans ahead and arms "
+              "triggers instead, which this book does not count.")
 
 
 def traded_rs(events: list[dict], fund: Callable[[str], bool], since: date) -> dict[bool, list[float]]:
@@ -306,11 +329,12 @@ def report(events: list[dict], sim: Simulator, fund: Callable[[str], bool], as_o
     history = ideas(events, HISTORY_START)
     classify(history, fund)
     score(history, sim)
-    lines = [f"FUND FOCUS - as of {as_of} (human ruling 2026-12-02, C; read-only, software only)",
-             "Ideas replayed at their own stop and target on the underlying (one-minute SIP bars, no stop slippage), "
-             "2% of $100k at risk capped at 18.75% of NAV; options on their underlying, a put's fall as its gain "
-             "(measurement only). R = return / stop distance.", ""]
+    # the as-traded result and its range lead (human ruling 2026-12-29); the method note follows
+    lines = [f"FUND FOCUS - as of {as_of} (human ruling 2026-12-02, C; read-only, software only)"]
     lines += plain(events, fund, history)
+    lines += ["How ideas are replayed: at their own stop and target on the underlying (one-minute SIP bars, no stop "
+              "slippage), 2% of $100k at risk capped at 18.75% of NAV; options on their underlying, a put's fall as "
+              "its gain (measurement only). R = return / stop distance.", ""]
     lines += as_traded(events, fund, HISTORY_START) + [""]
     lines.append(f"IDEAS SINCE {HISTORY_START} (taken or not)")
     funds = [g for g in history if g.fund]
@@ -323,8 +347,9 @@ def report(events: list[dict], sim: Simulator, fund: Callable[[str], bool], as_o
     forward = [g for g in history if g.day >= FORWARD_START and g.fund]
     lines.append(f"THE FUND BOOK - fund ideas from {FORWARD_START}: session {sessions_since_start} of "
                  f"{GRADE_SESSIONS} (graded at {GRADE_SESSIONS})")
-    lines += [_book("fund book", forward),
-              _book("single names over the same days", [g for g in history if g.day >= FORWARD_START and not g.fund])]
+    lines += [_book("fund book", forward, floor=READ_MIN),
+              _book("single names over the same days", [g for g in history if g.day >= FORWARD_START and not g.fund],
+                    floor=READ_MIN)]
     unscored: dict[str, int] = {}
     for g in history:
         if g.r is None:

@@ -4167,7 +4167,77 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
-### 2026-12-28 — catch-up Dec 23-28 (read-only); the ladder's failed run; the restart checklist moved to Sat Jan 2
+### 2026-12-29 — four faults: the ladder's read retry and red card; the Dec 30 card's wording; missing option contracts (read-only); the Trump mirror
+
+Rulings (human, 2026-12-29), recorded in CLAUDE.md: § Paper Lab 2a (the ladder), § AI Trader Improvement Plan "Fund book" (the card), § Paper Lab "Option premium at arming" (the investigation), § Class 1 (the mirror). All work after the close, under the server rule. The freeze stands: these are fault fixes. No risk cap, stop, sizing rule, prompt or live switch changed, and no quality rule was loosened.
+
+**1. Ladder: read retry and a red card.**
+- `lab/broker_reads.py` `RetryingReads`: the five broker reads (account, positions, buying power, clock, one order's status) get up to 3 tries, 1 s and 4 s apart, through T1's `Retrier`. Placing and cancelling an order pass straight through, one call each. Only `lab tick` for the ladder opens its account with it.
+- `cards.ladder_failed_card` to #urgent for a run refused at start, unable to start, crashed, or ended on a fault with no rebalance. `reports.ladder_rebalance_line` words the rebalance's state: did NOT happen and still due; started and did NOT finish; already done; could not be checked, so treat it as NOT done. The crash is re-raised, so the unit still shows failed.
+- Cautious readings (freeze rule, not sent for approval): refusals and fault-only runs are carded too; frozen (operator-halt) runs and dry runs are not; no second timer.
+- Tests: `tests/test_lab_ladder_reads.py` (16).
+- If the Mon Jan 4 10:00 ET run still fails, the card says the rebalance did not happen. It is then made by the next run between 09:45 and 15:30 ET: Tuesday's 10:00 run, or sooner if the human starts the unit by hand inside those hours (a root step).
+
+**The same crash elsewhere: listed, nothing fixed (the ruling's instruction).**
+- **AI trader** (`lab run ai-trader`): ticks and trigger watches are guarded (a failed read is carded and the session goes on; one `ReadTimeout` on 12-03 15:27 ET was handled this way). Unguarded single reads in `lab/__main__.py`: the account read at start (`open_account`); `market_clock()` at start and again at the open; the 15-minute snapshot's `account_snapshot()` inside the session loop and the one at the close; the end-of-day card's. One failure there ends the process with no card; systemd restarts it after 5 minutes, and for those minutes stops and targets are not watched. No such crash in the logs since Nov 1.
+- **Main book** (`orchestrator run`): cash and positions are read once at start (`bootstrap.py`); a failure ends the start and systemd retries after 5 minutes. In-session order polls (pipeline, exits, mechanical, momentum, baseline, sweep, execution test) are guarded. Its log shows `ReadTimeout` on 11-05 and 12-10 and a dropped connection on 11-11; not examined further.
+- **Live mirror:** every tick is guarded and its broker reads have been retried since 11-05. The end-of-session daily card is outside the guard (a lost card, no trading effect).
+- **Reports** (the dashboard feed's positions, the memo, the momentum report's equity): not examined in detail; none trades.
+
+**2. The Dec 30 fund-book card (display only).** `lab/fund_shadow.py`: the IN PLAIN WORDS block sits directly under the title and opens with the as-traded sentence and its range; the method note follows. Below 20 scored ideas a side (`READ_MIN`, my cautious reading) the fund book prints "too few to read", the counts, and that it counts scan ideas only (`llm_pass` rows stop after 12-02; the planner writes `plan_pass`). Preview on the real ledger, 12-29, read-only: fund trades +28¢ per $1 risked over 28, single names −20¢ over 56, gap 49¢, 95% range +4¢ to +95¢; the fund book 3 and 3 scored, "session 19 of 20". Tests: `tests/test_lab_fund_shadow.py` (9).
+
+**3. Missing option contracts: read-only investigation, nothing changed.**
+- **What can be known.** The refusal is one combined message ("no put in the window clears delta, open-interest and spread floors"); no candidate is logged at arming or at the fire. Alpaca serves no past option quotes on this plan (404) and the live feed is "indicative" (the OPRA feed answers 403). So the bid, ask and spread at those moments cannot be recovered. Rebuilt from recorded option trades, day volume, open interest and the listed expiries; deltas are Black-Scholes estimates from last trades.
+- **The 13 checks, 12-21 to 12-28** (ET; "floors" is the combined message):
+
+  | When | Check | Expiries in the window | Result | Most likely cause |
+  |---|---|---|---|---|
+  | 12-21 08:46 | AVGO call, intraday | Dec 21, 23 | floors | pre-open quotes; a contract was bought at the 09:47 fire |
+  | 12-21 08:46 | CRWD call, days | Dec 31 | floors | pre-open quotes; bought at 10:50 |
+  | 12-21 08:46 | AMZN call, days | Dec 28, 30, 31, Jan 4 | floors | pre-open quotes; a contract was picked at 09:52 |
+  | 12-22 08:47 | AMZN call, days | Dec 30, 31, Jan 4 | floors | unknown; never fired |
+  | 12-22 08:47 | APP call, days | Dec 31 | floors | unknown; the fire was refused by the one-bet cap |
+  | 12-22 08:47 | TLT put, intraday | | fits | Dec 23 80 put, $29 |
+  | 12-22 08:47 | META call, days | | fits | Dec 31 725 call, $1,599 |
+  | 12-23 08:46 | IWM put, intraday | Dec 23, 24 | floors | unknown, pre-open (Dec 24 puts near the money: open interest 2,893-21,052, volume 7,105-28,356); never fired |
+  | 12-23 08:46 | XLF put, days | Dec 30, 31, Jan 4, 6 | floors | as the 09:58 fire |
+  | 12-23 12:01 | XLF put, intraday | Dec 23, 24 | floors | as the 13:05 fire |
+  | 12-23 12:01 | TLT put, intraday | Dec 23, 24 | floors | delta band |
+  | 12-23 14:31 | TLT put, intraday | Dec 23, 24 | floors | delta band |
+  | 12-28 08:46 | GLD put, intraday | Dec 28, 29, 30 | floors | unknown, pre-open; cancelled by the noon re-plan |
+
+  A 14th on 12-29 (IWM put, 12:01) fit and was bought.
+- **The four fires of 12-23:**
+  - TLT 12:16 (79.75) and 14:32 (79.73): strikes are $0.50 apart and none sat in the 0.40-0.70 band. Dec 24 80 put: last 0.44 and 0.27, delta about −0.79 and −0.74, open interest 4,102, volume 993. Dec 24 79.5 put: last 0.07, delta about −0.27, open interest 5,971, volume 3,042. Liquidity was ample.
+  - XLF intraday 13:05 (55.40): the one in-band strike per expiry was thin and cheap. Dec 24 55.5 put: last 0.22 (102 minutes old), open interest 1,107, 81 traded; the 15% limit allows about 3 cents of spread. Dec 23 55.5 put: last 0.10, open interest 228, 31 traded; 1.5 cents. Probably the spread.
+  - XLF days 09:58 (55.48): Dec 31 55.5 and 56 puts, open interest 1,280 and 529, but 7 and 15 traded all day and none before 09:58; Dec 30 none; Jan 4 and 6 open interest 1-28. Probably the spread.
+- **Against Dec 8-18** (the arming check began Dec 8): 30 checks, 22 priced (73%), 5 floors (17%), 3 no chain data. Dec 21-28: 13 checks, 2 priced (15%), 11 floors (85%). Pre-open floors failures 4 of 17 then, 8 of 10 now; in session 1 of 13 then, 3 of 3 now. Fires refused at the pick: 5 then (3 no chain data, 2 over budget, none on floors), 4 now (all floors). The funds changed: QQQ, SMH and IWM then (9 of 10 fit); XLF, TLT and GLD now (the 12-23 triggers were rules-first fund pullbacks).
+- **Causes, by confidence:**
+  1. TLT: at one day to expiry the delta band is narrower than one strike step (medium-high).
+  2. The intraday window is calendar days 0-2 (`lab.yaml`), so on 12-23 only Dec 24 was usable; the same holds every Friday (high, on the mechanism).
+  3. **Fault candidate:** same-day expiry has never been picked in 52 option entries since Oct 13. A same-day IWM put read tonight had a quote but no delta and no implied volatility, and the selector needs a delta. CLAUDE.md says intraday is "0-2, so 0DTE". High confidence it never happens; medium on the cause (the read was after the close).
+  4. XLF: thin in-band strikes and probably the 15% spread limit (low-medium; the quotes are gone).
+  5. Pre-open checks are unreliable, cause not established. They block nothing (armed unchecked, the fire re-checks).
+  6. Not at fault: the expiry filter (the holiday expiries of Thu Dec 24 and Thu Dec 31 were listed and found), and no fetch failed.
+  7. Side finding: open interest served tonight is dated Dec 24 on every contract; a missing value is read as zero (`execution/options_data.py`) and fails the 100 minimum silently. Not the cause on 12-23.
+- **The four puts on paper** (the underlying on one-minute bars, each idea's own stop and target; neither was touched): TLT 12:16 −0.12, XLF 13:05 −0.18, TLT 14:32 −0.12 per $1 risked, all out at 15:49; the XLF days put −0.43 at the 12-29 close, its horizon ending 12-30 15:50. The options themselves would probably have done worse (the TLT Dec 24 80 put traded 0.29 at 12:25 and closed 0.19).
+- **Proposed, none made:** (a) logging only: on each "no contract", per expiry how many contracts failed each test and the three nearest contracts with bid, ask, spread, open interest and its date, delta and quote time; (b) re-run the arming check shortly after the open for triggers armed unchecked; (c) each needs a ruling: the intraday window in sessions, a delta computed locally for same-day contracts, any change to the delta band or the spread limit, the OPRA agreement.
+- **Not established:** the quotes at any of the 17 moments; whether the indicative feed's spreads are wider than the market's; what the feed returns before the open; whether same-day contracts carry a delta in session.
+- Scripts: `~/scratch/optinv/` on the server.
+
+**4. The Trump mirror (`trump_mirror_ttox`).**
+- **Diagnosis.** Fetching, login and the `( TS: ... )` parse all work; posts were delivered on 12-28 and 12-29. The display name ("Commentary ...") is not read by the query (it asks by handle). The zero-width padding is stripped before hashing.
+  - Fault A: the silence alarm counted weekdays, so the holiday made "2 trading days" on 12-28 (and on 11-27).
+  - Fault B: relays with no text of their own share one content key, first recorded in August, so the queue dropped each as seen with no row: 31 posts from 12-23 to 12-29, the five of 14:24 ET on 12-29 among them.
+  - Gap C: the 24-hour first-poll look-back (`ops.first_poll_lookback_seconds`, ruled 2026-08-26 as a cost bound). The 12-28 start read back to about 09:43 ET on 12-27, so posts from the 12-24 13:00 close to then were never read: 6 relays and 16 commentary posts. The same cap loses Friday's close to Sunday morning every weekend.
+- **Fixed:** A, `ops._trading_days_between` counts calendar sessions when a calendar is installed, else weekdays. B, `signals.records.mirror_external_id`: under 10 own words (`MIRROR_MIN_IDENTITY_WORDS`, my reading) the identity is the content key plus the post id. Tests in `tests/test_mirrors.py` and `tests/test_prefilter.py` (a text-less relay still dies free at the prefilter). Both take effect at the main session's next start.
+- **Not changed:** the 24-hour cap (a ruled cost bound; X bills about half a cent a post returned, and one request returns at most 100). Flagged limitation: a long text re-posted word for word on a later day is still dropped as seen.
+- **Backfill, record only** (`orchestrator/mirror_backfill.py`, `python -m orchestrator mirror-backfill`; tests `tests/test_mirror_backfill.py`, 5). `mirror-backfill` is the dry run on the scratch copy; `mirror-backfill-write` writes production and is a new name on the main book's operator-command list (`OPERATOR_COMMANDS`; the data guard's fence test `tests/test_datasafety.py` was updated to name it, with the ruling). The first full suite caught this: the first build declared the write from a `--write` flag, which the fence refuses. One pull of 133 posts since 12-23 (retweets included), about $0.67 on the X bill, saved as `~/scratch/ttox_posts.json`. Dry run on the scratch copy, 12-29 16:32 ET: 37 relays (6 never read, 31 dropped as seen) and 16 commentary posts; 17 relays and 47 commentary posts were already on record; 16 retweets skipped (the live query never returns them).
+  - The 6 never read: 12-24 19:09 a 100% tariff on anthracite coal imports; 12-25 06:01 a link (Witkoff, Kushner, a prisoner exchange); 12-25 09:02 and 10:28 Christmas messages; 12-25 12:10 a link (the Fed, Warsh, the Cook case); 12-25 20:54 the New York subway.
+  - The rows are dated the day they are written, with the posting time in the message. The weekly funnel will show them as prefiltered `trump_posts` with code `late_backfill` on that day.
+- **Which decisions use this feed:** only the main book's Class 1 research passes on Trump posts (judged-sleeve entries, the theme-to-ETF mapping, the convergence stamp). The AI trader and the live mirror do not read it; momentum, the mechanical arm and the baseline do not either.
+- **Effect of the gap:** no order was placed, missed as an exit, or sized differently. The 6 unread relays were never researched; the coal tariff post would have matched the tariffs theme and been researched with the XLI / XME / SLX shortlist. The 31 dropped relays have no text of their own and would have died at the prefilter anyway. Every Trump post researched in the window ended as no position. No judged position is open.
+
 
 Read-only catch-up at the human's request, plus one change: the Inbox checklist moved. Nothing else changed.
 

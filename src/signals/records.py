@@ -302,13 +302,50 @@ def mirror_content_key(content: str) -> str:
     a duplicate research pass, bounded by the daily budget — never to a missed
     signal.
     """
+    return hashlib.sha256(_mirror_own_text(content).encode("utf-8")).hexdigest()[:32]
+
+
+def _mirror_own_text(content: str) -> str:
+    """The relayed post's own words: mirror furniture, links and invisible
+    padding removed, lowercase alphanumerics."""
     text = _INVISIBLE.sub("", content)
     text = _URLS.sub(" ", text)
     text = _MIRROR_HEADER.sub(" ", text)
     text = _MIRROR_TS_SUFFIX.sub(" ", text)
     text = _NON_ALNUM.sub(" ", text.lower())
-    normalised = " ".join(text.split())
-    return hashlib.sha256(normalised.encode("utf-8")).hexdigest()[:32]
+    return " ".join(text.split())
+
+
+#: A relay with fewer own words than this has no identity of its own (human
+#: ruling 2026-12-29, the Trump mirror fault; the number is my reading).
+MIRROR_MIN_IDENTITY_WORDS = 10
+
+
+def mirror_external_id(content: str, post_id: str) -> str:
+    """The identity a mirrored post is deduplicated on.
+
+    A post with enough words of its own is its content key, so the same
+    original arriving through two mirrors is one signal. A relay with almost
+    no text of its own is NOT: every image post reads "New media post from
+    Donald J. Trump", every re-post "Donald J. Trump ReTruthed his past post",
+    and a link-only relay is empty, so one content key covers thousands of
+    different posts. Those are keyed by the delivering post as well.
+
+    Origin: each such key was recorded once in August 2026, and every later
+    relay carrying it was dropped by the queue as already seen, with no record
+    and no card (30 posts between 2026-12-23 and 12-29, the five of 14:23 ET
+    on 12-29 among them). The cost of keying by post: a short text relayed by
+    two mirrors is two signals, the docstring above's "duplicate research
+    pass, bounded by the daily budget", and never a missed one.
+
+    Still open, flagged: a LONG text re-posted word for word on a later day
+    keeps its first key and is dropped as seen.
+    """
+    own = _mirror_own_text(content)
+    key = hashlib.sha256(own.encode("utf-8")).hexdigest()[:32]
+    if len(own.split()) < MIRROR_MIN_IDENTITY_WORDS:
+        return f"{key}:{post_id}"
+    return key
 
 
 def signal_id_for(source_id: str, external_id: str, content: str) -> str:

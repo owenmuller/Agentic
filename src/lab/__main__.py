@@ -46,6 +46,7 @@ import json
 import logging
 import shutil
 import sys
+import traceback
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from pathlib import Path
@@ -88,11 +89,25 @@ def tick(name: str, dry_run: bool) -> int:
             file=sys.stderr,
         )
         return 2
+    # The ladder alone (human ruling 2026-12-29): its broker READS are retried
+    # (three attempts, never an order), and a run that still fails, cannot
+    # start, or ends on a fault sends a red card that says what became of the
+    # month's rebalance. Before it a failed run exited with no card (the 10:00
+    # ET runs of 12-21 and 12-28, one HTTP 500 on the positions read each).
+    ladder = name in config.accounts and config.accounts[name].sleeve == "leverage_ladder"
+    carded = ladder and not dry_run
     try:
-        account = open_account(name, config, data_dir=_snapshot(name) if dry_run else None)
+        account = open_account(name, config, data_dir=_snapshot(name) if dry_run else None, retry_reads=ladder)
     except LabRefused as refusal:
         print(f"LAB {name} REFUSED TO START: {refusal}", file=sys.stderr)
+        if carded:
+            _ladder_failed(name, config, f"the run refused to start: {refusal}")
         return 3
+    except Exception as error:
+        if carded:
+            _ladder_failed(name, config, f"the run could not start: {type(error).__name__}: {error}",
+                           detail=traceback.format_exc())
+        raise
     if account.config.sleeve != "leverage_ladder":
         print(f"LAB {name}: sleeve {account.config.sleeve!r} has no engine yet", file=sys.stderr)
         return 3
@@ -127,11 +142,55 @@ def tick(name: str, dry_run: bool) -> int:
             card = reports.ladder_report(engine, account.ledger.events(),
                                          {rung.name: rung.label for rung in config.ladder.rungs},
                                          benchmark.between, today)
+            faults = [note[len("FAULT: "):] for note in notes if note.startswith("FAULT: ")]
             if card is not None:
                 alerter.card(f"lab-{name}-rebalance-{today}-{engine.rebalance}", card)
+            elif faults:
+                # a run that ended on a fault and sent no rebalance card (a missing
+                # quote on rebalance day, books that do not reconcile): red, never silent
+                _ladder_failed(name, config, "the run ended with a problem: " + "; ".join(faults),
+                               account=account, engine=engine, alerter=alerter, detail="\n".join(notes))
+    except Exception as error:
+        # the run crashed (a broker read that failed three times, anything else):
+        # one red card, then the error still ends the run, so the unit shows failed
+        if not dry_run:
+            _ladder_failed(name, config, f"the run stopped on an error: {type(error).__name__}: {error}",
+                           account=account, engine=holder.get("engine"), alerter=alerter,
+                           detail=traceback.format_exc())
+        raise
     finally:
         alerter.close()
     return 0
+
+
+def _ladder_failed(name: str, config: LabConfig, what: str, *, account: Optional[LabAccount] = None,
+                   engine: Optional[LadderEngine] = None, alerter: Optional[Alerter] = None,
+                   detail: str = "") -> None:
+    """One red card for a ladder run that failed (human ruling 2026-12-29). It
+    says what became of the month's rebalance, read from the account's state
+    file. Never raises: the card must not hide the failure it reports."""
+    try:
+        from execution.environment import load_environment
+
+        load_environment()   # an alerter built before the keys load is silently disabled
+        directory = account.data_dir if account is not None else datasafety.resolve_lab_data_dir(name)
+        now = datetime.now(timezone.utc)
+        try:
+            done, known = LabState.load(directory / "state.json").engine.get("rebalanced_month"), True
+        except Exception:  # noqa: BLE001 - an unreadable state reads as "not done"
+            done, known = None, False
+        line = reports.ladder_rebalance_line(done, known, now, config.ladder.trade_after, config.ladder.trade_before,
+                                             fills=len(engine.fills) if engine is not None else 0)
+        local = now.astimezone(reports.NY)
+        own = alerter is None
+        if own:
+            alerter = Alerter(status_path=directory / "alerts_status.json")
+        alerter.card(f"lab-{name}-run-failed-{local:%Y-%m-%d-%H%M%S}",
+                     cards.ladder_failed_card(f"{local:%b} {local.day}, {local:%H:%M} ET", what, line, detail))
+        if own:
+            alerter.close()
+    except Exception:  # noqa: BLE001
+        logging.getLogger("lab").exception("the ladder's failed-run card could not be sent")
 
 
 def _guard_cards(alerter: Alerter, name: str, label: str) -> None:

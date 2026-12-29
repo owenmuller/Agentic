@@ -3,10 +3,12 @@ its single-name ideas, as traded and replayed, and the fund book from the
 ruling - read-only, software only."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 
+from execution.market_calendar import MarketCalendar
 from lab import fund_shadow as fs
-from test_lab_review_shadows import at, bar, opened, round_trip, sim_for, stamp
+from lab import review_shadows as rs
+from test_lab_review_shadows import Bars, at, bar, opened, round_trip, sim_for, stamp
 
 
 def _pass(when, *ideas):
@@ -100,7 +102,52 @@ def test_the_report_opens_with_the_fund_split_in_plain_words():
     assert ("fund trades made +$1.50 per $1 risked over 2, single names −75¢ over 2. Fund trades did $2.25 better "
             "per $1; the likely range of that gap runs from") in head
     assert "the whole range is above zero, so the gap is unlikely to be luck" in head
-    assert "The fund book, every idea since Dec 2 replayed at its own stop and target: too few to compare yet" in head
+    assert "The fund book, every idea since Dec 2 replayed at its own stop and target: too few to read." in head
+    # human ruling 2026-12-29: the as-traded result and its range lead, before the method note
+    lines = text.splitlines()
+    assert lines[1] == "IN PLAIN WORDS" and lines[2].startswith("Trades as made since Oct 13: fund trades made")
+    assert text.index("Trades as made since Oct 13") < text.index("How ideas are replayed")
+
+
+def _forward(funds: int, singles: int):
+    """A fund book of ``funds`` fund ideas and ``singles`` single names on 2026-12-03."""
+    later = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+    when = at(3, "09:46", month=12)
+    names = [f"F{i:02d}" for i in range(funds)] + [f"S{i:02d}" for i in range(singles)]
+    events = [_pass(when, *[_idea(n) for n in names]),
+              *[dict(event="anchor_check", scan="09:45", symbol=n, live_mid="100", at=stamp(when)) for n in names]]
+    table = {n: [bar(at(3, "09:47", month=12), 100, 104, 100, 104)] if n.startswith("F")
+             else [bar(at(3, "09:47", month=12), 100, 100, 97, 97)] for n in names}
+    sim = rs.Simulator(Bars(table), MarketCalendar.weekdays(lambda: later), intraday_close="15:50",
+                       horizon_sessions={"days": 5, "weeks": 20}, now=later, report=lambda s, m: None)
+    return fs.report(events, sim, lambda s: s.startswith("F"), date(2026, 12, 30), 20)
+
+
+def test_the_fund_book_says_too_few_to_read_below_twenty_a_side():
+    """Human ruling 2026-12-29. Counts only: no average, no range, no gap."""
+    text = _forward(3, 3)
+    plain = text.split("How ideas are replayed")[0]
+    assert ("The fund book, every idea since Dec 2 replayed at its own stop and target: too few to read. 3 fund ideas "
+            "and 3 single-name ideas could be scored; a reading needs at least 20 of each.") in plain
+    assert "counts ideas from the five daily scans only" in plain
+    assert "per $1" not in plain.split("The fund book")[1]
+    book = text.split("THE FUND BOOK")[1]
+    assert "fund book: 3 idea(s), 3 scored, 0 pending: too few to read (under 20 scored)" in book
+    assert "single names over the same days: 3 idea(s), 3 scored, 0 pending: too few to read (under 20 scored)" in book
+    assert "mean R" not in book and "net $" not in book
+    # one side at twenty is still too few
+    assert "too few to read. 20 fund ideas and 19 single-name ideas" in _forward(20, 19)
+
+
+def test_the_measurement_is_untouched_and_reads_from_twenty_a_side():
+    text = _forward(20, 20)
+    plain = text.split("How ideas are replayed")[0]
+    assert "fund ideas made +$2.00 per $1 risked over 20, single-name ideas −$1.00 over 20" in plain
+    assert "too few to read" not in text
+    assert "fund book: 20 idea(s), 20 scored (0 pending)" in text and "mean R +2.00" in text
+    # below the bar every idea is still replayed and scored: the wider table shows them
+    small = _forward(3, 3)
+    assert "funds: 3 idea(s), 3 scored (0 pending)" in small and "funds minus single names, mean R: +3.00" in small
 
 
 def test_the_plain_range_words_say_when_the_gap_could_be_luck():

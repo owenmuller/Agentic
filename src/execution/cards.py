@@ -570,6 +570,20 @@ def ladder_card(month: str, complete: bool, bought: dict[str, float], sold: dict
                 detail=detail or None, detail_name=f"ladder-rebalance-{month}.txt", sample=sample)
 
 
+def ladder_failed_card(when: str, what: str, rebalance: str, detail: str = "", sample: bool = False) -> Card:
+    """A ladder run that crashed, could not start, or ended on a fault with no
+    rebalance card (human ruling 2026-12-29): red, and ``rebalance`` says what
+    became of the month's rebalance. Before it, such a run sent nothing."""
+    return Card("Leverage ladder", "a run failed", ACTION, (
+        f"When: {when}.",
+        f"What: {plain(what)}",
+        rebalance,
+        "No order was re-sent. The ladder has no stops and no safety stop by your ruling; "
+        "the next scheduled run tries again.",
+    ), what_to_do=_ask(f"Investigate the leverage ladder run that failed at {when}."),
+        detail=detail or what, detail_name="ladder-run-failed.txt", channel=URGENT, sample=sample)
+
+
 def ai_day_card(today: Optional[float], today_usd: Optional[float], spy_today: Optional[float], opened: int,
                 closed: int, wins: int, losses: int, holding: Sequence[str], ideas: int, taken: int, spend: float,
                 cap: float, faults: Sequence[str], halted: bool, detail: str = "", sample: bool = False) -> Card:

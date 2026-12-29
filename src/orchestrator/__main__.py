@@ -2197,6 +2197,56 @@ def _session_is_live(data_dir) -> bool:
     return True
 
 
+def mirror_backfill_command(args: list[str], write: bool = False) -> int:
+    """``python -m orchestrator mirror-backfill --source ID --posts FILE
+    [--since ISO]`` (human ruling 2026-12-29): record a mirror's missed posts
+    late, for the record only (``orchestrator/mirror_backfill``).
+
+    ``mirror-backfill`` is the dry run: it runs on the scratch snapshot of
+    production data and production is untouched. ``mirror-backfill-write``,
+    with the same arguments, is the operator command that appends to the
+    production audit log and credibility log; it refuses while a session is
+    running (the session's queue would not know the new rows)."""
+    import json as _json
+
+    from orchestrator import mirror_backfill as backfill_mod
+    from signals import SignalsConfig
+
+    def value(flag: str) -> Optional[str]:
+        return args[args.index(flag) + 1] if flag in args and args.index(flag) + 1 < len(args) else None
+
+    source, posts_path, since_text = value("--source"), value("--posts"), value("--since")
+    if not source or not posts_path:
+        print("usage: python -m orchestrator mirror-backfill[-write] --source ID --posts FILE [--since ISO]",
+              file=sys.stderr)
+        return 2
+    since = datetime.fromisoformat(since_text) if since_text else None
+    if since is not None and since.tzinfo is None:
+        print("--since needs a UTC offset, e.g. 2026-12-23T00:00:00-05:00", file=sys.stderr)
+        return 2
+    posts = _json.loads(Path(posts_path).read_text(encoding="utf-8"))
+    if not isinstance(posts, list) or not posts:
+        print(f"no posts in {posts_path}: nothing to record (an empty file is never a clean backfill)", file=sys.stderr)
+        return 1
+    data_dir = default_data_dir()
+    if write and _session_is_live(data_dir):
+        print("REFUSED: a trading session is running; run the backfill after it has stopped.", file=sys.stderr)
+        return 2
+    now = datetime.now(timezone.utc)
+    result = backfill_mod.backfill(posts, SignalsConfig.load(), source, AuditLog(path=data_dir / "audit.jsonl"),
+                                   data_dir / "credibility.jsonl", now, since=since)
+    print(result.render())
+    if write:
+        RunLog(data_dir / "run.log").note(
+            "BACKFILL", f"mirror {source}: {len(result.relays)} relays and {len(result.commentary)} commentary posts "
+                        f"recorded late, record only (human ruling 2026-12-29)")
+        print(f"WRITTEN to production: {data_dir}")
+    else:
+        print(f"DRY RUN: written to the scratch copy only ({data_dir}); production is untouched. "
+              f"Run mirror-backfill-write with the same arguments to record them.")
+    return 0
+
+
 def halt() -> int:
     """The panic button (ruling 2026-09-02): trip the kill switch, cancel every
     open order at the broker, alert, print state. See ops/EMERGENCY.md."""
@@ -3032,8 +3082,10 @@ def memo_golden() -> int:
 
 _NY = ZoneInfo("America/New_York")
 #: Commands a human runs that write production by declaration: the emergency
-#: halt and resume, and the playbook's promote and demote (ruling 2026-11-04).
-OPERATOR_COMMANDS = frozenset({"halt", "resume", "learn-promote", "learn-demote"})
+#: halt and resume, the playbook's promote and demote (ruling 2026-11-04), and
+#: the mirror's late, record-only backfill (ruling 2026-12-29; its dry run,
+#: ``mirror-backfill``, is an ordinary command on the scratch snapshot).
+OPERATOR_COMMANDS = frozenset({"halt", "resume", "learn-promote", "learn-demote", "mirror-backfill-write"})
 
 
 def _data_safety(command: str) -> Optional[int]:
@@ -3116,6 +3168,8 @@ def main() -> int:
         return momentum_fills()
     if command == "alerts":
         return alerts_ledger()
+    if command in ("mirror-backfill", "mirror-backfill-write"):
+        return mirror_backfill_command(sys.argv[2:], write=command == "mirror-backfill-write")
     if command == "momentum-step2-report":
         return momentum_step2_report()
     if command == "momentum-roundtrip":

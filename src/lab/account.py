@@ -312,9 +312,14 @@ def open_account(
     clock: Optional[Callable[[], datetime]] = None,
     limits_path: Optional[Path] = None,
     allow_disabled: bool = False,
+    retry_reads: bool = False,
 ) -> LabAccount:
     """Preflight one lab account. Raises ``LabRefused`` rather than start
-    on anything it cannot verify."""
+    on anything it cannot verify.
+
+    ``retry_reads`` (the ladder, human ruling 2026-12-29): the account's
+    broker READS, the preflight's own included, are retried through a server
+    error or a dropped connection (``lab.broker_reads``); an order never is."""
     config = lab_config.account(name)
     if not config.enabled and not allow_disabled:
         raise LabRefused(f"lab account {name!r} is not enabled: {config.status or 'see config/lab.yaml'}")
@@ -335,10 +340,14 @@ def open_account(
         raise LabRefused(f"lab account {name!r} is configured with the MAIN book's API key; refusing")
     clock = clock or (lambda: datetime.now(timezone.utc))
     adapter = adapter or AlpacaAdapter(api_key=api_key, api_secret=api_secret)
+    if retry_reads:
+        from lab.broker_reads import RetryingReads
+
+        adapter = RetryingReads(adapter, what=f"lab {name} broker")
     number = str(adapter.account_snapshot().get("account_number") or "")
     if not number:
         raise LabRefused(f"lab account {name!r}: the broker returned no account number")
-    main_number = (main_account_number or _main_account_number)()
+    main_number = (main_account_number or (lambda: _main_account_number(retry_reads)))()
     if main_number is not None and number == main_number:
         raise LabRefused(f"lab account {name!r}: its keys resolve to the MAIN book's account {number}; refusing")
     directory = data_dir or datasafety.resolve_lab_data_dir(name)
@@ -380,10 +389,15 @@ def open_account(
     )
 
 
-def _main_account_number() -> Optional[str]:
+def _main_account_number(retry_reads: bool = False) -> Optional[str]:
     """The main book's broker account number (a read with the main keys), or
     None when the main keys are absent."""
     if not os.environ.get("ALPACA_API_KEY") or not os.environ.get("ALPACA_API_SECRET"):
         return None
     with AlpacaAdapter() as main:
-        return str(main.account_snapshot().get("account_number") or "") or None
+        reader = main
+        if retry_reads:
+            from lab.broker_reads import RetryingReads
+
+            reader = RetryingReads(main, what="main book broker")
+        return str(reader.account_snapshot().get("account_number") or "") or None

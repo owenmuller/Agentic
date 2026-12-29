@@ -27,6 +27,32 @@ def start_of(events: list[dict]) -> tuple[Optional[date], Optional[float]]:
     return None, None
 
 
+def ladder_rebalance_line(done_month: Optional[str], known: bool, now: datetime, trade_after: str,
+                          trade_before: str, fills: int = 0) -> str:
+    """What became of the month's rebalance in a ladder run that failed
+    (human ruling 2026-12-29: "the card must say the rebalance did not
+    happen"). ``done_month`` is the state's ``rebalanced_month``; ``known``
+    is False when the state could not be read, which reads as not done (the
+    statement that asks for a look, never the reassuring one)."""
+    local = now.astimezone(NY)
+    month = local.strftime("%B")
+    window = f"between {trade_after} and {trade_before} ET on a trading day"
+    if not known:
+        return (f"The {month} rebalance: could not be checked, so treat it as NOT done. The next run "
+                f"{window} makes it if it is due.")
+    if done_month == local.strftime("%Y-%m"):
+        if fills:
+            return (f"The {month} rebalance was made in this run, before the failure: {cards.count(fills, 'order')} "
+                    f"filled. This run's account snapshot and its drawdown check may be missing.")
+        return (f"The {month} rebalance was already done before this run, so no trade was due. "
+                f"This run's account snapshot and its drawdown check may be missing.")
+    if fills:
+        return (f"The {month} rebalance started and did NOT finish: {cards.count(fills, 'order')} filled before "
+                f"the failure. It is still due. The next run settles any order left working and finishes it.")
+    return (f"The {month} rebalance did NOT happen. It is still due. The next run {window} makes it; "
+            f"a run outside those hours only records a snapshot.")
+
+
 def ladder_report(engine: Any, events: list[dict], labels: dict[str, str], spy_between: SpyBetween,
                   today: date) -> Optional[cards.Card]:
     """After a run that rebalanced (or traded), the rebalance card; None on

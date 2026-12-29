@@ -143,6 +143,20 @@ def test_mirror_delivered_content_is_filtered_like_the_principals(
     assert prefilter.skip_reason(themed_scanner.poll(force=True)[0]) is None
 
 
+def test_a_relay_with_no_text_of_its_own_dies_free_at_the_prefilter(signals_config, prefilter):
+    """Human ruling 2026-12-29: image posts, re-posts and bare links are now
+    recorded one by one. None may reach a research pass."""
+    from test_mirrors import LINK_ONLY, MEDIA, RETRUTH
+
+    scanner = Class1RealtimeScanner(signals_config.klass("class_1"),
+                                    feed(trump_mirror_ttox=[MEDIA, RETRUTH, LINK_ONLY]), SignalQueue(),
+                                    clock=lambda: NOW)
+    emitted = scanner.poll(force=True)
+    assert len(emitted) == 3
+    for signal in emitted:
+        assert prefilter.skip_reason(signal) is not None, signal.raw_content
+
+
 def test_unconfigured_sources_are_never_filtered(signals_config, prefilter):
     """@nolimitgains chitchat still reaches research (and dies there on its own
     merits) — the filter is a trump_posts decision, not a general gate."""

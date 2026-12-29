@@ -277,14 +277,21 @@ def is_trading_weekday(now: datetime) -> bool:
 
 
 def _trading_days_between(start, end) -> int:
-    """Weekdays strictly after ``start`` up to and including ``end``."""
+    """Trading days strictly after ``start`` up to and including ``end``: the
+    exchange calendar's sessions when one is installed, else weekdays.
+
+    A holiday is no trading day (human ruling 2026-12-29, the Trump mirror
+    fault). Counting weekdays made the Dec 25 closure a day of silence, so
+    Monday 2026-12-28 read "silent for 2 trading days (last delivery
+    2026-12-24)" before its first poll; Thanksgiving did the same on 11-27.
+    A calendar that cannot be read answers weekdays, as before."""
     if end <= start:
         return 0
     count = 0
     cursor = start
     while cursor < end:
         cursor = cursor + timedelta(days=1)
-        if cursor.weekday() < 5:
+        if _CALENDAR.is_session(cursor) if _CALENDAR is not None else cursor.weekday() < 5:
             count += 1
     return count
 
