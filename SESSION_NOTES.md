@@ -4236,8 +4236,15 @@ Rulings (human, 2026-12-29), recorded in CLAUDE.md: § Paper Lab 2a (the ladder)
   - The 6 never read: 12-24 19:09 a 100% tariff on anthracite coal imports; 12-25 06:01 a link (Witkoff, Kushner, a prisoner exchange); 12-25 09:02 and 10:28 Christmas messages; 12-25 12:10 a link (the Fed, Warsh, the Cook case); 12-25 20:54 the New York subway.
   - The rows are dated the day they are written, with the posting time in the message. The weekly funnel will show them as prefiltered `trump_posts` with code `late_backfill` on that day.
 - **Which decisions use this feed:** only the main book's Class 1 research passes on Trump posts (judged-sleeve entries, the theme-to-ETF mapping, the convergence stamp). The AI trader and the live mirror do not read it; momentum, the mechanical arm and the baseline do not either.
+- **Written to the record 12-29 17:14 ET** (`mirror-backfill-write --since 2026-12-24T00:00:00-05:00`, the main session stopped): 36 relays (6 never read, 30 dropped as seen) as `late_backfill` rows and 16 commentary posts; the audit log went 17,300 -> 17,336 lines and the credibility log 7,992 -> 8,008. A second run wrote nothing (it left a second `BACKFILL` line in the run log reading 0 and 0). The start is Dec 24 as the ruling says, so the one dropped image post of 12-23 20:20 ET is not in it. Text-less relays have been dropped this way since August; none before Dec 24 is backfilled.
 - **Effect of the gap:** no order was placed, missed as an exit, or sized differently. The 6 unread relays were never researched; the coal tariff post would have matched the tariffs theme and been researched with the XLI / XME / SLX shortlist. The 31 dropped relays have no text of their own and would have died at the prefilter anyway. Every Trump post researched in the window ended as no position. No judged position is open.
 
+
+**State at close-out (12-29, 17:16 ET).** Commit `d3a835e`, on GitHub, the server's repository and its checkout (refs checked). Full suite on the server, after hours and between the scheduled jobs: 2,864 passed (16:58 run: one failure, the data guard's fence on operator commands, fixed; 17:06 run: green). Feed: no errors. The deployed `python -m lab fund-shadow` prints the new wording; the droplet check `ai-trader-fund-book` runs it Wed 12-30 at 17:30 ET. The ladder's fix runs from its next run (Wed 10:00 ET); the mirror's fixes from the main session's next start.
+
+**Decisions owed by the human:** (1) whether to raise the 24-hour first-poll look-back so weekends and holidays are read (X bills about half a cent a post returned, and one request returns at most 100, so a longer look-back also needs paging); (2) which option-contract steps to take: logging only, the after-open re-check, and the four that are rule changes; (3) whether to guard the AI trader's single broker reads outside its tick, and the main book's start-up read.
+
+### 2026-12-28 — catch-up Dec 23-28 (read-only); the ladder's failed run; the restart checklist moved to Sat Jan 2
 
 Read-only catch-up at the human's request, plus one change: the Inbox checklist moved. Nothing else changed.
 
