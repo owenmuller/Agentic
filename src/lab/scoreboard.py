@@ -129,6 +129,9 @@ class Board:
     #: the single-stock bar's turned-away ideas on paper (human ruling 2026-12-21, night; ``lab.bar_shadow``)
     bar_lines: list[str] = field(default_factory=list)
     bar_card: str = ""
+    #: option contract checks by rule, week by week (human ruling 2026-12-29, later, item 2; ``lab.contract_log``)
+    contract_lines: list[str] = field(default_factory=list)
+    contract_card: str = ""
 
 
 def _day(stamp: str) -> date:
@@ -559,6 +562,8 @@ def render(board: Board, as_of: date) -> str:
         lines.extend(board.planner_lines + [""])
     if board.thesis_lines:
         lines.extend(board.thesis_lines + [""])
+    if board.contract_lines:
+        lines.extend(board.contract_lines + [""])
     if board.refusal_lines:
         lines.extend(board.refusal_lines + [""])
     if board.twin_lines:

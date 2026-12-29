@@ -63,6 +63,7 @@ the $3 cap; the actual figure is in the ledger and in ``lab status``.
 """
 from __future__ import annotations
 
+import json
 import logging
 import random
 import re
@@ -71,6 +72,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, time as dtime, timedelta
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
+from pathlib import Path
 from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
@@ -94,7 +96,7 @@ from lab.ai_prompts import (
     system_prompt,
 )
 from lab.brief import BEGIN as BRIEF_BEGIN, END as BRIEF_END, Brief
-from lab import leverage
+from lab import contract_log, leverage
 from lab.config import SETUPS, AiTraderConfig
 from lab.intraday import Context, pullback_level
 from risk_gate.gate import ApprovedOrder, RiskGate
@@ -1599,13 +1601,19 @@ class AiTrader:
     def _enter_option(self, plan: dict, idea: dict, now: datetime, budget: Decimal) -> Optional[str]:
         cfg = self.config.options
         today = now.astimezone(NY).date()
-        low, high = cfg.dte[plan["horizon"]]
-        chain = self.chain.chain_for(plan["symbol"], min_expiry=today + timedelta(days=low),
-                                     max_expiry=today + timedelta(days=high))
+        # the same-day window in trading days from its start date; "days" and "weeks" in calendar days
+        # (human ruling 2026-12-29, later, item 3)
+        first, last, basis = contract_log.expiry_window(plan["horizon"], today, cfg, self.calendar)
+        chain = self.chain.chain_for(plan["symbol"], min_expiry=first, max_expiry=last)
         # a fired planner trigger picks the contract that fits, as its arming checked (ruling 2026-12-07, item 2)
         fit = budget if self._planner_tags.get("entry_mode") == "trigger" else None
-        pick, why = select_contract(chain, "call" if plan["instrument"] == "call" else "put", today, cfg,
-                                    budget=fit, buffer=self.config.limit_buffer)
+        right = "call" if plan["instrument"] == "call" else "put"
+        pick, why = select_contract(chain, right, today, cfg, budget=fit, buffer=self.config.limit_buffer)
+        # logging only (human ruling 2026-12-29, later, item 2): every contract considered, and why not
+        record_contract_check(self.account.ledger, self.config, "entry", symbol=plan["symbol"], right=right,
+                              horizon=plan["horizon"], chain=chain, pick=pick, why=why,
+                              window=(first, last, basis), budget=fit, pid=plan.get("pid"),
+                              tid=self._planner_tags.get("trigger_id"))
         if pick is None:
             self._reject(plan, f"no contract: {why}")
             return None
@@ -1836,6 +1844,42 @@ class AiTrader:
 def contract_cost(quote: Any, buffer: Decimal) -> Decimal:
     """One contract at the entry's limit (the ask plus the buffer, a cent up)."""
     return (quote.ask * (1 + buffer)).quantize(CENTS, rounding=ROUND_UP) * quote.multiplier
+
+
+def record_contract_check(ledger: Any, config: Any, stage: str, *, symbol: str, right: str, horizon: str,
+                          chain: Optional[list], pick: Any, why: str, window: tuple[date, date, str],
+                          budget: Optional[Decimal] = None, pid: Optional[str] = None,
+                          tid: Optional[str] = None) -> None:
+    """One contract check, recorded (human ruling 2026-12-29, later, item 2):
+    a summary row in the ledger (``contract_check``: the window and how it was
+    counted, how many contracts, how many by rule, the contract nearest the
+    delta target and what happened to it) and one line in
+    ``contract_checks.jsonl`` beside the ledger with EVERY contract of the
+    asked right in the window: bid, ask, spread, delta, open interest, volume,
+    expiry and the rule that turned it away. LOGGING ONLY: the selector has
+    already answered and never reads this; a failure here is a logged data
+    gap, never a stopped check."""
+    try:
+        cfg, buffer = config.options, config.limit_buffer
+        rows = contract_log.explain(chain, right, cfg, pick=pick, why=why, budget=budget,
+                                    cost=lambda q: contract_cost(q, buffer))
+        found = contract_log.summary(rows, cfg, chain_read=bool(chain))
+        first, last, basis = window
+        head = dict(stage=stage, symbol=symbol, right=right, horizon=horizon,
+                    window=[first.isoformat(), last.isoformat()], window_basis=basis,
+                    outcome="picked" if pick is not None else "none",
+                    pick=pick.occ_symbol if pick is not None else None, why=why or None,
+                    budget=str(budget) if budget is not None else None, pid=pid, tid=tid)
+        row = ledger.append("contract_check", **head, **found)
+        path = getattr(ledger, "path", None)
+        if path is not None:
+            line = {"event": "contract_check", "at": (row or {}).get("at"), **head, "reason": found["reason"],
+                    "columns": list(contract_log.COLUMNS), "contracts": contract_log.as_table(rows)}
+            with open(Path(path).parent / contract_log.DETAIL_FILE, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(line, sort_keys=True, default=str) + "\n")
+    except Exception as error:  # noqa: BLE001 - logging only
+        datahealth.report("AI trader contract log", f"{symbol} {right} ({stage}): the contract check could not "
+                                                    f"be logged ({type(error).__name__}: {error})")
 
 
 def select_contract(chain: Optional[list], right: str, today: date, cfg: Any, *,

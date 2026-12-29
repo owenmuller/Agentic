@@ -49,8 +49,12 @@ def test_the_next_expiry_is_tried_and_nothing_that_fits_says_so():
 
 def test_a_fired_trigger_buys_the_contract_that_fits_and_any_other_entry_keeps_the_old_pick():
     orders, rejected = [], []
+    logged = []
     probe = SimpleNamespace(
         config=AI, chain=SimpleNamespace(chain_for=lambda *a, **k: CHAIN), _max_units=None,
+        # the window's calendar and the ledger the contract-check log writes to (ruling 2026-12-29)
+        calendar=None, account=SimpleNamespace(ledger=SimpleNamespace(
+            append=lambda event, **fields: logged.append((event, fields)) or {})),
         _planner_tags={"entry_mode": "trigger"}, _reject=lambda plan, why: rejected.append(why),
         _open=lambda order, plan, limit, mid: orders.append(order) or "pid", _expiry_counterfactual=lambda *a: None)
     plan = dict(symbol="AAPL", instrument="call", horizon="days", confidence=60, pid="p1")
@@ -59,6 +63,10 @@ def test_a_fired_trigger_buys_the_contract_that_fits_and_any_other_entry_keeps_t
     probe._planner_tags = {}
     assert AiTrader._enter_option(probe, dict(plan), {}, OPEN, D("200")) is None
     assert "above the 200 premium budget" in rejected[-1]
+    # both checks were logged, and the log changed neither pick
+    assert [(e, f["stage"], f["outcome"]) for e, f in logged] == [
+        ("contract_check", "entry", "picked"), ("contract_check", "entry", "picked")]
+    assert logged[0][1]["pick"] == CHAIN[2].occ_symbol and logged[1][1]["pick"] == CHAIN[0].occ_symbol
 
 
 # -- arming ---------------------------------------------------------------------------

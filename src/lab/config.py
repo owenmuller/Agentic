@@ -76,6 +76,12 @@ class AiOptionsConfig(_Strict):
     #: The window each horizon used BEFORE that ruling: the contract it would
     #: have picked is priced beside every entry, logged only (same ruling).
     counterfactual_dte: dict[str, tuple[int, int]] = Field(default_factory=dict)
+    #: From this session day the same-day ("intraday") window is counted in
+    #: TRADING days on the exchange calendar: 0 is today, 2 the second session
+    #: after it (human ruling 2026-12-29, later, item 3). Before it, and when
+    #: unset, calendar days. The date is the partition every report splits on.
+    #: "days" and "weeks" stay calendar days. No floor moves with it.
+    intraday_dte_sessions_from: Optional[date] = None
     delta_min: Decimal = Field(gt=ZERO, lt=ONE)
     delta_max: Decimal = Field(gt=ZERO, le=ONE)
     target_delta: Decimal = Field(gt=ZERO, lt=ONE)

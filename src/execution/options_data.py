@@ -24,7 +24,7 @@ checklist requires confirming feed=opra before options trade real money.
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
 
@@ -59,6 +59,13 @@ class OptionQuote:
     implied_volatility: Optional[Decimal] = None
     open_interest: int = 0
     multiplier: int = 100
+    #: Contracts traded on the contract's LAST traded day, from the snapshot's
+    #: daily bar, and that day (``volume_day``): the bar is not always today's
+    #: (measured 2026-12-29: of 181 TLT bars, 89 were that day's). None when
+    #: the feed serves none. Recorded only (human ruling 2026-12-29): no rule
+    #: reads it.
+    volume: Optional[int] = None
+    volume_day: Optional[date] = None
 
     @property
     def mid(self) -> Optional[Decimal]:
@@ -161,6 +168,8 @@ class AlpacaOptionsChain:
                     ),
                     open_interest=row["open_interest"],
                     multiplier=row["multiplier"],
+                    volume=_int_or_none((snapshot.get("dailyBar") or {}).get("v")),
+                    volume_day=_bar_day((snapshot.get("dailyBar") or {}).get("t")),
                 )
             )
         return quotes
@@ -312,3 +321,28 @@ def _decimal_or_none(raw: Any) -> Optional[Decimal]:
         return Decimal(str(raw))
     except (InvalidOperation, ValueError):
         return None
+
+
+def _int_or_none(raw: Any) -> Optional[int]:
+    if raw is None:
+        return None
+    try:
+        return int(Decimal(str(raw)))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _bar_day(raw: Any) -> Optional[date]:
+    """The session day of a daily bar: Alpaca stamps it at midnight New York,
+    so the stamp's date in New York is the day. None when absent or unreadable."""
+    if raw is None:
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        return stamp.date()
+    from zoneinfo import ZoneInfo
+
+    return stamp.astimezone(ZoneInfo("America/New_York")).date()

@@ -209,6 +209,9 @@ def scoreboard_report(board: Any, as_of: date, table: str, grade_at: int, verdic
     if getattr(board, "refusal_card", ""):
         # plan triggers the engine refused, by reason (human ruling 2026-12-08, third, item 3)
         lines.append(cards.BoardLine("Planner refusals", None, None, None, board.refusal_card))
+    if getattr(board, "contract_card", ""):
+        # option contract checks by rule (human ruling 2026-12-29, later, item 2): logging only
+        lines.append(cards.BoardLine("Option contract checks", None, None, None, board.contract_card))
     for label, line in getattr(board, "twin_cards", None) or []:
         # the live mirror against its paper twins (human ruling 2026-12-08, third, item 1)
         lines.append(cards.BoardLine(f"Live vs paper twins, {label}", None, None, None, line))

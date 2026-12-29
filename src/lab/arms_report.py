@@ -183,6 +183,91 @@ def gap(on: Sequence[float], off: Sequence[float], draws: int = DRAWS, seed: int
             diffs[min(draws - 1, int(0.975 * draws))])
 
 
+
+# -- before and after a dated rule change -----------------------------------------------------------
+
+#: the two sides of a dated change, by the day a trade OPENED
+PERIODS = ("before", "after")
+
+
+@dataclass
+class Period:
+    opened: int = 0
+    closed: int = 0
+    measured: int = 0
+    mean_r: Optional[float] = None
+    values: list = field(default_factory=list)     # per $1 risked, each measured closed trade
+
+
+def periods(events: Iterable[Mapping], results: Mapping[str, Optional[float]], split: date
+            ) -> dict[str, dict[str, dict[str, Period]]]:
+    """``{arm: {"before" | "after": {side: Period}}}``: every test's trades
+    split by whether they OPENED before ``split`` or from it on (human ruling
+    2026-12-29, later, item 3: the day the same-day option window began to
+    count trading days is recorded so all four tests can report both).
+    Report only; nothing is compared inside a period before 20 closed trades
+    a side (``period_words``), and the figures are kept in the feed's row."""
+    out: dict[str, dict[str, dict[str, Period]]] = {}
+    for e in events:
+        if e.get("event") != "position_opened" or not isinstance(e.get("arms"), dict):
+            continue
+        d = _day(e)
+        if d is None:
+            continue
+        when = "after" if d >= split else "before"
+        for name, side in e["arms"].items():
+            if side not in SIDES:
+                continue
+            p = out.setdefault(name, {w: {s: Period() for s in SIDES} for w in PERIODS})[when][side]
+            p.opened += 1
+            pid = e.get("pid")
+            if pid in results:
+                p.closed += 1
+                if results[pid] is not None:
+                    p.values.append(float(results[pid]))
+    for per in out.values():
+        for sides in per.values():
+            for p in sides.values():
+                if p.values:
+                    p.measured, p.mean_r = len(p.values), sum(p.values) / len(p.values)
+    return out
+
+
+def _date_words(day: date) -> str:
+    return f"{day:%B} {day.day}, {day.year}"
+
+
+def period_words(per: Optional[Mapping[str, Mapping[str, Period]]], split: Optional[date]) -> str:
+    """One test's trades before and after the dated change, in plain English.
+    Empty until a trade of the test has opened on or after the date (nothing
+    to split yet). Counts only, until BOTH sides of a period have 20 closed
+    trades with a measurable result; then that period's gap with its 95% range."""
+    if per is None or split is None or not any(per["after"][s].opened for s in SIDES):
+        return ""
+    before, after = per["before"], per["after"]
+    text = (f" From {_date_words(split)} the expiry window for same-day option trades is counted in trading days, "
+            f"so this test's trades are also counted before and since that day. With the change: "
+            f"{_n(before['on'].closed, 'closed trade')} before and {after['on'].closed} since. Without it: "
+            f"{before['off'].closed} before and {after['off'].closed} since.")
+    for label, sides in (("Before that day", before), ("Since that day", after)):
+        on, off = sides["on"], sides["off"]
+        if min(on.measured, off.measured) < MIN_SIDE:
+            continue
+        diff, low, high = gap(on.values, off.values)
+        text += (f" {label} the gap is {_amount(diff)} per $1 risked in favour of the days "
+                 f"{'with' if diff >= 0 else 'without'} the change, with a 95% range from {_signed(low)} to "
+                 f"{_signed(high)}" + (", so it could still be luck." if low <= 0 <= high else "."))
+    return text
+
+
+def period_row(per: Optional[Mapping[str, Mapping[str, Period]]], split: date) -> str:
+    """The scoreboard's row: the counts on each side of the date, always shown."""
+    def cell(when: str) -> str:
+        sides = (per or {}).get(when) or {s: Period() for s in SIDES}
+        return ", ".join(f"{side} {sides[side].opened} opened / {sides[side].closed} closed" for side in SIDES)
+    return (f"  same-day option window in trading days from {split.isoformat()}: before, {cell('before')}; "
+            f"from it on, {cell('after')}")
+
 # -- the overlap and the leaders -------------------------------------------------------------------
 
 @dataclass
@@ -449,7 +534,8 @@ def words(name: str, sides: Mapping[str, Side], extra: str = "") -> str:
     return text + (reading(sides, per_side) if show else needs(sides, per_side)) + extra
 
 
-def lines(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None) -> list[str]:
+def lines(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None,
+          per: Optional[Mapping[str, Mapping]] = None, split: Optional[date] = None) -> list[str]:
     """The scoreboard's block."""
     if not found:
         return []
@@ -488,17 +574,27 @@ def lines(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = Non
                        f"one-outside-name limit {lead.by_limit}, no justification {lead.no_reason}, other {lead.other}; "
                        f"in the momentum sleeve's monthly plan {lead.held} of {lead.held_known} slots "
                        f"({lead.held_names} names)")
-        out.append(f"  {words(name, found[name], overlap_words(both) if name == 'rules_first' else '')}")
+        if split is not None:
+            out.append(period_row((per or {}).get(name), split))
+        out.append(f"  {words(name, found[name], _extra(name, both, per, split))}")
     return out
 
 
-def card_line(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None) -> str:
-    return " ".join(words(name, found[name], overlap_words(both) if name == "rules_first" else "")
+def _extra(name: str, both: Optional[Overlap], per: Optional[Mapping[str, Mapping]], split: Optional[date]) -> str:
+    """What follows a test's own sentence: rules-first's overlap, then the trades before and after a dated change."""
+    return ((overlap_words(both) if name == "rules_first" else "")
+            + period_words((per or {}).get(name), split))
+
+
+def card_line(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None,
+              per: Optional[Mapping[str, Mapping]] = None, split: Optional[date] = None) -> str:
+    return " ".join(words(name, found[name], _extra(name, both, per, split))
                     for name in sorted(found))
 
 
 def as_dicts(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = None,
-             starts: Optional[Mapping[str, Optional[date]]] = None) -> list[dict]:
+             starts: Optional[Mapping[str, Optional[date]]] = None,
+             per: Optional[Mapping[str, Mapping]] = None, split: Optional[date] = None) -> list[dict]:
     """For the dashboard's feed: one row an arm, its plain sentence and both
     sides, and what a verdict needs (the sessions so far, the last one, the
     arm's start), from which the feed estimates the earliest verdict date.
@@ -516,9 +612,15 @@ def as_dicts(found: Mapping[str, Mapping[str, Side]], both: Optional[Overlap] = 
                "need_sessions": MIN_SESSIONS, "need_side": MIN_SIDE,
                "last_day": max(on.last_day, off.last_day) or None,
                "start": start.isoformat() if isinstance(start, date) else None,
-               "words": words(name, found[name], overlap_words(both) if name == "rules_first" else ""),
+               "words": words(name, found[name], _extra(name, both, per, split)),
                "sides": {side: dict(found[name][side].__dict__) for side in SIDES},
                "gap": None if g is None else {"diff": g[0], "low": g[1], "high": g[2]}}
+        if split is not None:
+            # the dated change and each period's figures, kept whatever the counts (the displays show
+            # counts only before 20 closed trades a side in a period)
+            mine = (per or {}).get(name) or {w: {s: Period() for s in SIDES} for w in PERIODS}
+            row["split"] = {"date": split.isoformat(), "what": "same-day option window counted in trading days",
+                            "periods": {w: {s: dict(mine[w][s].__dict__) for s in SIDES} for w in PERIODS}}
         if name == "rules_first" and both is not None:
             row["overlap"] = {"both": dict(both.both.__dict__), "alone": dict(both.alone.__dict__),
                               "proposed_both": both.proposed_both, "by_bar_both": both.by_bar_both,

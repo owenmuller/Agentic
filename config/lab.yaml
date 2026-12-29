@@ -229,7 +229,17 @@ ai_trader:
     # 7 days to expiry (human ruling 2026-11-12, item 3; the config refuses
     # less): the 11-11 calls had 2 and lost 94-99% on a 4-8% move.
     dte: {intraday: [0, 2], days: [7, 14], weeks: [7, 45]}
-    # The window before that ruling: the contract it would have picked is
+    # The same-day ("intraday") window is counted in TRADING days on the
+    # exchange calendar from this session day (human ruling 2026-12-29, later,
+    # item 3): 0 is today, 2 the second session after it, so a holiday or a
+    # weekend no longer empties the window. An early-close day is one session.
+    # Before this date it was calendar days; "days" and "weeks" still are.
+    # While the calendar cannot be read the window is calendar days again.
+    # Delta, spread, open interest and implied volatility are exactly as
+    # before. THIS DATE IS THE PARTITION: the four A/B tests report their
+    # trades before it and from it on (lab/arms_report.py `periods`).
+    intraday_dte_sessions_from: 2026-12-30
+    # The "days" window before the 2026-11-12 ruling: the contract it would have picked is
     # priced at entry and at exit beside every such option, logged only.
     counterfactual_dte: {days: [2, 14]}
     delta_min: 0.40

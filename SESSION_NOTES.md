@@ -4167,7 +4167,7 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
-### 2026-12-29 (evening) — rulings on the decisions owed: unguarded broker reads retried (4); the backfill command removed; 1, 2 and 3 to build before Mon Jan 4
+### 2026-12-29 (evening) — rulings on the decisions owed: unguarded broker reads retried (4); the backfill command removed; the Trump feed reads back 96 hours (1); every contract check logged (2); the same-day option window in trading days (3)
 
 Rulings (human, 2026-12-29, later; "All work after hours, under the server rule. Deploy 4 first, all before Mon Jan 4."). The message arrived cut off after "Keep the backfilled"; read as "keep the backfilled rows in the record" (the cautious reading: nothing already written is deleted), and flagged to the human.
 
@@ -4204,6 +4204,28 @@ Rulings (human, 2026-12-29, later; "All work after hours, under the server rule.
   - The 15-minute floor of the shared look-back is kept for this source.
 - True age: no code change was needed. `tests/test_staleness.py` gained a 95-hour case: same prompt text as a 10-hour-old post, with its own timestamp and "95h 12m". No prompt changed, so no golden replay was needed.
 - Tests: `tests/test_x_lookback.py` (20), one in `tests/test_staleness.py`. Full suite on the server (18:02 to 18:09 ET, before the 18:30 jobs): 2,891 passed, 13 skipped, none failed. Deployed the same evening, before the Wed 09:15 ET start, so the 12-30 first read starts at 16:00 ET on 12-29 for every X account.
+- Deployed 18:09 ET as `dab02c1` (GitHub, the server's repository and checkout, `refs/github/main`: all equal; feed: no errors). Read on the deployed code: each X account's last successful read is 15:59 ET on 12-29, so the 12-30 start reads from there.
+
+**2. Every contract check is logged (logging only), and 3. the same-day window counts trading days from 2026-12-30 (recorded in CLAUDE.md § Paper Lab 2b, "Missing option contracts", and § AI Trader Improvement Plan, "How the tests are read").**
+- `lab/contract_log.py` (new, pure): `expiry_window` (the window and how it was counted), `explain` (every contract of the asked right, each with the selector's floor that turned it away, in the selector's own order, or picked / passed but not the nearest / a later expiry / the implied-volatility ceiling), `summary`, and the weekly count (`weekly`, `lines`, `card_line`).
+- `lab.ai_trader.record_contract_check`: a `contract_check` ledger row and one line in `contract_checks.jsonl` beside the ledger, at arming (`planner_engine.affordable`: stages `arming`, `arming_budget`) and at entry (`_enter_option`). `select_contract` is not changed. A test holds the explainer to the selector's answer on every contract of 600 random chains.
+- `execution/options_data.py`: `OptionQuote.volume` and `volume_day`, from the snapshot's `dailyBar`.
+- `lab.yaml ai_trader.options.intraday_dte_sessions_from: 2026-12-30`. The window for 12-30 is 12-30 to 1-4; under calendar days it was 12-30 to 1-1.
+- The four A/B tests: `arms_report.periods`, `period_words`, `period_row`; the runner passes the date; the feed's row carries `split`.
+- **Read-only probe of the broker's snapshots (12-29, 18:17 ET), key names and counts only:**
+  - The daily bar is served with a volume, but it is the contract's LAST traded day, not always today: of 181 TLT bars, 89 were dated 12-29, 22 were 12-28, and the rest went back to 12-16. So the bar's own date is logged beside the volume. 105 of 286 TLT contracts had no bar at all.
+  - Fewer than half the contracts carry a delta: SPY 615 of 1,318, TLT 80 of 286, XLF 80 of 286 (expiries 12-30 to 1-4). A contract with no delta cannot be picked. That fits the investigation's finding on same-day contracts; the log will now count it.
+- **Cautious readings, noted and not sent for approval:**
+  - "Which rule rejected it" for a check that found nothing: what happened to the contract nearest the delta target. Every contract's own rule is in the detail file.
+  - The detail of every contract goes to a file beside the ledger, not into the ledger: a same-day SPY check is about 650 contracts, roughly 100 KB a check, perhaps 1 MB a day. The ledger row stays small. If the file grows faster than that, say so and propose a limit.
+  - Only the same-day window moved. The old "days" comparison window and the `lab roundtrip` command stay in calendar days.
+  - An early-close day counts as one session. With the calendar unread the window is calendar days (the narrower one), and the log says so.
+  - The weekly count puts arming and entry checks together; each row carries its stage.
+  - The A/B split: by the day a trade OPENED; counts only until both sides of a period have 20 closed trades; the sentence appears on a test's line only once a trade has opened from the date on (the scoreboard row is always there).
+  - Volume is recorded as served, with its day; no figure is derived from it.
+- **Left for the human (a prompt):** the monthly review's rules line prints the windows as "{'intraday': (0, 2), ...} days". From 12-30 the same-day window is trading days, so that line is slightly wrong for the January review. Changing it is a prompt change (golden replay first), so it was not touched.
+- **Not built, as ruled:** our own delta for same-day contracts; a re-check after the open.
+- Tests: `tests/test_lab_contract_log.py` (17), the probe in `tests/test_lab_planner_affordability.py`. Full suite on the server (18:19 to 18:26 ET, before the 18:30 jobs): 2,908 passed, 13 skipped, none failed.
 
 ### 2026-12-29 — four faults: the ladder's read retry and red card; the Dec 30 card's wording; missing option contracts (read-only); the Trump mirror
 

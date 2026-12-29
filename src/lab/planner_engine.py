@@ -448,7 +448,8 @@ class PlannerEngine:
         import datahealth
         from decimal import ROUND_DOWN
 
-        from lab.ai_trader import CENTS, contract_cost, select_contract
+        from lab import contract_log
+        from lab.ai_trader import CENTS, contract_cost, record_contract_check, select_contract
 
         trader, ai = self.trader, self.trader.config
         day = now.astimezone(NY).date()
@@ -463,9 +464,9 @@ class PlannerEngine:
         try:
             trader.rebuild_gate(day)
             budget = (trader.gate.state.nav * ai.risk_fraction).quantize(CENTS, rounding=ROUND_DOWN)
-            low, high = ai.options.dte[trigger.horizon]
-            chain = trader.chain.chain_for(trigger.symbol, min_expiry=day + timedelta(days=low),
-                                           max_expiry=day + timedelta(days=high))
+            # the same window the fire will use (the same-day window in trading days, ruling 2026-12-29)
+            window = contract_log.expiry_window(trigger.horizon, day, ai.options, trader.calendar)
+            chain = trader.chain.chain_for(trigger.symbol, min_expiry=window[0], max_expiry=window[1])
         except Exception as error:  # noqa: BLE001 - unchecked, never refused on a failed read
             log("unchecked", detail=f"{type(error).__name__}: {str(error)[:200]}")
             datahealth.report("AI trader planner", f"{trigger.tid} {trigger.symbol} {right}: the premium check at "
@@ -473,6 +474,9 @@ class PlannerEngine:
             return trigger, ""
         row["budget"] = str(budget)
         native, why = select_contract(chain, right, day, ai.options)
+        check = dict(symbol=trigger.symbol, right=right, horizon=trigger.horizon, chain=chain, window=window,
+                     tid=trigger.tid)
+        record_contract_check(trader.account.ledger, ai, "arming", pick=native, why=why, **check)
         if native is None:
             # no contract clears the floors now (or no chain): the fire re-checks the pick and the budget
             log("unchecked", detail=why)
@@ -485,6 +489,8 @@ class PlannerEngine:
             log("fits")
             return trigger, ""
         alternative, alt_why = select_contract(chain, right, day, ai.options, budget=budget, buffer=buffer)
+        record_contract_check(trader.account.ledger, ai, "arming_budget", pick=alternative, why=alt_why,
+                              budget=budget, **check)
         if alternative is not None:
             log("alternative", contract=alternative.occ_symbol, cost=str(contract_cost(alternative, buffer)),
                 strike=str(alternative.strike), expiry=alternative.expiration.isoformat(),

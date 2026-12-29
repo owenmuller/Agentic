@@ -341,8 +341,18 @@ def board(src: Inputs, *, chase: bool = True, bar_known: Optional[dict] = None):
             # the days with the single-stock bar and rules-first both on, apart, and the momentum
             # leaders (human rulings 2026-12-21, night): read at report time, for the human only
             both = ab_arms.overlap(ai_events, {t.pid: t.r for t in paper}, held_for=_plan_holder())
-            b.arms_lines, b.arms_card = ab_arms.lines(found, both), ab_arms.card_line(found, both)
-            src.extra["arms"] = ab_arms.as_dicts(found, both, starts=running)
+            # the day the same-day option window began to count trading days (human ruling 2026-12-29,
+            # later, item 3): every test's trades are also counted before and from it
+            split = getattr(getattr(getattr(src.config, "ai_trader", None), "options", None),
+                            "intraday_dte_sessions_from", None)
+            per = None
+            if split is not None:
+                per = ab_arms.periods(ai_events, {t.pid: t.r for t in paper}, split)
+                if ab_arms.PAST_CASES in found:
+                    per.update(ab_arms.periods(ab_arms.past_cases_rows(ai_events), {t.pid: t.r for t in paper}, split))
+            b.arms_lines = ab_arms.lines(found, both, per, split)
+            b.arms_card = ab_arms.card_line(found, both, per, split)
+            src.extra["arms"] = ab_arms.as_dicts(found, both, starts=running, per=per, split=split)
         except Exception as error:  # noqa: BLE001 - a report line; the board still goes
             datahealth.report("lab scoreboard", f"the A/B arms report failed ({type(error).__name__}: {error}); "
                                                 f"the card goes without it")
@@ -372,6 +382,18 @@ def board(src: Inputs, *, chase: bool = True, bar_known: Optional[dict] = None):
     except Exception as error:  # noqa: BLE001 - a report line; the board still goes
         datahealth.report("lab scoreboard", f"the plan refusal counts failed ({type(error).__name__}: {error}); the "
                                             f"card goes without them")
+    # option contract checks by rule, by week (human ruling 2026-12-29, later, item 2): logging only
+    if config.ai_trader is not None:
+        try:
+            from lab import contract_log
+
+            table = contract_log.weekly(ai_events, today)
+            start = config.ai_trader.options.intraday_dte_sessions_from
+            b.contract_lines = contract_log.lines(table, start)
+            b.contract_card = contract_log.card_line(table)
+        except Exception as error:  # noqa: BLE001 - a report line; the board still goes
+            datahealth.report("lab scoreboard", f"the option contract-check counts failed "
+                                                f"({type(error).__name__}: {error}); the card goes without them")
     return b
 
 
