@@ -83,6 +83,7 @@ from orchestrator.ops import (
     InstanceLock,
     RunLog,
     first_poll_lookback_seconds,
+    last_ok_polls,
     health_report,
     is_trading_weekday,
     mirror_silence,
@@ -1947,8 +1948,20 @@ def run() -> int:
             checks.audit.last_record_at(), datetime.now(timezone.utc)
         )
         run_log.note("LOOKBACK", f"X first-poll lookback={lookback}s")
+        # Each X account's last successful read, from the run log's own POLL
+        # lines (human ruling 2026-12-29). The Trump mirror's first read starts
+        # there, up to 96 hours back, inside its spending cap; every other
+        # account keeps the 24-hour look-back above and only never starts
+        # later than its own last read.
+        x_last_read = last_ok_polls(run_log.path, [
+            source.id for klass in checks.signals_config.classes.values()
+            for source in klass.sources if "x" in tuple(source.platforms)
+        ])
+        for source_id, moment in sorted(x_last_read.items()):
+            run_log.note("LOOKBACK", f"{source_id} last successful read {moment.isoformat(timespec='seconds')}")
         x_search = XRecentSearchFetcher(
             first_poll_lookback_seconds=lookback,
+            last_read=x_last_read,
             # API max. A gap-sized first poll must not truncate the overnight
             # backlog to the newest 25; billing is per post returned either
             # way, and since_id keeps steady-state polls tiny.

@@ -65,6 +65,22 @@ def test_the_prompt_renders_when_the_post_was_said_and_how_old_it_is():
     assert "priced_in_analysis may be null" not in prompt
 
 
+def test_a_post_read_after_a_long_weekend_carries_its_true_age():
+    """Ruling 2026-12-29: the Trump mirror's first read goes back up to 96
+    hours. Such a post is rendered with the age it really has, on the same
+    stale path and the same rules as a 10-hour-old one: nothing is clamped."""
+    signal = class1(timedelta(hours=95, minutes=12))
+    assert signal_age(signal) == timedelta(hours=95, minutes=12) and class1_is_stale(signal)
+    prompt = build_user_prompt(signal)
+    assert "- posted at: 2026-09-11T01:55:02+00:00 (age at observation: 95h 12m" in prompt
+    assert "STALE for a real-time signal" in prompt
+    assert "priced_in_analysis is MANDATORY" in prompt
+    # the same text as any stale post gets: the long look-back changed no prompt
+    ten_hours = build_user_prompt(class1(timedelta(hours=10)))
+    assert prompt.replace("2026-09-11T01:55:02", "T").replace("95h 12m", "A") == (
+        ten_hours.replace("2026-09-14T15:07:02", "T").replace("10h 00m", "A"))
+
+
 def test_a_fresh_post_keeps_the_fresh_framing():
     fresh = build_user_prompt(class1(timedelta(minutes=2)))
     assert "- posted at: " in fresh and "age at observation: 2 min)" in fresh

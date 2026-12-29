@@ -22,6 +22,13 @@ truncates posts over 280 characters — a clipped trade call is a corrupted sign
 quotes and replies (retweets never arrive at all: the query carries ``-is:retweet``,
 because a retweet is someone else's words).
 
+One source may read further back (human ruling 2026-12-29: the Trump mirror only).
+A source that sets ``first_poll_lookback_hours`` starts its first read at its own LAST
+SUCCESSFUL READ, at most that many hours back, and pages through the window up to
+``first_poll_max_posts``, the spending cap of one read. A cap that is hit, and a last
+read older than the window, are each reported: the posts left unread are a data gap,
+never a silent one. Every other account keeps the shared session-gap look-back.
+
 The query is built from the source's configured ``handle``. Routing a second Class 1
 account (the Trump leg, pending the Truth API decision) is one route line in the
 orchestrator plus the handle already sitting in ``signals.yaml``.
@@ -33,10 +40,11 @@ import logging
 import os
 import time
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Optional, Sequence
+from typing import Callable, Mapping, Optional, Sequence
 
 import httpx
 
+import datahealth
 from signals.config import SourceConfig
 from signals.scanners import RawItem
 
@@ -45,6 +53,21 @@ X_SEARCH_URL = "https://api.x.com/2/tweets/search/recent"
 #: created_at for the timestamp; note_tweet for full long-post text; entities for
 #: cashtags; referenced_tweets to tell originals from quotes/replies.
 TWEET_FIELDS = "created_at,note_tweet,entities,referenced_tweets,author_id"
+
+#: What X bills for one post returned, in dollars (pay-per-use, about half a cent).
+POST_COST_USD = 0.005
+
+#: A long look-back never starts later than this before now: a relay posted just
+#: before the last successful read may not have been indexed yet. Re-read posts are
+#: dropped as seen and fall inside X's 24-hour billing dedup window.
+FIRST_POLL_FLOOR = timedelta(seconds=900)
+
+#: The most any other account's first read goes back (ruling 2026-08-26).
+SHARED_LOOKBACK_CEILING = timedelta(hours=24)
+
+#: The API's page size limits.
+_PAGE_MAX = 100
+_PAGE_MIN = 10
 
 logger = logging.getLogger("signals.x")
 
@@ -74,6 +97,7 @@ class XRecentSearchFetcher:
         seen: Optional[Sequence[str]] = None,
         read_warning_threshold: int = 200,
         warn_sink: Optional[Callable[[str], None]] = None,
+        last_read: Optional[Mapping[str, datetime]] = None,
     ) -> None:
         self._client = client or httpx.Client(timeout=timeout)
         self._bearer = bearer_token
@@ -93,6 +117,12 @@ class XRecentSearchFetcher:
         self._warn_sink = warn_sink
         self._reads_today = 0
         self._read_day: Optional[date] = None
+        #: When each source was last read successfully, by source id (ruling
+        #: 2026-12-29). A source with ``first_poll_lookback_hours`` starts there;
+        #: every other account only uses it to avoid starting later than it.
+        self._last_read: dict[str, datetime] = dict(last_read or {})
+        #: Sources whose too-short window was already reported this session.
+        self._window_reported: set[str] = set()
 
     @property
     def posts_read_today(self) -> int:
@@ -116,25 +146,44 @@ class XRecentSearchFetcher:
             "tweet.fields": TWEET_FIELDS,
         }
         since = self._since.get(handle)
+        #: The spending cap of this read, in posts; None for a one-request read.
+        cap: Optional[int] = None
         if since is not None:
             params["since_id"] = since
         else:
             # First poll of the session: minutes of history, not seven days of it.
-            start = self._clock() - self._lookback
+            start = self._first_poll_start(source)
             params["start_time"] = start.isoformat(timespec="seconds").replace(
                 "+00:00", "Z"
             )
+            if source.first_poll_lookback_hours:
+                cap = source.first_poll_max_posts
+                params["max_results"] = max(_PAGE_MIN, min(_PAGE_MAX, cap or _PAGE_MAX))
 
-        payload = self._fetch(params)
-        if not payload.get("data") and payload.get("errors"):
-            # a 200 that carries only errors is a failure, never "no new posts" (rule 2026-10-15)
-            first = (payload.get("errors") or [{}])[0]
-            raise XError(f"X search for {handle} returned errors and no posts: "
-                         f"{first.get('title') or first.get('detail') or first}")
-        posts = payload.get("data") or []
+        payload = self._page(params, handle)
+        posts = list(payload.get("data") or [])
         self._count_reads(posts, source)
-
         newest = (payload.get("meta") or {}).get("newest_id")
+        token = (payload.get("meta") or {}).get("next_token")
+        # A long first read pages back through its window, newest first, until the
+        # window is read or its spending cap is reached (ruling 2026-12-29). A
+        # failed page fails the whole read: since_id has not moved, so the next
+        # poll starts the window again and nothing is skipped.
+        while cap is not None and token and len(posts) < cap:
+            page_params = dict(params)
+            page_params["next_token"] = token
+            page_params["max_results"] = max(_PAGE_MIN, min(_PAGE_MAX, cap - len(posts)))
+            payload = self._page(page_params, handle)
+            more = list(payload.get("data") or [])
+            if not more:
+                token = None
+                break
+            self._count_reads(more, source)
+            posts.extend(more)
+            token = (payload.get("meta") or {}).get("next_token")
+        if cap is not None and token and len(posts) >= cap:
+            self._cap_reached(source, posts, cap)
+
         if newest:
             self._since[handle] = str(newest)
 
@@ -146,6 +195,65 @@ class XRecentSearchFetcher:
             self._seen.add(post_id)
             items.append(self._item(post, handle))
         return items
+
+    # -- the first read of a session ------------------------------------------------
+
+    def _first_poll_start(self, source: SourceConfig) -> datetime:
+        """Where the first read of a session starts.
+
+        Every account: the shared session-gap look-back (ruling 2026-08-26, 24
+        hours at most), or its own last successful read when that is earlier,
+        inside the same 24 hours. A source with ``first_poll_lookback_hours`` (ruling
+        2026-12-29, the Trump mirror only): its own last successful read, never
+        later than 15 minutes ago, never earlier than its window. With no last
+        read on record the whole window is read: the spending cap bounds it.
+        """
+        now = self._clock()
+        hours = source.first_poll_lookback_hours
+        if not hours:
+            start = now - self._lookback
+            # The shared look-back is measured from the newest audit record. Rows
+            # written after the close make that later than this account's last
+            # read (2026-12-29: a late backfill at 17:14 ET), so the read goes
+            # back to the account's own last successful read when that is
+            # earlier. The 24-hour cap of 2026-08-26 is unchanged.
+            last = self._last_read.get(source.id)
+            if last is not None and last < start:
+                start = max(last, now - SHARED_LOOKBACK_CEILING)
+            return start
+        earliest = now - timedelta(hours=hours)
+        last = self._last_read.get(source.id)
+        if last is None:
+            return earliest
+        if last < earliest:
+            if source.id not in self._window_reported:
+                self._window_reported.add(source.id)
+                gap = (now - last).total_seconds() / 3600
+                datahealth.report("X reads", (
+                    f"{source.id} was last read {gap:.0f} hours ago, longer than its {hours}-hour look-back: "
+                    f"posts made before {earliest:%Y-%m-%d %H:%M} UTC were not read"))
+            return earliest
+        return min(last, now - FIRST_POLL_FLOOR)
+
+    def _cap_reached(self, source: SourceConfig, posts: Sequence[dict], cap: int) -> None:
+        """The spending cap of one read was hit: say so, with what was left unread."""
+        stamps = sorted(str(p.get("created_at") or "") for p in posts if p.get("created_at"))
+        oldest = stamps[0] if stamps else "unknown"
+        message = (
+            f"{source.id}: the first read stopped at its spending cap of {cap} posts "
+            f"(about ${cap * POST_COST_USD:.2f}). {len(posts)} posts were read, back to {oldest}; "
+            f"older posts in the {source.first_poll_lookback_hours}-hour window were not read")
+        logger.warning("%s", message)
+        datahealth.report("X reads", message)
+
+    def _page(self, params: dict, handle: str) -> dict:
+        payload = self._fetch(params)
+        if not payload.get("data") and payload.get("errors"):
+            # a 200 that carries only errors is a failure, never "no new posts" (rule 2026-10-15)
+            first = (payload.get("errors") or [{}])[0]
+            raise XError(f"X search for {handle} returned errors and no posts: "
+                         f"{first.get('title') or first.get('detail') or first}")
+        return payload
 
     # -- one request ------------------------------------------------------------------
 

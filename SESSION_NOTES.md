@@ -4188,7 +4188,22 @@ Rulings (human, 2026-12-29, later; "All work after hours, under the server rule.
 
 **The backfill command removed (same ruling).** `orchestrator/mirror_backfill.py`, `tests/test_mirror_backfill.py`, the commands `mirror-backfill` and `mirror-backfill-write` and the operator-list entry are gone; `OPERATOR_COMMANDS` is again halt, resume, learn-promote, learn-demote; `tests/test_datasafety.py` is restored byte for byte to its `e7cf0de` version. The 36 `late_backfill` rows and the 16 late credibility rows written at 17:14 ET stay in the production record; the two `BACKFILL` lines in the run log stay too. If a backfill is ever wanted again, the module is in git at `d3a835e`.
 
-**State (12-29, 18:00 ET).** Full suite on the server, after hours and before the 18:30 jobs: 2,870 passed, 13 skipped, none failed (17:53 to 17:58 ET; 2,864 + 11 new − 5 removed with the backfill). The AI trader's guards run from its next start (Wed 08:40 ET), the main book's from 09:15, the mirror's from 09:20.
+**State (12-29, 18:00 ET).** Full suite on the server, after hours and before the 18:30 jobs: 2,870 passed, 13 skipped, none failed (17:53 to 17:58 ET; 2,864 + 11 new − 5 removed with the backfill). Deployed 17:59 ET as `97c39ac` (GitHub, the server's repository and checkout, `refs/github/main`: all equal; feed: no errors). The AI trader's guards run from its next start (Wed 08:40 ET), the main book's from 09:15, the mirror's from 09:20.
+
+**1. The Trump feed reads back to its last successful read, up to 96 hours (recorded in CLAUDE.md § Class 1, fault C).**
+- `signals.yaml`: `first_poll_lookback_hours: 96` and `first_poll_max_posts: 200` on `trump_mirror_ttox` only; `SourceConfig` refuses one without the other. `signals/x.py`: the first read of a session starts at the source's last successful read (never later than 15 minutes ago, never earlier than 96 hours), pages with `next_token` (the parameter the 12-29 pull used live), and stops at the cap.
+- `ops.last_ok_polls` reads the last successful read of each X account from the run log's `POLL <source> ok` lines; the session writes one `LOOKBACK <source> last successful read ...` line each at start.
+- **A side effect of the backfill, found and fixed here.** The 36 backfill rows are stamped 17:14 ET, later than the session's last read (16:00 ET). The shared look-back is measured from the newest audit record, so the 12-30 start would have skipped 16:00 to 17:14 ET on 12-29 for all four X accounts. Now every account starts no later than its own last successful read, still inside its 24 hours. On a normal day this moves the start by seconds.
+- **Cautious readings, noted and not sent for approval:**
+  - The cap is 200 posts, about $1.00 a read (the ruling gave no figure; the account posts about 20 a day, so 96 hours is about 80; 200 is two requests). The number is stated to the human in the report.
+  - "Last successful read" is the run log's last `POLL ... ok` line for that source, not the audit log.
+  - At the cap the OLDEST posts are the ones left unread (X returns newest first), and the card says back to when.
+  - A last read older than 96 hours is carded too (the posts before the window are a data gap).
+  - The warnings are yellow data cards (source "X reads"), not the run log's READS line, whose card says "volume, not a bug".
+  - A failed page fails the whole read; `since_id` does not move, so the next poll reads the window again.
+  - The 15-minute floor of the shared look-back is kept for this source.
+- True age: no code change was needed. `tests/test_staleness.py` gained a 95-hour case: same prompt text as a 10-hour-old post, with its own timestamp and "95h 12m". No prompt changed, so no golden replay was needed.
+- Tests: `tests/test_x_lookback.py` (20), one in `tests/test_staleness.py`. Full suite on the server (18:02 to 18:09 ET, before the 18:30 jobs): 2,891 passed, 13 skipped, none failed. Deployed the same evening, before the Wed 09:15 ET start, so the 12-30 first read starts at 16:00 ET on 12-29 for every X account.
 
 ### 2026-12-29 — four faults: the ladder's read retry and red card; the Dec 30 card's wording; missing option contracts (read-only); the Trump mirror
 

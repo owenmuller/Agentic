@@ -273,6 +273,17 @@ classes:
         required_marker: '\(\s*TS:[^)]*\)'
         silence_warning_trading_days: 2
         daily_read_warning: 200
+        # Human ruling 2026-12-29 (this source only; every other X account
+        # keeps the 24-hour look-back of 2026-08-26): the first read after a
+        # start goes back to this source's last successful read, at most 96
+        # hours, so a weekend or a holiday is read on the next session day.
+        first_poll_lookback_hours: 96
+        # The spending cap of one read: 200 posts, about $1.00 (X bills about
+        # half a cent a post returned). The number is the builder's reading,
+        # flagged: the account posts about 20 a day, so 96 hours is about 80.
+        # Past the cap the oldest posts in the window stay unread and a
+        # warning is carded.
+        first_poll_max_posts: 200
         monthly_cost: 0 # rides the Class 1 X pay-per-use budget above
         # Feed cost is billed from here, not from the window start
         # (ruling 2026-08-28): the date this source was wired.

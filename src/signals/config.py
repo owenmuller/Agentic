@@ -242,6 +242,15 @@ class SourceConfig(_Strict):
     #: since_id regression re-reads the same posts every poll, and the bug should
     #: show in run.log before it shows on the bill.
     daily_read_warning: Optional[int] = None
+    #: For pay-per-use feeds (X), human ruling 2026-12-29: the first read after a
+    #: start goes back to this source's LAST SUCCESSFUL READ, at most this many
+    #: hours. Unset, the source keeps the session-gap look-back every X account
+    #: shares (24 hours at most, ruling 2026-08-26). Set for the Trump mirror only.
+    first_poll_lookback_hours: Optional[int] = Field(default=None, ge=1, le=168)
+    #: The spending cap of one read, in posts returned (X bills about half a cent
+    #: each). Past it the read stops, the oldest posts in the window stay unread,
+    #: and a warning is carded. Required with ``first_poll_lookback_hours``.
+    first_poll_max_posts: Optional[int] = Field(default=None, ge=100, le=1000)
     #: What this feed costs per month, in dollars. Attribution prorates it against the
     #: class's P&L: a signal class must out-earn its own feed, and the weekly report
     #: is where that verdict lives. Zero for free feeds and for sources not yet built.
@@ -259,6 +268,15 @@ class SourceConfig(_Strict):
     #: does the publication pop exist? Measurement only; nothing trades on this
     #: list, and editing it is editing a report, not a strategy.
     spotlight_filers: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _a_long_look_back_has_a_spending_cap(self) -> "SourceConfig":
+        if (self.first_poll_lookback_hours is None) != (self.first_poll_max_posts is None):
+            raise ValueError(
+                f"source {self.id!r}: first_poll_lookback_hours and first_poll_max_posts are set together "
+                f"or not at all (a longer look-back needs its spending cap, ruling 2026-12-29)"
+            )
+        return self
 
     @property
     def classifies_posts(self) -> bool:

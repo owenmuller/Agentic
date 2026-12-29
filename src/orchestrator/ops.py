@@ -37,6 +37,7 @@ except ImportError:  # POSIX
     msvcrt = None
     import fcntl
 
+import datahealth
 from audit.log import AuditLog
 from signals.scanners import MARKET_CLOSE, MARKET_OPEN, MARKET_TIMEZONE
 
@@ -160,6 +161,46 @@ def first_poll_lookback_seconds(
         return ceiling_seconds
     gap = (now - last_alive).total_seconds()
     return int(min(max(gap, floor_seconds), ceiling_seconds))
+
+
+def last_ok_polls(path: Path, source_ids: Iterable[str]) -> dict[str, datetime]:
+    """When each source was last read successfully, from the run log's own
+    ``<time> POLL <source> ok ...`` lines (human ruling 2026-12-29: the Trump
+    mirror's first read starts at its last successful read).
+
+    The newest audit record is not that time: rows written after the close (a
+    late backfill, 2026-12-29 17:14 ET) are newer than the last read, and a
+    look-back measured from them skips what was posted in between. A source
+    with no such line is left out, never guessed: its reader then falls back
+    to its own ceiling. A missing log is a fresh directory and gives nothing;
+    a log that cannot be read is reported.
+    """
+    wanted = set(source_ids)
+    found: dict[str, datetime] = {}
+    if not wanted or not path.exists():
+        return found
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as error:
+        datahealth.report("X reads", f"the run log could not be read for the last successful reads "
+                                     f"({type(error).__name__}); each X account reads its full look-back")
+        return found
+    for line in reversed(lines):
+        parts = line.split(" ", 4)
+        if len(parts) < 4 or parts[1] != "POLL" or parts[3] != "ok" or parts[2] not in wanted:
+            continue
+        if parts[2] in found:
+            continue
+        try:
+            moment = datetime.fromisoformat(parts[0])
+        except ValueError:
+            continue
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        found[parts[2]] = moment
+        if len(found) == len(wanted):
+            break
+    return found
 
 
 class RunLog:
