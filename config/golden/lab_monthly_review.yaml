@@ -155,7 +155,8 @@ cases:
 
     - no intraday entry after 15:15 ET, no entry after 15:30 ET; intraday out at 15:50; days 5 sessions, weeks 20
 
-    - options: expiry windows {''intraday'': (0, 2), ''days'': (7, 14), ''weeks'': (7, 45)} days; |delta| 0.4-0.7; open interest
+    - options: expiry windows {''intraday'': (0, 2), ''days'': (7, 14), ''weeks'': (7, 45)} days, the intraday window in trading days from 2026-12-30
+    (calendar days before it); |delta| 0.4-0.7; open interest
     >= 100; spread <= 0.15
 
     - stops and targets read the quote rule: the mid only within a 2% spread; a long''s stop on a tight bid, else the last
@@ -471,7 +472,8 @@ cases:
 
     - no intraday entry after 15:15 ET, no entry after 15:30 ET; intraday out at 15:50; days 5 sessions, weeks 20
 
-    - options: expiry windows {''intraday'': (0, 2), ''days'': (7, 14), ''weeks'': (7, 45)} days; |delta| 0.4-0.7; open interest
+    - options: expiry windows {''intraday'': (0, 2), ''days'': (7, 14), ''weeks'': (7, 45)} days, the intraday window in trading days from 2026-12-30
+    (calendar days before it); |delta| 0.4-0.7; open interest
     >= 100; spread <= 0.15
 
     - stops and targets read the quote rule: the mid only within a 2% spread; a long''s stop on a tight bid, else the last

@@ -219,3 +219,29 @@ def test_every_trade_and_group_carries_its_r_multiple_and_the_risk_it_had_at_sta
             "options carry 33.3x the per-trade risk of stocks and ETFs.") in text
     table = review.trade_table(done, dollars=False)
     assert "-3.0% on cost, -1.00R" in table and "+20.0% on cost, +0.20R" in table
+
+
+def test_the_options_line_says_trading_days_from_the_recorded_date_and_nothing_else_changed():
+    """Human ruling 2026-12-29 (later): the same-day option window counts
+    trading days from 2026-12-30; this one line of the rules list says so, and
+    no other line of the prompt moved."""
+    import yaml
+    from pathlib import Path
+
+    config = LabConfig.load().ai_trader
+    start = config.options.intraday_dte_sessions_from
+    assert start is not None
+    now = review.rules_in_force(config).splitlines()
+    unset = config.model_copy(update={"options": config.options.model_copy(update={"intraday_dte_sessions_from": None})})
+    before = review.rules_in_force(unset).splitlines()
+    changed = [(a, b) for a, b in zip(before, now) if a != b]
+    assert len(before) == len(now) and len(changed) == 1
+    old, new = changed[0]
+    assert old.startswith("- options: expiry windows {'intraday': (0, 2), 'days': (7, 14), 'weeks': (7, 45)} days; |delta|")
+    assert new == old.replace(" days; |delta|", f" days, the intraday window in trading days from {start.isoformat()} "
+                                                f"(calendar days before it); |delta|")
+    # the golden cases replay the line as production renders it today
+    golden = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "golden"
+                             / "lab_monthly_review.yaml").read_text(encoding="utf-8"))
+    for case in golden["cases"]:
+        assert new in case["rules"].splitlines(), case["id"]

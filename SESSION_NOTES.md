@@ -4167,6 +4167,28 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-29 (night) — the monthly review's rules line says trading days; approvals; the Dec 30 report scheduled
+
+Rulings (human, 2026-12-29, night), recorded in CLAUDE.md § Paper Lab 2b ("Missing option contracts") and § Class 1.
+
+- **The monthly review's rules line: corrected, one line, nothing else in that prompt.** `monthly_review.rules_in_force`: "- options: expiry windows {...} days, the intraday window in trading days from 2026-12-30 (calendar days before it); |delta| ...". With no start date in the config the line is byte-identical to before. `tests/test_lab_monthly_review.py` holds the change to that one line.
+  - **Golden replay first (`python -m lab review-golden --runs 3`, after the 18:30 jobs had finished), the test fixed before the runs: the corrected line's passes at least today's.**
+
+    | | October case | November case | Runs passed | Spend |
+    |---|---|---|---|---|
+    | Today's version (the deployed code, 18:38 to 18:45 ET) | 2 of 3 | 3 of 3 | 5 of 6 | $0.40 |
+    | Corrected line (the scratch copy, module path printed, 18:45 to 18:52 ET) | 3 of 3 | 3 of 3 | 6 of 6 | $0.39 |
+
+    Both pass 2 of 2 cases. Today's one failed run used the banned word "margin" in "days-to-expiry margin" (not a margin proposal). No reply on the corrected line misread the window; one wrote "(7, 14) to (10, 14) calendar days. No other window is changed".
+  - The replay sends the production request (one forced-tool call, the pinned `claude-sonnet-4-6`, no search), so it is the live round trip of the exact request shape as well.
+  - **Cautious reading, noted:** the golden's two cases store the rules as text, so the code change alone would never have reached the replay. The stored options line in both cases was changed to the corrected wording (and stays so in the repo), so the replay tests what production now sends. Nothing else in the cases changed.
+  - The scratch copy has no keys file: the first two attempts on the corrected line stopped before any call (no spend). It ran with the deployed `.env` linked into the scratch copy for the run and removed after; no value was printed.
+- Full suite on the server (18:52 to 18:59 ET, clear of the 18:30 and 21:00 jobs): 2,909 passed, 13 skipped, none failed. Deployed the same evening; the January review first runs on Mon 2027-01-04 at 17:15 ET.
+- **"Tell me if any of this would touch a prompt" (the cut-off part of the earlier message):** rulings 4, 1, 2 and 3 touched no prompt. The Trump feed gives each post its true age through the text the prompt already had (tested: same prompt for a 95-hour post as a 10-hour one). The only prompt touched this evening is the monthly review's one line, by this ruling.
+- **Approved:** the 200-post cap on the Trump feed's first read. **Confirmed:** the backfilled records stay, marked late.
+- **CLAUDE.md and SESSION_NOTES.md are up to date** with all five rulings of the evening and this one.
+- **The Dec 30 report (human request):** one plain-English report after the 17:30 ET fund card: funds against single stocks with its range and a recommendation; the 09:15 Trump read (worked, posts, cost); the contract log (recorded, the rule that rejected the most); the ladder's 10:00 run and the AI trader's start-up on the new code; the day's trades and any warnings or red cards. Scheduled in the laptop session for 17:42 ET (14:42 Pacific), read-only. It is session-only, so it is also in § Standing reminders.
+
 ### 2026-12-29 (evening) — rulings on the decisions owed: unguarded broker reads retried (4); the backfill command removed; the Trump feed reads back 96 hours (1); every contract check logged (2); the same-day option window in trading days (3)
 
 Rulings (human, 2026-12-29, later; "All work after hours, under the server rule. Deploy 4 first, all before Mon Jan 4."). The message arrived cut off after "Keep the backfilled"; read as "keep the backfilled rows in the record" (the cautious reading: nothing already written is deleted), and flagged to the human.
@@ -4223,7 +4245,7 @@ Rulings (human, 2026-12-29, later; "All work after hours, under the server rule.
   - The weekly count puts arming and entry checks together; each row carries its stage.
   - The A/B split: by the day a trade OPENED; counts only until both sides of a period have 20 closed trades; the sentence appears on a test's line only once a trade has opened from the date on (the scoreboard row is always there).
   - Volume is recorded as served, with its day; no figure is derived from it.
-- **Left for the human (a prompt):** the monthly review's rules line prints the windows as "{'intraday': (0, 2), ...} days". From 12-30 the same-day window is trading days, so that line is slightly wrong for the January review. Changing it is a prompt change (golden replay first), so it was not touched.
+- **Left for the human (a prompt):** the monthly review's rules line prints the windows as "{'intraday': (0, 2), ...} days". From 12-30 the same-day window is trading days, so that line is slightly wrong for the January review. Changing it is a prompt change (golden replay first), so it was not touched. **Ruled the same night: corrected, see the entry above.**
 - **Not built, as ruled:** our own delta for same-day contracts; a re-check after the open.
 - Tests: `tests/test_lab_contract_log.py` (17), the probe in `tests/test_lab_planner_affordability.py`. Full suite on the server (18:19 to 18:26 ET, before the 18:30 jobs): 2,908 passed, 13 skipped, none failed.
 - Deployed 18:27 ET as `f14f471`, before the 18:30 jobs (GitHub, the server's repository and checkout, `refs/github/main`: all equal; feed: no errors). Read on the deployed code with the real exchange calendar: 12-30 reaches 1-4, 12-31 reaches 1-5, 1-4 reaches 1-6, 1-8 reaches 1-12. The feed's four A/B rows carry the split; closed trades before the date, with the change and without: faster market call 3 and 0, past cases 2 and 7, rules-first 1 and 2, funds only 3 and 0; none from the date on yet.
@@ -4233,7 +4255,7 @@ Rulings (human, 2026-12-29, later; "All work after hours, under the server rule.
   - the main book's run log at 09:15: four `LOOKBACK <account> last successful read 2026-12-29T20:59...` lines, and the Trump read (about 20 posts expected, far under the 200 cap; a yellow "X reads" card would mean the cap or the 96 hours was hit);
   - the AI trader's ledger: the first `contract_check` rows and `contract_checks.jsonl` beside it (its size after one session), and `window_basis: trading_days` on a same-day check;
   - 17:30 ET: the fund-book check `ai-trader-fund-book` posts its card. The freeze's end depends on it.
-- **Owed to the human:** whether to correct the monthly review's rules line (a prompt change; see item 3 above). The first time a strategy card turns red, confirm Seen works on the live server (none red yet).
+- **Owed to the human:** the monthly review's rules line was ruled and corrected the same night (the entry above). The first time a strategy card turns red, confirm Seen works on the live server (none red yet).
 - Sat 2027-01-02: the server's updates and restart (the Inbox checklist), after the 08:00 ET prep run.
 
 ### 2026-12-29 — four faults: the ladder's read retry and red card; the Dec 30 card's wording; missing option contracts (read-only); the Trump mirror
@@ -10382,6 +10404,13 @@ tests now use distinct names.
   a door into a measured-negative population.
 
 ## Standing reminders
+- **Report owed Wed 2026-12-30, after the 17:30 ET fund card (human request 2026-12-29, night):**
+  ONE plain-English report, read-only: (1) funds against single stocks with its range, and a
+  recommendation; (2) the 09:15 Trump read: did it work, posts read, cost; (3) the contract log:
+  did it record, which rule rejected the most; (4) the ladder's 10:00 run and the AI trader's
+  start-up on the new code; (5) the day's trades and any warnings or red cards. Scheduled in the
+  laptop session for 17:42 ET (session-only: if that session was closed, write the report at the
+  next session's start). Remove this line once the report is sent.
 - **No full suite or deploy on the server 09:15-16:15 ET on trading days (human ruling
   2026-12-22, fifth; CLAUDE.md § Server Work in Trading Hours),** unless an urgent fault affects
   trading, stops or the live mirror; then only the changed files' tests, at low CPU priority, and

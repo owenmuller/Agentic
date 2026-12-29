@@ -477,6 +477,12 @@ def rules_in_force(cfg: Any) -> str:
     """The AI trader's rules as configured: the model must not re-propose what
     already holds, and proposes changes against these."""
     o = cfg.options
+    # the same-day window counts trading days from its start date (human rulings 2026-12-29, later:
+    # item 3, and the correction of this one line; nothing else in the prompt changed). With no
+    # start date the line is byte-identical to before
+    start = getattr(o, "intraday_dte_sessions_from", None)
+    sessions = "" if start is None else (f", the intraday window in trading days from {start.isoformat()} "
+                                         f"(calendar days before it)")
     return "\n".join([
         f"- {len(cfg.scan_times)} scans a session at {', '.join(cfg.scan_times)} ET; up to {cfg.max_ideas_per_scan} "
         f"ideas a scan; at most {cfg.max_positions} open positions",
@@ -490,7 +496,7 @@ def rules_in_force(cfg: Any) -> str:
         f"- no intraday entry after {cfg.no_intraday_entries_after} ET, no entry after {cfg.no_entries_after} ET; "
         f"intraday out at {cfg.intraday_close}; days {cfg.horizon_sessions.get('days')} sessions, weeks "
         f"{cfg.horizon_sessions.get('weeks')}",
-        f"- options: expiry windows {dict(o.dte)} days; |delta| {o.delta_min}-{o.delta_max}; open interest >= "
+        f"- options: expiry windows {dict(o.dte)} days{sessions}; |delta| {o.delta_min}-{o.delta_max}; open interest >= "
         f"{o.min_open_interest}; spread <= {o.max_spread_pct_of_mid}",
         "- stops and targets read the quote rule: the mid only within a 2% spread; a long's stop on a tight bid, "
         "else the last trade; never a wide quote's mid (2026-11-12)",
