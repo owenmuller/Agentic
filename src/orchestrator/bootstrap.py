@@ -32,6 +32,7 @@ from typing import Callable, Optional
 from audit.log import AuditLog, default_data_dir
 from execution.alpaca import AlpacaAdapter
 from execution.base import BrokerAdapter, BrokerError, BrokerPermissions
+from execution.broker_reads import RetryingReads
 from execution.environment import load_environment, require_paper_or_confirmed_live
 from research.client import AnthropicResearchClient, LLMClient
 from research.config import ResearchConfig
@@ -333,9 +334,13 @@ def preflight(
     orchestrator_config = orchestrator_config or OrchestratorConfig.load()
 
     # 3. The broker. Cash and positions are read, never reconstructed.
+    #    These start-up reads are retried (human ruling 2026-12-29, item 4:
+    #    three tries, reads only, never an order). Everything built below keeps
+    #    the plain adapter, so the session's engines behave as they always have.
     adapter = adapter or AlpacaAdapter()
-    cash = adapter.get_buying_power()
-    positions = adapter.get_positions()
+    reads = RetryingReads(adapter, what="main book broker")
+    cash = reads.get_buying_power()
+    positions = reads.get_positions()
     logger.info("broker reachable: %s cash across %d positions", cash, len(positions))
 
     # What the ACCOUNT permits, vs what the code can express. The system's real
@@ -343,7 +348,7 @@ def preflight(
     # short, or a margin buy — so an over-permissive account is not unsafe, but on a
     # live account the broker-side configuration is a defence-in-depth layer, and a
     # missing layer gets said out loud on day one, not found in an incident.
-    permissions = adapter.permissions()
+    permissions = reads.permissions()
     logger.info("broker account permits: %s", permissions.describe())
     for finding in permissions.excess_permissions():
         logger.warning(

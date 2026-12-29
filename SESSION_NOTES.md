@@ -4167,6 +4167,29 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-29 (evening) — rulings on the decisions owed: unguarded broker reads retried (4); the backfill command removed; 1, 2 and 3 to build before Mon Jan 4
+
+Rulings (human, 2026-12-29, later; "All work after hours, under the server rule. Deploy 4 first, all before Mon Jan 4."). The message arrived cut off after "Keep the backfilled"; read as "keep the backfilled rows in the record" (the cautious reading: nothing already written is deleted), and flagged to the human.
+
+**4. The AI trader's and the main book's unguarded broker reads (recorded in CLAUDE.md § Paper Lab 2a).**
+- The wrapper moved to `execution/broker_reads.py` so the main book can import it (the orchestrator imports nothing from `lab`); `lab/broker_reads.py` re-exports it. `permissions` joined the retried reads. Reads only: placing and cancelling still pass straight through, one call each.
+- **AI trader, start-up:** `open_account(retry_start=True)` retries the preflight account read; the first clock read is retried too. A read that still fails sends one red card, "AI trader: did not start, action needed" ("Stops and targets are NOT being watched until it starts."), and the error is re-raised, so the unit fails and systemd restarts it after 5 minutes (at most three starts an hour).
+- **AI trader, in session:** the 15-minute snapshot, the clock re-read at the open, the kill-switch card's read and the end-of-day card are retried; if still failing, skipped with a logged warning and a yellow data card ("... was skipped ... Stops and targets are still being watched."). The session carries on and returns 0. Nothing exits for a failed read.
+- **Main book, start-up:** `preflight` reads buying power, positions and permissions through the retry. A read that still fails writes a run-log ERROR line starting `START FAILED: `, which the observer turns into "Main book: did not start, action needed", and `run()` returns 1 (the unit restarts as above).
+- **Live mirror:** the end-of-day card block is guarded the same way (a warning and a yellow card; the session still ends cleanly).
+- **Cautious readings, noted and not sent for approval (the freeze rule):**
+  - Only the unguarded reads are retried. The engines (the AI trader's, the main book's, the mirror's) keep the plain adapter, so the reads inside their ticks behave exactly as before.
+  - A failed start still exits after its red card; it is never run half-read.
+  - Any exception at the AI trader's start-up reads sends the card, not only a broker error. A refusal (`LabRefused`: wrong account, not paper) stays uncarded here, as before.
+  - The clock re-read at the open is treated as in session: it falls back to the close time read before the open.
+  - The kill-switch card is still sent when its read fails, without today's return.
+  - The skip warnings go out as yellow data cards through `datahealth.report`, so they are red on the dashboard like any production data gap.
+- Tests: `tests/test_broker_read_guards.py` (11), `tests/test_lab_ladder_reads.py` updated.
+
+**The backfill command removed (same ruling).** `orchestrator/mirror_backfill.py`, `tests/test_mirror_backfill.py`, the commands `mirror-backfill` and `mirror-backfill-write` and the operator-list entry are gone; `OPERATOR_COMMANDS` is again halt, resume, learn-promote, learn-demote; `tests/test_datasafety.py` is restored byte for byte to its `e7cf0de` version. The 36 `late_backfill` rows and the 16 late credibility rows written at 17:14 ET stay in the production record; the two `BACKFILL` lines in the run log stay too. If a backfill is ever wanted again, the module is in git at `d3a835e`.
+
+**State (12-29, 18:00 ET).** Full suite on the server, after hours and before the 18:30 jobs: 2,870 passed, 13 skipped, none failed (17:53 to 17:58 ET; 2,864 + 11 new − 5 removed with the backfill). The AI trader's guards run from its next start (Wed 08:40 ET), the main book's from 09:15, the mirror's from 09:20.
+
 ### 2026-12-29 — four faults: the ladder's read retry and red card; the Dec 30 card's wording; missing option contracts (read-only); the Trump mirror
 
 Rulings (human, 2026-12-29), recorded in CLAUDE.md: § Paper Lab 2a (the ladder), § AI Trader Improvement Plan "Fund book" (the card), § Paper Lab "Option premium at arming" (the investigation), § Class 1 (the mirror). All work after the close, under the server rule. The freeze stands: these are fault fixes. No risk cap, stop, sizing rule, prompt or live switch changed, and no quality rule was loosened.
@@ -4242,7 +4265,7 @@ Rulings (human, 2026-12-29), recorded in CLAUDE.md: § Paper Lab 2a (the ladder)
 
 **State at close-out (12-29, 17:16 ET).** Commit `d3a835e`, on GitHub, the server's repository and its checkout (refs checked). Full suite on the server, after hours and between the scheduled jobs: 2,864 passed (16:58 run: one failure, the data guard's fence on operator commands, fixed; 17:06 run: green). Feed: no errors. The deployed `python -m lab fund-shadow` prints the new wording; the droplet check `ai-trader-fund-book` runs it Wed 12-30 at 17:30 ET. The ladder's fix runs from its next run (Wed 10:00 ET); the mirror's fixes from the main session's next start.
 
-**Decisions owed by the human:** (1) whether to raise the 24-hour first-poll look-back so weekends and holidays are read (X bills about half a cent a post returned, and one request returns at most 100, so a longer look-back also needs paging); (2) which option-contract steps to take: logging only, the after-open re-check, and the four that are rule changes; (3) whether to guard the AI trader's single broker reads outside its tick, and the main book's start-up read.
+**Decisions owed by the human:** (1) whether to raise the 24-hour first-poll look-back so weekends and holidays are read (X bills about half a cent a post returned, and one request returns at most 100, so a longer look-back also needs paging); (2) which option-contract steps to take: logging only, the after-open re-check, and the four that are rule changes; (3) whether to guard the AI trader's single broker reads outside its tick, and the main book's start-up read. **All three were ruled the same evening: see the entry above.**
 
 ### 2026-12-28 — catch-up Dec 23-28 (read-only); the ladder's failed run; the restart checklist moved to Sat Jan 2
 

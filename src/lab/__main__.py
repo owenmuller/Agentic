@@ -54,6 +54,7 @@ from pathlib import Path
 import datahealth
 import datasafety
 from lab.account import LabAccount, LabRefused, LabState, Ledger, open_account
+from lab.broker_reads import RetryingReads
 from lab.config import LabConfig
 from execution import cards
 from execution.alerts import Alerter, data_sink
@@ -443,21 +444,47 @@ def run_session(name: str) -> int:
     if config.ai_trader is None or config.account(name).sleeve != "ai_trader":
         print(f"LAB {name}: not an AI-trader account", file=sys.stderr)
         return 3
+    label = DISPLAY.get(name, name)
+    # Broker reads outside the guarded tick (human ruling 2026-12-29, item 4):
+    # each is retried (three tries, reads only, never an order). A start-up
+    # read that still fails sends a red card saying stops are not being
+    # watched, then the error ends the start and systemd tries again. In
+    # session, a snapshot or card read that still fails is skipped with a
+    # warning; the loop goes on watching stops and targets and never exits for it.
     try:
-        account = open_account(name, config)
+        account = open_account(name, config, retry_start=True)
     except LabRefused as refusal:
         print(f"LAB {name} REFUSED TO START: {refusal}", file=sys.stderr)
         return 3
+    except Exception as error:
+        _start_failed(name, label, f"the account could not be read at start: {type(error).__name__}: {error}",
+                      detail=traceback.format_exc())
+        raise
+    reads = RetryingReads(account.adapter, what=f"lab {name} broker")
     alerter = Alerter(status_path=account.data_dir / "alerts_status.json")
-    label = DISPLAY.get(name, name)
     _guard_cards(alerter, name, label)
     benchmark = BenchmarkMoves(api_key=account.api_key, api_secret=account.api_secret)
     quotes, chain, llm = _ai_parts(account, config)
     holder: dict = {}
 
+    def skipped(what: str, error: BaseException) -> None:
+        logging.getLogger("lab").warning("%s skipped: %s: %s", what, type(error).__name__, error)
+        datahealth.report(f"{label} broker", f"{what} was skipped: {type(error).__name__}: {error}. "
+                                             f"Stops and targets are still being watched.")
+
+    def snapshot() -> None:
+        try:
+            _ai_snapshot(account, trader, reads)
+        except Exception as error:  # noqa: BLE001 - a snapshot never ends the session
+            skipped("the account snapshot", error)
+
     def kill_switch(subject: str, body: str) -> None:
         state = holder["trader"].gate.state
-        snap = account.adapter.account_snapshot()
+        try:
+            snap = reads.account_snapshot()
+        except Exception as error:  # noqa: BLE001 - the card goes out without today's return
+            skipped("the kill-switch card's read of today's return", error)
+            snap = {}
         prior = float(snap.get("last_equity") or 0)
         alerter.card(f"lab-{name}-kill-switch", cards.kill_switch_card(
             label, float(state.nav), float(state.high_water_mark),
@@ -492,7 +519,12 @@ def run_session(name: str) -> int:
             alerter.card(f"lab-{name}-tick", cards.crash_card(
                 label, f"{local:%b} {local.day}, {local:%H:%M} ET", f"{type(error).__name__}: {error}"))
     try:
-        clock = account.adapter.market_clock()
+        try:
+            clock = reads.market_clock()
+        except Exception as error:
+            _start_failed(name, label, f"the market clock could not be read at start: {type(error).__name__}: {error}",
+                          detail=traceback.format_exc(), alerter=alerter)
+            raise
         now = datetime.now(timezone.utc)
         if not clock.get("is_open"):
             opens = datetime.fromisoformat(str(clock["next_open"]).replace("Z", "+00:00"))
@@ -520,7 +552,11 @@ def run_session(name: str) -> int:
                     guarded(trader.premarket, f"pre-market plan step {hhmm}")
             print(f"LAB {name}: waiting for the open at {opens.isoformat()}")
             _time.sleep(max(0.0, (opens - datetime.now(timezone.utc)).total_seconds()))
-            clock = account.adapter.market_clock()
+            try:
+                clock = reads.market_clock()
+            except Exception as error:  # noqa: BLE001 - the session has begun: never exit for it
+                # the clock read before the open already carries today's close
+                skipped("the market clock read at the open (the close time read before the open is used)", error)
         closes = datetime.fromisoformat(str(clock["next_close"]).replace("Z", "+00:00"))
         print(f"LAB {name}: session open; ticking every {config.ai_trader.tick_seconds}s until {closes.isoformat()}"
               + (f"; triggers watched every {config.ai_trader.planner.watch_seconds}s" if planning else ""))
@@ -533,28 +569,51 @@ def run_session(name: str) -> int:
             elif planning:
                 guarded(trader.watch, "trigger watch")
             if _time.monotonic() - last_snapshot > 900:
-                _ai_snapshot(account, trader)
+                snapshot()
                 _library_sync(account)
                 last_snapshot = _time.monotonic()
             _time.sleep(config.ai_trader.planner.watch_seconds if planning else config.ai_trader.tick_seconds)
-        _ai_snapshot(account, trader)
+        snapshot()
         _library_sync(account)
         print(f"LAB {name}: session closed")
         # End of day (#reports; red if the kill switch is on) - ruling 2026-10-12.
         today = datetime.now(timezone.utc).astimezone(reports.NY).date()
-        alerter.card(f"lab-{name}-eod-{today}", reports.ai_day_report(
-            account.ledger.events(), account.adapter.account_snapshot(), list(trader.positions().values()),
-            benchmark.today(), float(config.ai_trader.daily_spend_cap_usd), account.state.kill_switch_tripped,
-            today))
+        try:
+            alerter.card(f"lab-{name}-eod-{today}", reports.ai_day_report(
+                account.ledger.events(), reads.account_snapshot(), list(trader.positions().values()),
+                benchmark.today(), float(config.ai_trader.daily_spend_cap_usd), account.state.kill_switch_tripped,
+                today))
+        except Exception as error:  # noqa: BLE001 - a card never fails the session
+            skipped("the end-of-day card", error)
         return 0
     finally:
         alerter.close()
 
 
-def _ai_snapshot(account: LabAccount, trader) -> None:
+def _start_failed(name: str, label: str, what: str, *, detail: str = "", alerter: Optional[Alerter] = None) -> None:
+    """One red card for a trading program that could not start (human ruling
+    2026-12-29, item 4): it says stops are not being watched. Never raises:
+    the card must not hide the failure it reports."""
+    try:
+        from execution.environment import load_environment
+
+        load_environment()   # an alerter built before the keys load is silently disabled
+        own = alerter is None
+        if own:
+            alerter = Alerter(status_path=datasafety.resolve_lab_data_dir(name) / "alerts_status.json")
+        local = datetime.now(timezone.utc).astimezone(reports.NY)
+        alerter.card(f"lab-{name}-start-failed-{local:%Y-%m-%d-%H%M%S}",
+                     cards.start_failed_card(label, f"{local:%b} {local.day}, {local:%H:%M} ET", what, detail))
+        if own:
+            alerter.close()
+    except Exception:  # noqa: BLE001
+        logging.getLogger("lab").exception("the failed-start card could not be sent")
+
+
+def _ai_snapshot(account: LabAccount, trader, reads=None) -> None:
     from lab.ai_trader import NY
 
-    snap = account.adapter.account_snapshot()
+    snap = (reads or account.adapter).account_snapshot()
     today = datetime.now(timezone.utc).astimezone(NY).date()
     # Gross exposure, face and leverage-adjusted, as fractions of equity
     # (ruling 2026-10-14, second, item 2); None before the first tick's gate.
@@ -974,9 +1033,17 @@ def live_session() -> int:
                                                               f"{type(error).__name__}: {error}"))
         _time.sleep(config.tick_seconds)
     if mirror.e.get("phase") == "mirroring":
-        card = mirror.daily_card()
-        if card is not None and broker is not None:
-            alerter.card(f"live-mirror-day-{local.date()}", card)
+        # skip-and-warn (human ruling 2026-12-29, item 4): a daily card whose
+        # reads still fail is skipped with a warning; it never fails the session
+        try:
+            card = mirror.daily_card()
+            if card is not None and broker is not None:
+                alerter.card(f"live-mirror-day-{local.date()}", card)
+        except Exception as error:  # noqa: BLE001
+            logging.getLogger("lab").warning("live mirror: the daily card was skipped: %s: %s",
+                                             type(error).__name__, error)
+            datahealth.report("Live mirror broker", f"the daily card was skipped: {type(error).__name__}: {error}. "
+                                                    f"The session had already ended; nothing was traded for it.")
     alerter.close()
     return 0
 

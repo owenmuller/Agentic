@@ -106,7 +106,8 @@ def test_an_answer_that_is_not_a_server_error_is_never_retried(status):
 
 def test_an_order_is_never_re_sent():
     """Reads only: a place or cancel call that fails is raised at once."""
-    assert READS == {"account_snapshot", "get_positions", "get_buying_power", "market_clock", "get_order"}
+    assert READS == {"account_snapshot", "get_positions", "get_buying_power", "market_clock", "get_order",
+                     "permissions"}
     for method in ("submit_order", "cancel_order"):
         broker = Flaky(method, 1)
         reads = RetryingReads(broker, sleep=lambda s: None)
@@ -146,7 +147,8 @@ def test_the_preflight_read_is_retried_too(lab_env, no_pause):
 
 
 def test_every_other_lab_program_opens_its_account_without_the_retry(lab_env):
-    """The ruling covers the ladder: 'fix nothing else yet'."""
+    """Only the ladder wraps its whole account. The AI trader retries its
+    start-up reads only (``retry_start``, the second ruling of 2026-12-29)."""
     account = open_account("ladder", LabConfig.load(), adapter=FakeBroker(), main_account_number=lambda: "PA-MAIN",
                            data_dir=lab_env / "ladder", clock=lambda: NOW)
     assert isinstance(account.adapter, FakeBroker)

@@ -313,13 +313,18 @@ def open_account(
     limits_path: Optional[Path] = None,
     allow_disabled: bool = False,
     retry_reads: bool = False,
+    retry_start: bool = False,
 ) -> LabAccount:
     """Preflight one lab account. Raises ``LabRefused`` rather than start
     on anything it cannot verify.
 
     ``retry_reads`` (the ladder, human ruling 2026-12-29): the account's
     broker READS, the preflight's own included, are retried through a server
-    error or a dropped connection (``lab.broker_reads``); an order never is."""
+    error or a dropped connection (``lab.broker_reads``); an order never is.
+
+    ``retry_start`` (the AI trader, same day, item 4): only THIS preflight's
+    reads are retried. The account keeps the plain adapter, so the engine's
+    own reads behave as they always have."""
     config = lab_config.account(name)
     if not config.enabled and not allow_disabled:
         raise LabRefused(f"lab account {name!r} is not enabled: {config.status or 'see config/lab.yaml'}")
@@ -344,10 +349,15 @@ def open_account(
         from lab.broker_reads import RetryingReads
 
         adapter = RetryingReads(adapter, what=f"lab {name} broker")
-    number = str(adapter.account_snapshot().get("account_number") or "")
+    reader = adapter
+    if retry_start and not retry_reads:
+        from lab.broker_reads import RetryingReads
+
+        reader = RetryingReads(adapter, what=f"lab {name} broker")
+    number = str(reader.account_snapshot().get("account_number") or "")
     if not number:
         raise LabRefused(f"lab account {name!r}: the broker returned no account number")
-    main_number = (main_account_number or (lambda: _main_account_number(retry_reads)))()
+    main_number = (main_account_number or (lambda: _main_account_number(retry_reads or retry_start)))()
     if main_number is not None and number == main_number:
         raise LabRefused(f"lab account {name!r}: its keys resolve to the MAIN book's account {number}; refusing")
     directory = data_dir or datasafety.resolve_lab_data_dir(name)

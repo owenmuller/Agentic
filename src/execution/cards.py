@@ -584,6 +584,21 @@ def ladder_failed_card(when: str, what: str, rebalance: str, detail: str = "", s
         detail=detail or what, detail_name="ladder-run-failed.txt", channel=URGENT, sample=sample)
 
 
+def start_failed_card(account: str, when: str, what: str, detail: str = "", sample: bool = False) -> Card:
+    """A trading program could not read the broker at start, after its three
+    tries (human ruling 2026-12-29, item 4): red, and it says in words that
+    stops are not being watched. Before it the program exited with a bare
+    error line, or with nothing."""
+    return Card(account, "did not start", ACTION, (
+        f"When: {when}.",
+        f"What: {plain(what)}",
+        "Stops and targets are NOT being watched until it starts.",
+        "No order was sent or re-sent. The program restarts itself after 5 minutes, at most three starts an hour; "
+        "after that it stays stopped until you start it.",
+    ), what_to_do=_ask(f"Investigate why the {account} could not start at {when}."),
+        detail=detail or what, detail_name="start-failed.txt", channel=URGENT, sample=sample)
+
+
 def ai_day_card(today: Optional[float], today_usd: Optional[float], spy_today: Optional[float], opened: int,
                 closed: int, wins: int, losses: int, holding: Sequence[str], ideas: int, taken: int, spend: float,
                 cap: float, faults: Sequence[str], halted: bool, detail: str = "", sample: bool = False) -> Card:
