@@ -4226,6 +4226,15 @@ Rulings (human, 2026-12-29, later; "All work after hours, under the server rule.
 - **Left for the human (a prompt):** the monthly review's rules line prints the windows as "{'intraday': (0, 2), ...} days". From 12-30 the same-day window is trading days, so that line is slightly wrong for the January review. Changing it is a prompt change (golden replay first), so it was not touched.
 - **Not built, as ruled:** our own delta for same-day contracts; a re-check after the open.
 - Tests: `tests/test_lab_contract_log.py` (17), the probe in `tests/test_lab_planner_affordability.py`. Full suite on the server (18:19 to 18:26 ET, before the 18:30 jobs): 2,908 passed, 13 skipped, none failed.
+- Deployed 18:27 ET as `f14f471`, before the 18:30 jobs (GitHub, the server's repository and checkout, `refs/github/main`: all equal; feed: no errors). Read on the deployed code with the real exchange calendar: 12-30 reaches 1-4, 12-31 reaches 1-5, 1-4 reaches 1-6, 1-8 reaches 1-12. The feed's four A/B rows carry the split; closed trades before the date, with the change and without: faster market call 3 and 0, past cases 2 and 7, rules-first 1 and 2, funds only 3 and 0; none from the date on yet.
+
+**State (12-29, 18:30 ET): all five rulings of the evening are live.** `97c39ac` (the read guards, the backfill command removed), `dab02c1` (the Trump feed), `f14f471` (the contract log, the trading-day window). Each program runs the new code from its next start: the AI trader Wed 08:40 ET, the main book 09:15, the live mirror 09:20.
+- **To look at on Wed 12-30:**
+  - the main book's run log at 09:15: four `LOOKBACK <account> last successful read 2026-12-29T20:59...` lines, and the Trump read (about 20 posts expected, far under the 200 cap; a yellow "X reads" card would mean the cap or the 96 hours was hit);
+  - the AI trader's ledger: the first `contract_check` rows and `contract_checks.jsonl` beside it (its size after one session), and `window_basis: trading_days` on a same-day check;
+  - 17:30 ET: the fund-book check `ai-trader-fund-book` posts its card. The freeze's end depends on it.
+- **Owed to the human:** whether to correct the monthly review's rules line (a prompt change; see item 3 above). The first time a strategy card turns red, confirm Seen works on the live server (none red yet).
+- Sat 2027-01-02: the server's updates and restart (the Inbox checklist), after the 08:00 ET prep run.
 
 ### 2026-12-29 — four faults: the ladder's read retry and red card; the Dec 30 card's wording; missing option contracts (read-only); the Trump mirror
 
