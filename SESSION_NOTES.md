@@ -4167,6 +4167,69 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-30 (evening) — the Dec 30 report: the fund result, and the first day on the 12-29 code
+
+Read-only, 17:42-18:00 ET. Nothing changed, no test run, no deploy of code. Server at `135c974`
+(the monthly review's corrected line is deployed).
+
+**1. Fund card (`~/checks/ai-trader-fund-book-20261230T223001Z.txt`, exit 0, 17:30 ET).**
+- As traded since 10-13: funds +0.28R over 28 closed (95% −0.11 to +0.69, 15 won, +$4,491); single
+  names −0.20R over 56 (95% −0.41 to +0.02, 13 won, −$12,552). Gap +0.49R, 95% +0.04 to +0.95.
+- The same gap on cost: +8.8%, 95% −12.7% to +30.3% (not clear of zero).
+- Every idea replayed, taken or not: funds +0.14R (34), single names −0.13R (108), gap +0.28R,
+  95% −0.24 to +0.81 (not clear of zero). Fund ideas taken +0.36R (21); not taken −0.20R (13).
+- The fund book (from 12-02): 3 fund and 3 single-name ideas scored, "too few to read", session 20
+  of 20. It cannot be read later either: it counts scan ideas, and the planner replaced the scans
+  on 12-03.
+- **My recommendation in the report:** no rule change on this; keep the "funds only (in practice)"
+  A/B (since 12-23) running to its verdict. The freeze's own end condition is met; nothing new is
+  started without the human's word.
+
+**2. The first X reads on the new look-back code.**
+- 09:15:01 ET start; 09:22 four `LOOKBACK <account> last successful read` lines (12-29 15:59 ET
+  each); 09:40:54 `POLL trump_mirror_ttox ok items=20`. 17.7 hours read back, no cap, no 96-hour
+  limit, no "X reads" card. About $0.10 for the Trump read; $0.30 for all four accounts' first
+  reads (59 posts: unusual_whales 27, optionshawk 10, nolimitgains 2).
+- Of the 20: 4 carried the `( TS: ... )` marker (1 text post researched, $0.16, no position; 3
+  media relays died free at the prefilter, each keyed by its own post id, fault B's fix seen
+  working), the rest commentary (credibility rows).
+
+**3. The contract log.**
+- 6 `contract_check` rows and 6 lines in `contract_checks.jsonl` (142 KB), all "days" horizon:
+  TLT, LRCX, SKHY, MU puts at arming (08:47 ET); TLT and LRCX at entry (09:48, 09:50). Every
+  contract carries bid, ask, spread, delta, open interest, expiry and its result; volume with its
+  day where the broker has a bar. No "AI trader contract log" card.
+- 1,225 contracts considered: no delta served 736, delta outside the band 404, open interest 57,
+  spread 19, picked 5, passed but not chosen 4.
+- 5 of 6 checks found a contract. The one that did not: MU puts before the open (669 contracts;
+  the one nearest the delta target had open interest 0 and a 41% spread). It was armed unchecked
+  and carded, as ruled 12-07, and expired unfired.
+- **Not seen yet:** the trading-day window. No same-day check ran, so every row reads
+  `calendar_days`, which is right for "days". Standing reminder added.
+- **Small display fault found, not fixed (read-only):** the before/after split counts an entry
+  that never filled as "opened" (TLT today: `position_opened`, then `entry_unfilled`). The feed
+  shows 2 opened from 12-30 where 1 filled. Closed and measured counts are unaffected.
+
+**4. Starts on the new code.** AI trader 08:40:01 ET (plan 08:47), main book 09:15:01 (session
+open 09:40:53, as on other days), live mirror 09:20:01 (session row 09:30:01), ladder 10:00:04 and
+16:10:23 (snapshots; December's rebalance was already done). All exited 0. No "did not start", "a
+run failed" or skipped-read card. A retry that succeeded leaves no card, and the agentic user
+cannot read the units' journals, so whether any read needed a second try is not known.
+
+**5. The day.**
+- AI trader: 4 triggers armed. TLT put fired 09:48, limit 0.43 not filled, cancelled. LRCX put
+  fired 09:50: 2 contracts at 7.20 ($1,440, 1.6% of the account), held at the close; 12:30 check
+  "hold". SKHY and MU expired unfired. Nothing closed. 92,014 → 92,084 (+0.08%; SPY −0.90%).
+  Spend $1.20.
+- Live mirror: skipped the LRCX put ($720 a contract against a $19 cap; no stand-in for a
+  single-name put). Flat, $965.21.
+- Main book: no order. Ladder 84,718 (−1.5% on the day, 15.3% below its peak; alert at 75,001).
+- Red on the Inbox (2): the 09:42 ET #urgent card (SEC's 13D listing, HTTP 500 after its retries;
+  the later hourly reads were fine); the AI trader planner's MU card above.
+- Yellow or grey: MSB quote missing, nothing due (back 11:55 ET); LRCX quoted 5.1% wide at entry;
+  the live skip; 37 wide quotes at the close.
+- No strategy card is red, so Seen stays owed.
+
 ### 2026-12-29 (night) — the monthly review's rules line says trading days; approvals; the Dec 30 report scheduled
 
 Rulings (human, 2026-12-29, night), recorded in CLAUDE.md § Paper Lab 2b ("Missing option contracts") and § Class 1.
@@ -10404,13 +10467,9 @@ tests now use distinct names.
   a door into a measured-negative population.
 
 ## Standing reminders
-- **Report owed Wed 2026-12-30, after the 17:30 ET fund card (human request 2026-12-29, night):**
-  ONE plain-English report, read-only: (1) funds against single stocks with its range, and a
-  recommendation; (2) the 09:15 Trump read: did it work, posts read, cost; (3) the contract log:
-  did it record, which rule rejected the most; (4) the ladder's 10:00 run and the AI trader's
-  start-up on the new code; (5) the day's trades and any warnings or red cards. Scheduled in the
-  laptop session for 17:42 ET (session-only: if that session was closed, write the report at the
-  next session's start). Remove this line once the report is sent.
+- **The same-day option window in trading days is not yet seen live (2026-12-30).** No same-day
+  ("intraday") contract check ran on its first day. At the first one, confirm in these notes that
+  its `contract_check` row says `window_basis: trading_days`, then remove this line.
 - **No full suite or deploy on the server 09:15-16:15 ET on trading days (human ruling
   2026-12-22, fifth; CLAUDE.md § Server Work in Trading Hours),** unless an urgent fault affects
   trading, stops or the live mirror; then only the changed files' tests, at low CPU priority, and
