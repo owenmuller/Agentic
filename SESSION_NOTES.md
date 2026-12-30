@@ -4246,6 +4246,21 @@ skipped, 0 failed (18 new: `tests/test_inbox_grey_rules.py` 12, fund shadow 5, c
 Deployed the same evening; the web (`trading-dashboard`) needs the human's root restart to load
 the Inbox change. Until then the feed already stamps `recovered_at` and the page ignores it.
 
+**After the deploy (`a6f464f`, 18:50 ET; GitHub, the server's repository, its `refs/github/main`
+and its checkout all equal).**
+- Feed run on the new code: `errors: []`. Today's form_13d card got `recovered_at` 10:42:30 ET
+  (failed 09:42). The 12-22 form4_insiders card got none (older than the two days looked up, and
+  past its 24 hours anyway).
+- The Inbox computed from that feed with the new code: 0 red. Grey: the SEC read under "Fixed
+  itself", the MU pre-open check, 37 wide quotes, the MSB quote.
+- `check-ai-trader-fund-book` removed (`schedule_check.sh --remove`); its result file kept.
+- The opened count on the real ledger: 12-30 TLT not opened, LRCX opened.
+- The Friday line on the real ledger (read-only preview; R = per $1 risked):
+  - since 10-13: funds +0.28 (28), single names −0.20 (56), gap +0.49, 95% +0.04 to +0.95;
+  - opened before 12-03: funds +0.37 (21), single names −0.15 (48), gap +0.52, 95% −0.06 to +1.09;
+  - opened from 12-03: funds +0.03 (7), single names −0.51 (8), gap +0.55, 95% +0.19 to +0.89,
+    flagged a first look only (under 20 a side).
+
 ### 2026-12-30 (evening) — the Dec 30 report: the fund result, and the first day on the 12-29 code
 
 Read-only, 17:42-18:00 ET. Nothing changed, no test run, no deploy of code. Server at `135c974`
