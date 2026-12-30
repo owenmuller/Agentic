@@ -197,6 +197,9 @@ def scoreboard_report(board: Any, as_of: date, table: str, grade_at: int, verdic
         if getattr(board, "attribution_card", ""):
             # holding period and slippage (human request 2026-12-21, item 5)
             lines.append(cards.BoardLine("AI trader, held and slippage", None, None, None, board.attribution_card))
+    if getattr(board, "funds_card", ""):
+        # funds against single names, as traded (human ruling 2026-12-30, item 5): report only
+        lines.append(cards.BoardLine("Funds against single stocks, as traded", None, None, None, board.funds_card))
     if getattr(board, "decay_card", ""):
         # the strategy decay alarm (human request 2026-12-21, item 8): report only
         lines.append(cards.BoardLine("Strategy check", None, None, None, board.decay_card))

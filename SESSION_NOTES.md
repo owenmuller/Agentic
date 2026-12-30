@@ -4167,6 +4167,85 @@ Ruling recorded in CLAUDE.md § Live Mirror. The client is `execution/robinhood.
      - Sells by quantity have no venue floor.
      - Both carry the gate's market-order justification.
 
+### 2026-12-30 (night) — rulings on the Dec 30 result: tests unchanged, the freeze's new form, three fixes
+
+Human rulings, 2026-12-30 evening, six items. All work after the close (18:28-19:00 ET), clear of
+the 18:30 jobs (both had finished by 18:40) and the 21:00 watch. Recorded in CLAUDE.md
+§ AI Trader Improvement Plan ("Rulings on the Dec 30 result", "How the tests are read", "Fund
+book") and § Dashboard (the status line's grey notes).
+
+**1. The four A/B tests run unchanged to their verdicts. No funds-only switch.** Nothing built.
+
+**2. The freeze changes form.** Fault fixes any time. No new tests, and no change to the AI
+trader's prompts, rules, caps, stops or sizing until the verdicts, unless the human rules
+otherwise. Other proposals: one short ranked list a month, with the monthly review, from
+Mon 2027-01-04.
+- Cautious reading: the 12-22 working rule still holds (wording and display choices are noted
+  here, not sent for approval; risk caps, stops, sizing, prompts, the live mirror and root are
+  asked first).
+
+**3. Only filled orders count as opened** (`lab/arms_report.py`, `filled`).
+- A position counts as opened when its ledger has a buy fill of more than zero. The 12-30 TLT put
+  (limit 0.43, never filled, cancelled) had been counted as opened from 12-30.
+- Cautious reading: applied to all three "opened" counts in the A/B report (each side's row, the
+  overlap days, the before-and-after split), so they cannot disagree. Closed and measured counts
+  were never affected.
+
+**4. Two red Inbox items are grey** (`dashboard/digest.py`, `dashboard/feed.py`). Dashboard only:
+no trading program changed, and both cards are still sent to Discord.
+- **A pre-open option check that found no contract:** the planner's "no contract to price at
+  arming" card sent before 09:30 ET is a grey note ("no option contract to price for MU before
+  the open; the check runs again if the setup fires").
+  - Cautious readings: the same card from a re-plan after the open stays red; "the premium check
+    could not run" stays red at any hour; 09:30:00 itself is not "before the open".
+- **A failed SEC read that recovered the same day:** the main book's #urgent "source ... failed to
+  fetch" card for form_13f, form_13d, form4_insiders or form_8k moves to "Fixed itself" once the
+  run log shows a later `POLL <source> ok` on the same New York day.
+  - The feed reads the last 2 MB of `data/run.log`, only when such a card exists in the last two
+    days, and stamps the card `recovered_at`.
+  - Cautious readings: one good read is enough (the ruling's "once a later read succeeds"); the
+    log's own ERROR line (within two minutes before the card) must name a read failure
+    (EdgarError, a timeout, a dropped connection), so a fault in our own code stays red; no ERROR
+    line found, or an unreadable log (carded), leaves it red; a recovery the next day never
+    clears it.
+  - On today's real case (form_13d, HTTP 500 at 09:42 ET, hourly reads fine after) the card will
+    read grey after the web's restart.
+- All other red rules untouched.
+
+**5. The fund book is retired; the Friday report carries the trades as made.**
+- `config/experiments.yaml`: the fund book moved from active to closed, with its verdict.
+- `python -m lab fund-shadow` still runs and prints the book, marked RETIRED from 12-30. The
+  simulator and every record are kept (the ledger; `~/checks/ai-trader-fund-book-20261230T223001Z.txt`).
+- The one-shot droplet check `ai-trader-fund-book` (fired 12-30 17:30 ET) is removed from the
+  server's user timers.
+- New on the Friday scoreboard and card (`fund_shadow.friday`): funds against single names as
+  traded, per $1 risked, each group's mean and the gap with its 95% range, in three windows by
+  the day each trade opened: since 10-13, before 12-03, from 12-03. Same measurement and seeds as
+  the Dec 30 card (10,000 draws).
+- Cautious readings: figures and range are shown as asked even under 20 trades a side, flagged
+  "a first look only" (the A/B tests' own rule, nothing before 20 a side, is unchanged and
+  separate); under two closed trades a side only the counts; computed by the Friday command
+  only, not the dashboard's five-minute feed (about 2-5 s of bootstrap on one core); the split
+  day is 2026-12-03, the planner's first session.
+
+**6. For the Jan 4 list, report only: contracts turned away for a missing delta.**
+- The log has no underlying price, so "near the price" needs a method. Mine: for each check, the
+  strike range of that check's contracts whose SERVED delta is inside the selector's 0.40-0.70
+  band (any expiry in the window); a no-delta contract is near the price when its strike is
+  inside that range. "Passed every other rule": open interest 100 or more, a two-sided quote,
+  spread 15% or less. Implied volatility cannot be judged (none is served without a delta).
+- First count, the six checks of 12-30 (all "days" horizon, expiries Jan 6-13): 736 contracts
+  turned away for a missing delta; 1 had a strike near the price (TLT, Jan 13); it failed open
+  interest; **0 passed every other rule**. The missing deltas were far from the price.
+- Not yet answered: the same-day window (0-2 sessions), where the 12-29 investigation found
+  same-day contracts served with no delta. No same-day check has run since logging began.
+  Re-run the count on Jan 4 over every check logged by then.
+
+**Tests and deploy.** Targeted tests 61 passed; full suite 18:41-18:48 ET: 2,927 passed, 13
+skipped, 0 failed (18 new: `tests/test_inbox_grey_rules.py` 12, fund shadow 5, contract log 1).
+Deployed the same evening; the web (`trading-dashboard`) needs the human's root restart to load
+the Inbox change. Until then the feed already stamps `recovered_at` and the page ignores it.
+
 ### 2026-12-30 (evening) — the Dec 30 report: the fund result, and the first day on the 12-29 code
 
 Read-only, 17:42-18:00 ET. Nothing changed, no test run, no deploy of code. Server at `135c974`
@@ -10482,12 +10561,20 @@ tests now use distinct names.
   row with outcome "seen"; the card stays red and leaves the red number at once; the feed's
   `~/dashboard-feed/strategy_seen.json` records it at its next run. Until this is written down, Seen
   has only run in the test suite.
-- **FREEZE (human ruling 2026-12-22):** no new features and no new tests until the Dec 30
-  fund-shadow result (droplet check `ai-trader-fund-book`, after the 2026-12-30 close), except
-  fixes for faults. During it, wording and display choices are NOT sent to the human as readings
-  to approve: pick the more cautious option and note it in this file. Still ask before anything
-  that touches risk caps, stops, sizing, prompts, the live mirror or root (ruling 2026-12-22,
-  fourth).
+- **FREEZE, its form since 2026-12-30 (human ruling):** fault fixes any time. No new tests, and
+  no change to the AI trader's prompts, rules, caps, stops or sizing until the A/B verdicts,
+  unless the human rules otherwise. Wording and display choices are NOT sent to the human as
+  readings to approve: pick the more cautious option and note it in this file. Still ask before
+  anything that touches risk caps, stops, sizing, prompts, the live mirror or root (ruling
+  2026-12-22, fourth).
+- **Monthly proposals list, owed Mon 2027-01-04 and monthly after (human ruling 2026-12-30):**
+  ONE short ranked list, sent with the monthly review (17:15 ET in a month's first sessions).
+  Build nothing on it before the human rules. The Jan 4 list must include, report only: of the
+  contracts turned away for a missing delta, how many had strikes near the price and passed
+  every other rule. Method and the first count (0 of 736 on 12-30): the 2026-12-30 (night)
+  entry. Re-run it over every check logged by then, and say whether a same-day check has run.
+- **Dashboard restart owed (2026-12-30, night):** the Inbox's two new grey rules load when the
+  human restarts `trading-dashboard`. Remove this line once the human confirms it.
 - **Calibration block golden replay owed (2026-10-07):** the `MEASURED RECORD` block renders only
   once a source × voted-band × horizon × direction cell reaches n ≥ 20 at 5d; until then every
   prompt is byte-identical and no replay was spent. When the health/weekly first shows a cell

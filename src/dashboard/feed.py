@@ -716,7 +716,46 @@ def alerts_section(feed: dict, days: int = 14) -> None:
                                 if row.get("resolves") else {})})
     produced = {(r["at"], r["type"], r["channel"]) for r in rows if r["source"] != "scratch"}
     rows = [r for r in rows if r["source"] != "scratch" or (r["at"], r["type"], r["channel"]) not in produced]
+    if production is not None:
+        sec_recoveries(rows, production / "run.log")
     feed["alerts"] = sorted(rows, key=lambda r: r["at"], reverse=True)
+
+
+#: how much of the main book's run log is read for a failed SEC read's recovery: about two weeks of
+#: lines, far more than the two days of cards that are looked up
+RUN_LOG_TAIL = 2_000_000
+RECOVERY_DAYS = 2
+
+
+def sec_recoveries(rows: list[dict], log: Path, now: Optional[datetime] = None) -> None:
+    """A failed SEC read is grey on the Inbox once a later read the same day
+    succeeded (human ruling 2026-12-30, item 4): each such #urgent card of the
+    last two days gets ``recovered_at``, the first later ``POLL <source> ok``
+    line of the main book's run log (``digest.recovery``). The log is read
+    only when there is such a card. A log that cannot be read is reported and
+    marks nothing, so the card stays red."""
+    from dashboard import digest as dg
+
+    since = ((now or datetime.now(timezone.utc)) - timedelta(days=RECOVERY_DAYS)).isoformat(timespec="seconds")
+    cards = [r for r in rows if r["at"] >= since and dg.sec_read(r)]
+    if not cards:
+        return
+    try:
+        with log.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - RUN_LOG_TAIL))
+            lines = handle.read().decode("utf-8", errors="replace").splitlines()
+    except OSError as error:
+        datahealth.report("dashboard feed", f"the main book's run log could not be read ({type(error).__name__}), "
+                                            f"so a failed SEC read stays red whether or not it recovered")
+        return
+    if size > RUN_LOG_TAIL:
+        lines = lines[1:]                      # the first line of a tail is cut short
+    for card in cards:
+        back = dg.recovery(card, lines)
+        if back is not None:
+            card["recovered_at"] = back.isoformat(timespec="seconds")
 
 
 #: self-healing Tier 1 logs (ruling 2026-12-10): the fixer's restarts (its own

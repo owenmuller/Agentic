@@ -85,13 +85,35 @@ def _day(event: Mapping) -> Optional[date]:
         return None
 
 
+def filled(events: Iterable[Mapping]) -> set:
+    """The positions whose entry order filled, in whole or in part: a buy
+    ``settled`` row with a filled quantity. Only these count as OPENED (human
+    ruling 2026-12-30, item 3): an entry that never fills also writes
+    ``position_opened``, then closes ``entry_unfilled``, and is no trade.
+    (2026-12-30: a put order that never filled was counted as opened.)"""
+    got = set()
+    for e in events:
+        if e.get("event") != "settled" or e.get("side") != "buy" or not e.get("pid"):
+            continue
+        try:
+            if float(e.get("filled_qty") or 0) > 0:
+                got.add(e["pid"])
+        except (TypeError, ValueError):
+            continue
+    return got
+
+
 def report(events: Iterable[Mapping], results: Mapping[str, Optional[float]], *, funds: Iterable[str] = (),
            bar: int = 70, names: Iterable[str] = ()) -> dict[str, dict[str, Side]]:
     """``{arm: {side: Side}}`` from the AI trader's ledger. ``results``: per
     $1 risked for every CLOSED position by pid (None where the risk was
     undefined: counted as closed, left out of the mean). ``names``: the arms
-    the config runs as A/B tests, listed even before their first plan pass."""
+    the config runs as A/B tests, listed even before their first plan pass.
+    A position counts as opened only once its entry order has filled
+    (``filled``)."""
     funds = set(funds)
+    events = list(events)
+    got = filled(events)
     out: dict[str, dict[str, Side]] = {name: {s: Side() for s in SIDES} for name in names}
     days: dict[tuple[str, str], set] = {}
 
@@ -127,8 +149,8 @@ def report(events: Iterable[Mapping], results: Mapping[str, Optional[float]], *,
                 else:
                     s.refused_other += 1
             elif kind == "position_opened":
-                s.opened += 1
                 pid = e.get("pid")
+                s.opened += pid in got
                 if pid in results:
                     s.closed += 1
                     r = results[pid]
@@ -150,7 +172,9 @@ def past_cases_rows(events: Iterable[Mapping]) -> list[dict]:
     """The past-cases test's rows restated as an arm's, so ``report`` reads
     it like the others: a plan pass and an armed trigger by their own
     ``cases_arm`` ("cases" is on, "control" is off), a position by the
-    trigger that opened it. Rows with no side recorded are left out."""
+    trigger that opened it. Rows with no side recorded are left out. The
+    fills are passed through as they are, so ``filled`` can tell which
+    positions opened."""
     rows = list(events)
     side = {"cases": "on", "control": "off"}
     armed = {e.get("tid"): side.get(e.get("cases_arm")) for e in rows if e.get("event") == "trigger_armed"}
@@ -161,6 +185,8 @@ def past_cases_rows(events: Iterable[Mapping]) -> list[dict]:
              else armed.get(e.get("trigger_id")) if kind == "position_opened" else None)
         if s:
             out.append({**e, "arms": {PAST_CASES: s}})
+        elif kind == "settled":
+            out.append(dict(e))
     return out
 
 
@@ -206,8 +232,12 @@ def periods(events: Iterable[Mapping], results: Mapping[str, Optional[float]], s
     2026-12-29, later, item 3: the day the same-day option window began to
     count trading days is recorded so all four tests can report both).
     Report only; nothing is compared inside a period before 20 closed trades
-    a side (``period_words``), and the figures are kept in the feed's row."""
+    a side (``period_words``), and the figures are kept in the feed's row.
+    Only a position whose entry order filled counts as opened (human ruling
+    2026-12-30, item 3; ``filled``)."""
     out: dict[str, dict[str, dict[str, Period]]] = {}
+    events = list(events)
+    got = filled(events)
     for e in events:
         if e.get("event") != "position_opened" or not isinstance(e.get("arms"), dict):
             continue
@@ -219,8 +249,8 @@ def periods(events: Iterable[Mapping], results: Mapping[str, Optional[float]], s
             if side not in SIDES:
                 continue
             p = out.setdefault(name, {w: {s: Period() for s in SIDES} for w in PERIODS})[when][side]
-            p.opened += 1
             pid = e.get("pid")
+            p.opened += pid in got
             if pid in results:
                 p.closed += 1
                 if results[pid] is not None:
@@ -314,6 +344,7 @@ def overlap(events: Iterable[Mapping], results: Mapping[str, Optional[float]],
     month (read by the runner as a file; the AI trader never sees it), or
     None when it cannot be read."""
     rows = list(events)
+    got = filled(rows)
     sides_of: dict[date, dict] = {}
     leaders_of: dict[date, list] = {}
     for e in rows:
@@ -382,8 +413,8 @@ def overlap(events: Iterable[Mapping], results: Mapping[str, Optional[float]],
             if sides.get("rules_first") != "on":
                 continue
             g = out.both if sides.get("single_stock_bar") == "on" else out.alone
-            g.opened += 1
             pid = e.get("pid")
+            g.opened += pid in got
             if pid in results:
                 g.closed += 1
                 if results[pid] is not None:

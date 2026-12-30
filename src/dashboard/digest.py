@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Iterable, Optional
 
 from dashboard import actions, investigations, plain as words, views
@@ -115,8 +115,85 @@ def quote_gap_nothing_due(alert: dict) -> bool:
             or "(alpaca quotes, nothing due)" in str(alert.get("title", "")).lower())
 
 
+#: the planner's card when no contract clears the floors at arming (``lab.planner_engine``: the
+#: trigger is armed unchecked, and the fire re-checks the pick and the budget)
+_NO_CONTRACT = re.compile(r"^DATA:AI trader planner:\S+ (\S+) (?:put|call): no contract to price at arming")
+MARKET_OPEN = time(9, 30)
+
+
+def pre_open_option_check(alert: dict) -> str:
+    """The symbol of a pre-open option check that found no contract (human
+    ruling 2026-12-30, item 4): grey, never red. Before the open the quotes
+    are stale or one-sided, the trigger is armed unchecked, and the fire
+    checks again. Only the planner's own "no contract to price at arming"
+    card, and only when it was sent before 09:30 ET: the same card from a
+    re-plan after the open stays red, and so does a check that could not run."""
+    m = _NO_CONTRACT.match(str(alert.get("type", "")))
+    at = _at(alert.get("at"))
+    if not m or at is None or at.astimezone(views.NY).time() >= MARKET_OPEN:
+        return ""
+    return m.group(1)
+
+
 def _handled(alert: dict) -> bool:
-    return wide_quotes(alert) or quote_gap_nothing_due(alert)
+    return wide_quotes(alert) or quote_gap_nothing_due(alert) or bool(pre_open_option_check(alert))
+
+
+#: the sources read from the SEC's EDGAR (``signals``: 13F, 13D, Form 4, 8-K)
+SEC_SOURCES = frozenset({"form_13f", "form_13d", "form4_insiders", "form_8k"})
+_FAILED_READ = re.compile(r"^ERROR:source (\S+) failed to fetch")
+_LOG_FAILED = re.compile(r"^(\S+) ERROR source (\S+) failed to fetch: (\w+)")
+_LOG_OK = re.compile(r"^(\S+) POLL (\S+) ok\b")
+#: how far before its card the run log's own ERROR line may sit
+CARD_LAG = timedelta(minutes=2)
+
+
+def sec_read(alert: dict) -> str:
+    """The source of a failed SEC read's #urgent card from the main book
+    ("source form_13d failed to fetch: ..."), else ""."""
+    m = _FAILED_READ.match(str(alert.get("type", "")))
+    return m.group(1) if m and alert.get("source") == "main" and _urgent(alert) and m.group(1) in SEC_SOURCES else ""
+
+
+def read_failure(kind: str) -> bool:
+    """An error class that is a failed READ (the SEC's answer, or the
+    connection), not a fault in our own code: a fault stays red whatever a
+    later read does."""
+    return kind == "EdgarError" or kind.endswith("Timeout") or kind in (
+        "ConnectError", "ReadError", "RemoteProtocolError", "NetworkError")
+
+
+def recovery(alert: dict, lines: Iterable[str]) -> Optional[datetime]:
+    """When a failed SEC read recovered (human ruling 2026-12-30, item 4): the
+    first later ``POLL <source> ok`` line of the main book's run log, on the
+    SAME New York day as the failure. None while there is none: the card
+    stays red, and a read that only works again the next day never clears it.
+    None too when the log's own ERROR line is not found within two minutes
+    before the card, or names anything but a read failure (the card's type is
+    cut short, so the log decides what failed)."""
+    source, at = sec_read(alert), _at(alert.get("at"))
+    if not source or at is None:
+        return None
+    failed: Optional[datetime] = None
+    for line in lines:
+        m = _LOG_FAILED.match(line)
+        if m and m.group(2) == source and read_failure(m.group(3)):
+            when = _at(m.group(1))
+            if when is not None and at - CARD_LAG <= when <= at:
+                failed = when
+            continue
+        m = _LOG_OK.match(line) if failed is not None else None
+        if m and m.group(2) == source:
+            when = _at(m.group(1))
+            if when is not None and when > failed:
+                same_day = when.astimezone(views.NY).date() == failed.astimezone(views.NY).date()
+                return when if same_day else None
+    return None
+
+
+def sec_recovered(alert: dict) -> Optional[datetime]:
+    """The time the feed found a failed SEC read working again (``recovery``)."""
+    return _at(alert.get("recovered_at")) if sec_read(alert) and alert.get("recovered_at") else None
 
 
 _GAP_SOURCE = re.compile(r"data missing \((.*)\)")
@@ -250,8 +327,11 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
     stops on the last trade), so they are a grey note with the count. Nor is a
     missing quote the session found nothing waiting on (held only by the
     mechanical arm or the momentum sleeve, no order, rebalance or exit due):
-    a grey note naming it. Any other missing quote is red. The
-    other grey notes: cards from hand runs and scheduled one-off checks (the
+    a grey note naming it. Any other missing quote is red. Two more are grey
+    (human ruling 2026-12-30, item 4): a pre-open option check that found no
+    contract (``pre_open_option_check``), and a failed SEC read once a later
+    read the same day succeeded (``sec_recovered``; with none it stays red).
+    The other grey notes: cards from hand runs and scheduled one-off checks (the
     scratch ledger), failed deliveries, and a stale or failed feed.
 
     ``audit`` (the fixer's log, newest first) clears a dismissed item at once,
@@ -267,13 +347,16 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
     recent = [a for a in feed.get("alerts") or [] if (_at(a.get("at")) or since) > since]
     production = [a for a in recent if a.get("source") != TEST_RUN_SOURCE]
     tests = [a for a in recent if a.get("source") == TEST_RUN_SOURCE]
+    # a failed SEC read is grey once a later read the same day succeeded (human ruling 2026-12-30,
+    # item 4); with no such read it is an #urgent card like any other, red for its 24 hours
+    healed = [a for a in production if _urgent(a) and not data_gap(a) and sec_recovered(a) is not None]
     urgent: dict[str, dict] = {}
     for a in production:                   # newest first (the feed's order)
-        if _urgent(a) and not data_gap(a):
+        if _urgent(a) and not data_gap(a) and a not in healed:
             urgent.setdefault(str(a.get("title") or a.get("type") or "card"), a)
     for title, a in list(urgent.items())[:URGENT_SHOWN]:
         when = _at(a.get("at"))
-        same = tuple(x for x in production if _urgent(x) and not data_gap(x)
+        same = tuple(x for x in production if _urgent(x) and not data_gap(x) and x not in healed
                      and str(x.get("title") or x.get("type") or "card") == title)
         red.append(Item(f"#urgent at {when.astimezone(views.NY):%H:%M} ET: {title}", "/health?channel=urgent",
                         key=investigations.title_key("urgent", title, when.astimezone(views.NY).date()),
@@ -376,6 +459,16 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
                           + (f" after {_plural(len(cards), 'card')}" if len(cards) > 1 else ""),
                           "/health?channel=data", group="fixed",
                           simple=f"A data feed that had stopped came back ({words.when(when, now).lower()})."))
+    mended: dict[str, tuple[datetime, datetime]] = {}
+    for a in healed:                                    # newest first: one line a source
+        mended.setdefault(sec_read(a), (_at(a.get("at")), sec_recovered(a)))
+    for source, (failed_at, back_at) in mended.items():
+        at = words.when(back_at, now)
+        notes.append(Item(f"fixed itself: the SEC read for {source} failed at {failed_at.astimezone(views.NY):%H:%M} "
+                          f"ET and a later read worked at {back_at.astimezone(views.NY):%H:%M} ET",
+                          "/health?channel=urgent", group="fixed",
+                          simple=f"A read of the SEC's filings failed and a later one worked "
+                                 f"({at[:1].lower() + at[1:]})."))
     for action in feed.get("selfheal") or []:          # T1-restart and T1-recheck, newest first
         when = _at(action.get("at"))
         if when is None or when <= since:
@@ -395,6 +488,13 @@ def status(feed: dict, now: datetime, *, audit: Iterable = (), reports: Iterable
         which = ", ".join(names) or _plural(len(idle), "holding")
         notes.append(Item(f"no quote for {which}, nothing due on {'it' if len(names) <= 1 else 'them'}",
                           "/health?channel=data", max(len(names), 1)))
+    early = sorted({s for a in production if data_gap(a) and (s := pre_open_option_check(a))})
+    if early:
+        which = ", ".join(early)
+        notes.append(Item(f"no option contract to price for {which} before the open; the check runs again if the "
+                          f"setup fires", "/health?channel=data", len(early),
+                          simple=f"Before the market opened, no option could be priced for {which}. It is checked "
+                                 f"again if the trade is made."))
     test_gaps = sum(1 for a in tests if data_gap(a))
     test_urgent = sum(1 for a in tests if _urgent(a) and not data_gap(a))
     if test_gaps:

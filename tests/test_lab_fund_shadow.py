@@ -150,6 +150,93 @@ def test_the_measurement_is_untouched_and_reads_from_twenty_a_side():
     assert "funds: 3 idea(s), 3 scored (0 pending)" in small and "funds minus single names, mean R: +3.00" in small
 
 
+def _made(pid, symbol, when, sell, fund=False):
+    """One closed trade: 10 shares at 100, stop 98 ($20 at risk), sold at ``sell``."""
+    return [dict(opened(pid, symbol, when, instrument="etf" if fund else "stock"), nav="100000"),
+            *round_trip(pid, 10, 100, sell)]
+
+
+def test_the_friday_line_splits_the_trades_as_made_before_and_from_the_planners_start():
+    """Human ruling 2026-12-30, item 5: in place of the fund book, the trades
+    as made, with the gap's 95% range, before and from Dec 3."""
+    early, last, first = at(13, "09:46"), at(2, "09:46", month=12), at(3, "09:46", month=12)
+    events = [*_made("p1", "SPY", early, 104, fund=True), *_made("p2", "XLE", last, 102, fund=True),
+              *_made("p3", "AAPL", early, 98), *_made("p4", "MSFT", last, 99),
+              *_made("p5", "QQQ", first, 102, fund=True), *_made("p6", "NVDA", first, 98),
+              dict(opened("p7", "TLT", first, instrument="etf"), nav="100000")]      # still open: not counted
+    assert fs.PLANNER_START == date(2026, 12, 3)
+    before = fs.traded_rs(events, lambda s: False, fs.HISTORY_START, fs.PLANNER_START)
+    assert before == {True: [2.0, 1.0], False: [-1.0, -0.5]}                 # Dec 2 is before; Dec 3 is not
+    assert fs.traded_rs(events, lambda s: False, fs.PLANNER_START) == {True: [1.0], False: [-1.0]}
+    lines, card = fs.friday(events, lambda s: False)
+    assert lines[0].startswith("FUNDS AGAINST SINGLE NAMES, AS TRADED (human ruling 2026-12-30, item 5")
+    assert lines[1].startswith("  since 2026-10-13: funds 3 closed, mean R +1.33 [95% ")
+    assert "single names 3 closed, mean R -0.83 [95% " in lines[1] and "funds minus single names +2.17 [95% " in lines[1]
+    assert lines[2].startswith("  opened before 2026-12-03: funds 2 closed, mean R +1.50")
+    assert "funds minus single names +2.25 [95% " in lines[2]
+    assert lines[2].endswith("under 20 closed a side: a first look only")
+    # one closed trade a side has no range to give: counts only, no average
+    assert lines[3] == "  opened from 2026-12-03 on: funds 1 closed, single names 1 closed: too few for a range"
+    assert len(lines) == 4
+    assert card.startswith("Since Oct 13: funds +$1.33 per $1 risked over 3 trades, single stocks −83¢ over 3, gap "
+                           "+$2.17 with a 95% range from ")
+    assert "Opened before Dec 3: funds +$1.50 per $1 risked over 2 trades, single stocks −75¢ over 2, gap +$2.25" in card
+    assert card.endswith("Opened from Dec 3: fund trades closed 1, single-stock trades closed 1, too few for a range.")
+    assert card.count("(under 20 trades a side: a first look only)") == 2
+    # the same seeds as the fund-shadow command: the Friday gap is the Dec 30 card's own figure
+    m, lo, hi = fs.difference([2.0, 1.0, 1.0], [-1.0, -0.5, -1.0])
+    assert f"funds minus single names {m:+.2f} [95% {lo:+.2f}, {hi:+.2f}]" in lines[1]
+
+
+def test_the_friday_line_drops_the_first_look_flag_at_twenty_a_side():
+    when = at(13, "09:46")
+    events = [row for i in range(20) for row in _made(f"f{i}", f"F{i:02d}", when, 104 if i % 2 else 99, fund=True)]
+    events += [row for i in range(20) for row in _made(f"s{i}", f"S{i:02d}", when, 102 if i % 2 else 98)]
+    lines, card = fs.friday(events, lambda s: False)
+    assert lines[1].startswith("  since 2026-10-13: funds 20 closed, mean R +0.75")
+    assert "first look" not in lines[1] and "first look" not in card.split(". Opened")[0]
+    assert lines[3] == "  opened from 2026-12-03 on: funds 0 closed, single names 0 closed: too few for a range"
+
+
+def test_the_fund_book_is_marked_retired_and_its_records_kept():
+    """Human ruling 2026-12-30, item 5: no card and no experiment follows it;
+    the hand command still prints every idea it scored."""
+    text = _forward(3, 3)                                       # as of 2026-12-30
+    book = text.split("THE FUND BOOK")[1]
+    assert "RETIRED 2026-12-30 (human ruling)" in book and "the as-traded result is on the Friday report" in book
+    assert "fund book: 3 idea(s), 3 scored" in book            # the records are still read and shown
+    when = at(13, "09:46")
+    events = [*_made("p1", "SPY", when, 104, fund=True), *_made("p2", "XLE", when, 102, fund=True),
+              *_made("p3", "AAPL", when, 98), *_made("p4", "MSFT", when, 99)]
+    early = fs.report(events, sim_for({}), lambda s: False, date(2026, 12, 29), 19)
+    assert "THE FUND BOOK" in early and "RETIRED" not in early
+
+
+def test_the_board_carries_the_funds_block_and_the_friday_card_its_line():
+    import inspect
+
+    from lab import reports, scoreboard, scoreboard_run
+
+    assert {"funds_lines", "funds_card"} <= set(scoreboard.Board.__dataclass_fields__)
+    assert "board.funds_lines" in inspect.getsource(scoreboard.render)
+    assert "Funds against single stocks, as traded" in inspect.getsource(reports)
+    # computed while the broker is still open (the asset name decides what is a fund), Friday command only
+    source = inspect.getsource(scoreboard_run.board)
+    assert source.index("fund_shadow.friday(") < source.index("broker.close()")
+    assert "if chase and src.fund is not None:" in source
+
+
+def test_the_fund_book_is_a_closed_experiment_with_no_scheduled_card():
+    from pathlib import Path
+
+    import yaml
+
+    doc = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "experiments.yaml").read_text("utf-8"))
+    assert "fund_book" not in {e.get("id") for e in doc["active"]}
+    closed = [e for e in doc["closed"] if "fund book" in e["title"]]
+    assert len(closed) == 1 and "Retired on 2026-12-30" in closed[0]["verdict"]
+
+
 def test_the_plain_range_words_say_when_the_gap_could_be_luck():
     assert fs._range_words(0.5, -0.1, 1.1) == "the range includes zero, so the gap could still be luck"
     assert fs._range_words(-0.5, -1.0, -0.1).startswith("the whole range is below zero")

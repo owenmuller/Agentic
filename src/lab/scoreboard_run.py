@@ -233,6 +233,18 @@ def board(src: Inputs, *, chase: bool = True, bar_known: Optional[dict] = None):
             planner_start=(config.ai_trader.planner.regime_start
                            if config.ai_trader and config.ai_trader.planner.enabled else None),
         )
+        if chase and src.fund is not None:
+            # funds against single names, as traded, before and from the planner's start (human
+            # ruling 2026-12-30, item 5; in place of the retired fund book): report only. Here,
+            # while the broker is open, since the asset name decides what is a fund. The Friday
+            # command only: the dashboard's five-minute feed is spared the bootstrap
+            try:
+                from lab import fund_shadow
+
+                b.funds_lines, b.funds_card = fund_shadow.friday(ai_events, src.fund)
+            except Exception as error:  # noqa: BLE001 - a report line; the board still goes
+                datahealth.report("lab scoreboard", f"the funds-against-single-names line failed "
+                                                    f"({type(error).__name__}: {error}); the card goes without it")
     finally:
         broker = src.extra.pop("broker", None)
         if broker is not None:

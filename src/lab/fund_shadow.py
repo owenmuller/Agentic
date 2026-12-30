@@ -45,6 +45,14 @@ FATE = {"taken": 0, "unfilled": 1, "refused": 2, "unplaced": 3}
 #: reading, the cautious one. A display rule only: every idea is still replayed
 #: and scored, and the counts are printed.
 READ_MIN = 20
+#: The planner's first session (``lab.yaml ai_trader.planner.regime_start``): the Friday
+#: report's as-traded line is split on it (human ruling 2026-12-30, item 5).
+PLANNER_START = date(2026, 12, 3)
+#: The fund book was RETIRED at its grading (human ruling 2026-12-30, item 5). It reads the
+#: scans' ideas, and the planner replaced the scans on PLANNER_START, so it could never fill
+#: (3 fund ideas and 3 single-name ideas scored at session 20). Its records are kept; the hand
+#: command still prints it, marked retired; no card and no experiment follows it.
+RETIRED = date(2026, 12, 30)
 
 
 def _f(value: Any) -> Optional[float]:
@@ -271,9 +279,12 @@ SCANS_ONLY = ("This book counts ideas from the five daily scans only. Since Dec 
               "triggers instead, which this book does not count.")
 
 
-def traded_rs(events: list[dict], fund: Callable[[str], bool], since: date) -> dict[bool, list[float]]:
-    """Per unit of risk of every closed trade opened from ``since``, funds (True) and single names."""
-    plans = {e["pid"]: e for e in events if e.get("event") == "position_opened" and _day(e["at"]) >= since}
+def traded_rs(events: list[dict], fund: Callable[[str], bool], since: date, until: Optional[date] = None
+              ) -> dict[bool, list[float]]:
+    """Per unit of risk of every closed trade opened from ``since`` (and before
+    ``until``, when given), funds (True) and single names."""
+    plans = {e["pid"]: e for e in events if e.get("event") == "position_opened" and _day(e["at"]) >= since
+             and (until is None or _day(e["at"]) < until)}
     money = realized(events)
     at_risk = rmultiple.risks(events)
     rs: dict[bool, list[float]] = {True: [], False: []}
@@ -285,6 +296,50 @@ def traded_rs(events: list[dict], fund: Callable[[str], bool], since: date) -> d
         if r is not None:
             rs[is_fund].append(r)
     return rs
+
+
+def _traded_period(funds: list[float], singles: list[float]) -> tuple[str, str]:
+    """One window of the as-traded split: (the scoreboard's words, the card's
+    plain words). Each group's mean with its 95% range and the gap with its
+    range, as ruled; under two trades a side there is no range to give, and
+    under ``READ_MIN`` a side the line says it is a first look only (my
+    reading, the cautious one: the figures are shown as asked, flagged)."""
+    if len(funds) < 2 or len(singles) < 2:
+        return (f"funds {len(funds)} closed, single names {len(singles)} closed: too few for a range",
+                f"fund trades closed {len(funds)}, single-stock trades closed {len(singles)}, too few for a range")
+    (ma, la, ha), (mb, lb, hb), (m, lo, hi) = interval(funds), interval(singles), difference(funds, singles)
+    few = min(len(funds), len(singles)) < READ_MIN
+    board = (f"funds {len(funds)} closed, mean R {ma:+.2f} [95% {la:+.2f}, {ha:+.2f}]; single names {len(singles)} "
+             f"closed, mean R {mb:+.2f} [95% {lb:+.2f}, {hb:+.2f}]; funds minus single names {m:+.2f} "
+             f"[95% {lo:+.2f}, {hi:+.2f}]" + (f"; under {READ_MIN} closed a side: a first look only" if few else ""))
+    card = (f"funds {_cents(ma)} per $1 risked over {len(funds)} trades, single stocks {_cents(mb)} over "
+            f"{len(singles)}, gap {_cents(m)} with a 95% range from {_cents(lo)} to {_cents(hi)}"
+            + (f" (under {READ_MIN} trades a side: a first look only)" if few else ""))
+    return board, card
+
+
+def friday(events: list[dict], fund: Callable[[str], bool], split: date = PLANNER_START) -> tuple[list[str], str]:
+    """The Friday report's funds-against-single-names result, AS TRADED (human
+    ruling 2026-12-30, item 5; in place of the retired fund book): every closed
+    AI-trader trade whose risk could be measured, per $1 risked with its 95%
+    range, since ``HISTORY_START`` and split by the day each trade OPENED,
+    before ``split`` (the scans) and from it on (the planner). Returns (the
+    scoreboard's block, the card's one line). Report only: no decision, prompt
+    or sizing input reads it."""
+    windows = ((f"since {HISTORY_START}", f"Since {HISTORY_START:%b} {HISTORY_START.day}",
+                traded_rs(events, fund, HISTORY_START)),
+               (f"opened before {split}", f"Opened before {split:%b} {split.day}",
+                traded_rs(events, fund, HISTORY_START, split)),
+               (f"opened from {split} on", f"Opened from {split:%b} {split.day}", traded_rs(events, fund, split)))
+    lines = ["FUNDS AGAINST SINGLE NAMES, AS TRADED (human ruling 2026-12-30, item 5; the fund book is retired) - "
+             "closed AI-trader trades whose risk could be measured, by the day each opened; R = P&L / dollars at "
+             "risk at entry"]
+    card = []
+    for label, short, rs in windows:
+        board, words = _traded_period(rs[True], rs[False])
+        lines.append(f"  {label}: {board}")
+        card.append(f"{short}: {words}")
+    return lines, ". ".join(card) + "."
 
 
 def as_traded(events: list[dict], fund: Callable[[str], bool], since: date) -> list[str]:
@@ -347,6 +402,10 @@ def report(events: list[dict], sim: Simulator, fund: Callable[[str], bool], as_o
     forward = [g for g in history if g.day >= FORWARD_START and g.fund]
     lines.append(f"THE FUND BOOK - fund ideas from {FORWARD_START}: session {sessions_since_start} of "
                  f"{GRADE_SESSIONS} (graded at {GRADE_SESSIONS})")
+    if as_of >= RETIRED:
+        lines.append(f"  RETIRED {RETIRED} (human ruling): it counts ideas from the scans, which the planner replaced on "
+                     f"{PLANNER_START}, so it can never fill. Its records are kept; the as-traded result is on the "
+                     "Friday report.")
     lines += [_book("fund book", forward, floor=READ_MIN),
               _book("single names over the same days", [g for g in history if g.day >= FORWARD_START and not g.fund],
                     floor=READ_MIN)]

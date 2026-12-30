@@ -132,6 +132,10 @@ class Board:
     #: option contract checks by rule, week by week (human ruling 2026-12-29, later, item 2; ``lab.contract_log``)
     contract_lines: list[str] = field(default_factory=list)
     contract_card: str = ""
+    #: funds against single names, as traded, before and from the planner's start (human ruling
+    #: 2026-12-30, item 5; ``lab.fund_shadow.friday``), set by the Friday command
+    funds_lines: list[str] = field(default_factory=list)
+    funds_card: str = ""
 
 
 def _day(stamp: str) -> date:
@@ -570,6 +574,8 @@ def render(board: Board, as_of: date) -> str:
         lines.extend(board.twin_lines + [""])
     if board.r_lines:
         lines.extend(board.r_lines + [""])
+    if board.funds_lines:
+        lines.extend(board.funds_lines + [""])
     if board.attribution_lines:
         lines.extend(board.attribution_lines + [""])
     if board.decay_lines:

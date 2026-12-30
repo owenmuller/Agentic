@@ -196,6 +196,11 @@ def test_the_shipped_config_validates():
 
 # -- the weekly report ------------------------------------------------------------------------
 
+def _fill(pid, qty="1"):
+    """The entry order's fill: a position counts as opened only with one (human ruling 2026-12-30, item 3)."""
+    return dict(event="settled", side="buy", pid=pid, filled_qty=qty, avg_price="1" if qty != "0" else "0")
+
+
 def _events():
     def at(day, hour=14):
         return f"2026-12-{day:02d}T{hour}:30:00+00:00"
@@ -214,6 +219,10 @@ def _events():
         rows.append(dict(event="position_opened", at=at(day, 15), pid=f"p{day}", arms=sides))
     rows.append(dict(event="position_opened", at=at(24, 16), pid="open", arms={"single_stock_bar": "on"}))
     rows.append(dict(event="position_opened", at=at(21), pid="before"))             # before the arm: not counted
+    rows += [_fill(pid) for pid in ("p22", "p23", "p24", "open", "before")]
+    # an entry order that never filled is no trade (human ruling 2026-12-30, item 3): not counted as opened
+    rows += [dict(event="position_opened", at=at(24, 17), pid="never", arms={"single_stock_bar": "on"}),
+             _fill("never", "0"), dict(event="position_closed", at=at(24, 17), pid="never", reason="entry_unfilled")]
     return rows
 
 
@@ -406,7 +415,10 @@ def _both_events():
         dict(event="position_opened", at=at(28, 16), pid="a2", arms=alone),
         # 12-24: rules-first off. Nothing of the overlap
         dict(event="plan_pass", at=at(24), arms=off, watchlist=[dict(symbol="NVDA", instrument="stock")]),
-        dict(event="position_opened", at=at(24, 15), pid="o1", arms=off)]
+        dict(event="position_opened", at=at(24, 15), pid="o1", arms=off),
+        # an entry that never filled on a rules-first day: not counted as opened
+        dict(event="position_opened", at=at(28, 17), pid="a3", arms=alone), _fill("a3", "0"),
+        _fill("b1"), _fill("a1"), _fill("a2"), _fill("o1")]
     return rows
 
 

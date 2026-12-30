@@ -24,14 +24,6 @@ active:
     rule: "First grading at 20 sessions, a real verdict at 60. Any setup with 20 closed trades and a losing average is flagged for retirement; you rule."
     progress: {kind: sessions, start: 2026-12-03, target: 60, milestone: 20}
 
-  - id: fund_book
-    question: "Do funds beat single stocks?"
-    title: "Fund ideas against single names"
-    started: 2026-12-02
-    measures: "The AI trader's ideas in funds (ETFs and options on them) against its ideas in single companies, per unit of risk, in a software-only book."
-    rule: "Graded after the 20th session (the Dec 30 close); the result goes to #reports. Nothing changes without your ruling."
-    progress: {kind: sessions, start: 2026-12-02, target: 20}
-
   - id: live_mirror
     question: "Does the live account match paper?"
     title: "Live mirror: does it work with real money?"
@@ -105,6 +97,9 @@ active:
     progress: {kind: hypotheses, target: 20}
 
 closed:
+  - title: "Fund ideas against single names (the fund book)"
+    ran: "2026-12-02 to 2026-12-30"
+    verdict: "Retired on 2026-12-30, too few to read: 3 fund ideas and 3 single-company ideas could be scored, against the 20 of each a reading needs. It counted ideas from the daily scans, which the AI trader stopped using on Dec 3, so it could never fill. Its records are kept. The trades as made are on the Friday report instead, before and from Dec 3: since Oct 13, fund trades earned 28 cents per $1 risked over 28 trades and single stocks lost 20 cents over 56, a gap of 49 cents with a 95% range from 4 to 95 cents. No rule changed on it: the tests on alternate days run to their verdicts."
   - title: "Wider stops, and options against stock (AI trader)"
     ran: "replayed 2026-12-02, closed 2026-12-10"
     verdict: "No change. No fixed stop width beat the model's own stops (122 ideas replayed), and a fixed 1.0 times the normal daily range was clearly worse (-$124 an idea against the model's own). The model keeps setting its own stops within the existing 1% to 25% bounds. Options against stock was ruled on 2026-12-02: option risk stays at 2% a trade."

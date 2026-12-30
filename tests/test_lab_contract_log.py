@@ -360,6 +360,13 @@ def _opened(day, pid, sides=None, month=12, **extra):
                 pid=pid, arms=sides, **extra)
 
 
+def _filled(events, skip=()):
+    """The events with each position's entry fill: only a filled order counts as opened (human ruling
+    2026-12-30, item 3)."""
+    return list(events) + [dict(event="settled", side="buy", pid=e["pid"], filled_qty="1", avg_price="1")
+                           for e in events if e.get("event") == "position_opened" and e["pid"] not in skip]
+
+
 def test_every_test_counts_its_trades_before_the_date_and_from_it_on():
     sides = {"single_stock_bar": "on", "rules_first": "off", "fast_market_call": "on"}
     events = [
@@ -373,8 +380,8 @@ def test_every_test_counts_its_trades_before_the_date_and_from_it_on():
         dict(event="position_opened", at="2026-12-30T15:00:00+00:00", pid="h", trigger_id="t2"),
     ]
     results = {"a": 0.5, "b": None, "c": -1.0, "d": 1.5, "e": -1.0, "g": 0.25, "h": -0.5}     # f is still open
-    per = arms_report.periods(events, results, START)
-    per.update(arms_report.periods(arms_report.past_cases_rows(events), results, START))
+    per = arms_report.periods(_filled(events), results, START)
+    per.update(arms_report.periods(arms_report.past_cases_rows(_filled(events)), results, START))
     assert set(per) == {"single_stock_bar", "rules_first", "fast_market_call", "past_cases"}        # all four
     bar = per["single_stock_bar"]
     assert (bar["before"]["on"].opened, bar["before"]["on"].closed, bar["before"]["on"].measured) == (2, 2, 1)
@@ -393,13 +400,13 @@ def test_the_split_is_counts_only_until_a_period_has_20_closed_trades_a_side():
     sides_on, sides_off = {"rules_first": "on"}, {"rules_first": "off"}
     events = [_opened(23, "a", sides_on), _opened(28, "b", sides_off)]
     results = {"a": 0.5, "b": -1.0}
-    per = arms_report.periods(events, results, START)
+    per = arms_report.periods(_filled(events), results, START)
     # nothing has opened from the date on: nothing to split yet, and no sentence
     assert arms_report.period_words(per["rules_first"], START) == ""
     assert arms_report.period_words(None, START) == "" and arms_report.period_words(per["rules_first"], None) == ""
     events += [_opened(30, "c", sides_on), _opened(31, "d", sides_off)]
     results.update(c=2.0, d=-1.0)
-    per = arms_report.periods(events, results, START)
+    per = arms_report.periods(_filled(events), results, START)
     text = arms_report.period_words(per["rules_first"], START)
     assert text == (" From December 30, 2026 the expiry window for same-day option trades is counted in trading days, "
                     "so this test's trades are also counted before and since that day. With the change: 1 closed "
@@ -410,7 +417,7 @@ def test_the_split_is_counts_only_until_a_period_has_20_closed_trades_a_side():
     for i in range(25):
         events += [_opened(4 + i % 20, f"on{i}", sides_on, month=1), _opened(4 + i % 20, f"off{i}", sides_off, month=1)]
         results[f"on{i}"], results[f"off{i}"] = (1.0 if i % 2 else -0.5), (0.2 if i % 3 else -1.0)
-    per = arms_report.periods(events, results, START)
+    per = arms_report.periods(_filled(events), results, START)
     text = arms_report.period_words(per["rules_first"], START)
     assert "Since that day the gap is" in text and "95% range" in text and "Before that day the gap" not in text
     assert plain.code_speak(text) == []
@@ -422,8 +429,8 @@ def test_the_report_the_card_and_the_feed_row_carry_the_split():
               dict(event="plan_pass", at="2026-12-30T14:30:00+00:00", arms=sides_off, watchlist=[]),
               _opened(23, "a", sides_on), _opened(30, "b", sides_off)]
     results = {"a": 0.5, "b": -1.0}
-    found = arms_report.report(events, results, names=("rules_first",))
-    per = arms_report.periods(events, results, START)
+    found = arms_report.report(_filled(events), results, names=("rules_first",))
+    per = arms_report.periods(_filled(events), results, START)
     block = arms_report.lines(found, None, per, START)
     assert ("  same-day option window in trading days from 2026-12-30: before, on 1 opened / 1 closed, off 0 opened / "
             "0 closed; from it on, on 0 opened / 0 closed, off 1 opened / 1 closed") in block
@@ -440,3 +447,35 @@ def test_the_report_the_card_and_the_feed_row_carry_the_split():
     assert "counted before and since" not in arms_report.card_line(found)
     # a test with no trade yet still shows its row of zeros on the scoreboard
     assert any("before, on 0 opened / 0 closed" in line for line in arms_report.lines(found, None, {}, START))
+
+
+def test_an_order_that_never_filled_is_not_counted_as_opened():
+    """Human ruling 2026-12-30, item 3. Origin: on 2026-12-30 a TLT put order was placed and cancelled unfilled
+    (``position_opened``, a ``settled`` row with nothing filled, then ``entry_unfilled``) beside one LRCX put that
+    filled, and the split showed 2 opened."""
+    sides = {"fast_market_call": "on", "rules_first": "on", "single_stock_bar": "off"}
+    events = [
+        dict(event="plan_pass", at="2026-12-30T13:47:00+00:00", arms=sides, watchlist=[]),
+        dict(event="trigger_armed", at="2026-12-30T13:47:01+00:00", tid="t1", cases_arm="control", arms=sides),
+        dict(event="trigger_armed", at="2026-12-30T13:47:02+00:00", tid="t2", cases_arm="control", arms=sides),
+        _opened(30, "tlt", sides, trigger_id="t1"),
+        dict(event="settled", side="buy", pid="tlt", filled_qty="0", avg_price="0", status="canceled"),
+        dict(event="position_closed", at="2026-12-30T14:49:35+00:00", pid="tlt", reason="entry_unfilled"),
+        _opened(30, "lrcx", sides, trigger_id="t2"),
+        dict(event="settled", side="buy", pid="lrcx", filled_qty="2", avg_price="7.2"),
+        # an entry still working has no fill yet: not opened until it has one
+        _opened(30, "working", sides, trigger_id="t2"),
+    ]
+    assert arms_report.filled(events) == {"lrcx"}
+    per = arms_report.periods(events, {}, START)
+    assert per["fast_market_call"]["after"]["on"].opened == 1
+    assert arms_report.report(events, {}, names=("fast_market_call",))["fast_market_call"]["on"].opened == 1
+    assert arms_report.overlap(events, {}).alone.opened == 1
+    # the past-cases test reads the same fills through its restated rows
+    restated = arms_report.past_cases_rows(events)
+    assert arms_report.periods(restated, {}, START)["past_cases"]["after"]["off"].opened == 1
+    assert arms_report.report(restated, {}, names=("past_cases",))["past_cases"]["off"].opened == 1
+    # a sell fill, or a fill with no position, opens nothing
+    assert arms_report.filled([dict(event="settled", side="sell", pid="x", filled_qty="1"),
+                               dict(event="settled", side="buy", filled_qty="1"),
+                               dict(event="settled", side="buy", pid="y", filled_qty="")]) == set()
